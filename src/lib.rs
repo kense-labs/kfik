@@ -1,5 +1,5 @@
 #![allow(clippy::items_after_test_module)]
-//! # kgateway
+//! # kfik
 //!
 //! An AI Native Traffic Layer for standalone and A3S Cloud-managed deployments.
 //!
@@ -23,10 +23,10 @@
 //! ## Quick Start
 //!
 //! ```rust,ignore
-//! use kgateway::{Gateway, config::GatewayConfig};
+//! use kfik::{Gateway, config::GatewayConfig};
 //!
 //! #[tokio::main]
-//! async fn main() -> kgateway::Result<()> {
+//! async fn main() -> kfik::Result<()> {
 //!     let config = GatewayConfig::from_file("gateway.acl").await?;
 //!     let gateway = Gateway::new(config)?;
 //!     gateway.start().await?;

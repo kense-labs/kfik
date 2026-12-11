@@ -1,7 +1,7 @@
 pub const TOKEN: &str = "local-node-management-fixture-token";
 
 #[allow(dead_code)]
-pub const TOKEN_ENV: &str = "KGATEWAY_TEST_NODE_TOKEN";
+pub const TOKEN_ENV: &str = "KFIK_TEST_NODE_TOKEN";
 
 #[allow(dead_code)]
 pub fn configure_in_process() {

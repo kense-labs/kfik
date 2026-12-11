@@ -1,4 +1,4 @@
-use kgateway::control_plane::{
+use kfik::control_plane::{
     maas_releases::Releases, registry::Registry, replicas::Node, state::State, Error, Result,
 };
 use serde_json::{json, Value};

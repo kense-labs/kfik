@@ -95,7 +95,7 @@ def main():
     parser.add_argument("gateway", type=Path)
     args = parser.parse_args()
     image = "redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
-    name = f"kgateway-redis-e2e-{uuid4().hex[:8]}"
+    name = f"kfik-redis-e2e-{uuid4().hex[:8]}"
     with ThreadingHTTPServer(("127.0.0.1", 0), Backend) as backend, \
             tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
         threading.Thread(target=backend.serve_forever, daemon=True).start()

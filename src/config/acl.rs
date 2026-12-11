@@ -1,4 +1,4 @@
-//! ACL configuration parser for kgateway.
+//! ACL configuration parser for kfik.
 
 mod inference;
 
@@ -706,7 +706,7 @@ fn parse_management_block(block: &Block) -> Result<ManagementConfig> {
     let auth_token_env = match string_attr(block, &["auth_token_env"])? {
         Some(value) if value.is_empty() => None,
         Some(value) => Some(value),
-        None => Some("KGATEWAY_ADMIN_TOKEN".to_string()),
+        None => Some("KFIK_ADMIN_TOKEN".to_string()),
     };
 
     Ok(ManagementConfig {

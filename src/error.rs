@@ -1,4 +1,4 @@
-//! Centralized error types for kgateway
+//! Centralized error types for kfik
 
 use thiserror::Error;
 

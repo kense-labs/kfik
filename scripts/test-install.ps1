@@ -9,28 +9,28 @@ Set-StrictMode -Version Latest
 
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $installer = Join-Path $repositoryRoot "install.ps1"
-$fixtureRoot = Join-Path ([System.IO.Path]::GetTempPath()) "kgateway-installer-test-$([guid]::NewGuid().ToString('N'))"
+$fixtureRoot = Join-Path ([System.IO.Path]::GetTempPath()) "kfik-installer-test-$([guid]::NewGuid().ToString('N'))"
 $server = $null
 
 try {
     if (-not $Version) {
         $binaryVersion = (& $Binary --version 2>&1 | Out-String).Trim()
-        if ($binaryVersion -notmatch '^kgateway\s+(\d+\.\d+\.\d+)(?:\s+[0-9a-f]{7,40})?$') {
+        if ($binaryVersion -notmatch '^kfik\s+(\d+\.\d+\.\d+)(?:\s+[0-9a-f]{7,40})?$') {
             throw "Binary did not report a usable version: $binaryVersion"
         }
         $Version = $Matches[1]
     }
 
     $platform = "windows-x86_64"
-    $archiveName = "kgateway-$Version-$platform.zip"
+    $archiveName = "kfik-$Version-$platform.zip"
     $releaseDir = Join-Path $fixtureRoot "download/v$Version"
     $archiveStage = Join-Path $fixtureRoot "archive"
     $installDir = Join-Path $fixtureRoot "install"
     New-Item -ItemType Directory -Force -Path $releaseDir, $archiveStage | Out-Null
-    Copy-Item -LiteralPath $Binary -Destination (Join-Path $archiveStage "kgateway.exe")
+    Copy-Item -LiteralPath $Binary -Destination (Join-Path $archiveStage "kfik.exe")
 
     $archivePath = Join-Path $releaseDir $archiveName
-    Compress-Archive -Path (Join-Path $archiveStage "kgateway.exe") -DestinationPath $archivePath
+    Compress-Archive -Path (Join-Path $archiveStage "kfik.exe") -DestinationPath $archivePath
     $archiveHash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
     Set-Content -LiteralPath "$archivePath.sha256" -Value "$archiveHash  $archiveName" -Encoding ascii
     Set-Content -LiteralPath (Join-Path $fixtureRoot "latest.json") -Value "{`"tag_name`":`"v$Version`"}" -Encoding ascii
@@ -71,25 +71,25 @@ try {
         throw "Test server did not start with $pythonExecutable"
     }
 
-    $env:KGATEWAY_RELEASES_URL = "http://127.0.0.1:$port/download"
-    $env:KGATEWAY_PLATFORM = $platform
-    $env:KGATEWAY_ALLOW_INSECURE = "1"
+    $env:KFIK_RELEASES_URL = "http://127.0.0.1:$port/download"
+    $env:KFIK_PLATFORM = $platform
+    $env:KFIK_ALLOW_INSECURE = "1"
 
     & $installer -Version $Version -InstallDir $installDir -NoModifyPath
-    $installedBinary = Join-Path $installDir "kgateway.exe"
+    $installedBinary = Join-Path $installDir "kfik.exe"
     if (-not (Test-Path -LiteralPath $installedBinary -PathType Leaf)) {
         throw "Installer did not create $installedBinary"
     }
     $reportedVersion = (& $installedBinary --version 2>&1 | Out-String).Trim()
-    $expectedVersion = '^kgateway\s+' + [regex]::Escape($Version) + '(?:\s+[0-9a-f]{7,40})?$'
+    $expectedVersion = '^kfik\s+' + [regex]::Escape($Version) + '(?:\s+[0-9a-f]{7,40})?$'
     if ($reportedVersion -notmatch $expectedVersion) {
         throw "Installed binary reported an unexpected version: $reportedVersion"
     }
 
     $latestInstallDir = Join-Path $fixtureRoot "install-latest"
-    $env:KGATEWAY_LATEST_API_URL = "http://127.0.0.1:$port/latest.json"
+    $env:KFIK_LATEST_API_URL = "http://127.0.0.1:$port/latest.json"
     & $installer -InstallDir $latestInstallDir -NoModifyPath
-    $latestBinary = Join-Path $latestInstallDir "kgateway.exe"
+    $latestBinary = Join-Path $latestInstallDir "kfik.exe"
     $latestReportedVersion = (& $latestBinary --version 2>&1 | Out-String).Trim()
     if ($latestReportedVersion -notmatch $expectedVersion) {
         throw "Latest release resolution installed an unexpected version: $latestReportedVersion"
@@ -111,7 +111,7 @@ try {
         throw "Failed installation replaced the existing binary"
     }
 
-    $env:KGATEWAY_PLATFORM = "plan9-mips"
+    $env:KFIK_PLATFORM = "plan9-mips"
     $invalidPlatformFailed = $false
     try {
         & $installer -Version $Version -InstallDir $installDir -NoModifyPath

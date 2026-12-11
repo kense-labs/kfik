@@ -1,7 +1,7 @@
 {
   "bind": "0.0.0.0",
   "port": 9443,
-  "state_db": "/var/lib/kgateway-control/state.sqlite",
+  "state_db": "/var/lib/kfik-control/state.sqlite",
   "admin_token_env": "CONTROL_ADMIN_TOKEN",
   "audit_token_env": "CONTROL_AUDITOR_TOKEN",
   "maas_usage_token_env": "KSTACK_MAAS_USAGE_TOKEN",
@@ -9,12 +9,12 @@
   "replicas": [
     {
       "id": "bc64802d-aeb2-4b34-80db-5f1d51921835",
-      "node_api": "https://kgateway:9444/api/gateway",
+      "node_api": "https://kfik:9444/api/gateway",
       "node_ca": "tls/platform-ca.pem",
       "node_client_cert": "tls/node-client.crt",
       "node_client_key": "tls/node-client.key",
-      "node_token_env": "KGATEWAY_NODE_TOKEN",
-      "usage_token_env": "KGATEWAY_USAGE_TOKEN",
+      "node_token_env": "KFIK_NODE_TOKEN",
+      "usage_token_env": "KFIK_USAGE_TOKEN",
       "snapshot_acl": "gateway-snapshot.acl",
       "signer": {
         "issuer": "urn:plat:identity:kense",

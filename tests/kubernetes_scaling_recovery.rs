@@ -280,8 +280,8 @@ struct GatewayProcess {
 
 impl GatewayProcess {
     fn start(config_path: &Path, kubeconfig_path: &Path) -> Self {
-        let binary = std::env::var_os("KGATEWAY_BINARY")
-            .unwrap_or_else(|| env!("CARGO_BIN_EXE_kgateway").into());
+        let binary =
+            std::env::var_os("KFIK_BINARY").unwrap_or_else(|| env!("CARGO_BIN_EXE_kfik").into());
         let mut command = Command::new(binary);
         command
             .env(node_auth::TOKEN_ENV, node_auth::TOKEN)
@@ -405,7 +405,7 @@ management {{
   enabled        = true
   address        = "127.0.0.1:{management_port}"
   path_prefix    = "/api/gateway"
-  auth_token_env = "KGATEWAY_TEST_NODE_TOKEN"
+  auth_token_env = "KFIK_TEST_NODE_TOKEN"
   allowed_ips    = ["127.0.0.1"]
 }}
 

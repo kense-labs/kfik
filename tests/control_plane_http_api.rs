@@ -124,7 +124,7 @@ fn wait_health(client: &Client, base: &str) {
             }
         }
         if Instant::now() > deadline {
-            panic!("kgateway control did not become healthy");
+            panic!("kfik control did not become healthy");
         }
         thread::sleep(Duration::from_millis(50));
     }
@@ -150,7 +150,7 @@ fn write_config(directory: &Path, node_port: u16, control_port: u16, gateway: &s
             "id": gateway, "node_api": format!("http://127.0.0.1:{node_port}"),
             "node_token_env": "TEST_NODE_TOKEN", "usage_token_env": "TEST_USAGE_TOKEN",
             "snapshot_acl": "acl.txt",
-            "signer": {"authorized_until": kgateway::control_plane::util::isoformat(kgateway::control_plane::util::timestamp() + time::Duration::hours(1))},
+            "signer": {"authorized_until": kfik::control_plane::util::isoformat(kfik::control_plane::util::timestamp() + time::Duration::hours(1))},
         }],
     });
     std::fs::write(
@@ -184,7 +184,7 @@ fn real_binary_serves_control_plane_contract() {
 
     let admin = "a".repeat(32);
     let auditor = "b".repeat(32);
-    let child = Command::new(env!("CARGO_BIN_EXE_kgateway"))
+    let child = Command::new(env!("CARGO_BIN_EXE_kfik"))
         .arg("control")
         .arg("--config")
         .arg(temporary.path().join("control.json"))
@@ -324,12 +324,12 @@ fn real_binary_serves_control_plane_contract() {
             if let Some(status) = _child.0.try_wait().unwrap() {
                 assert!(
                     status.success(),
-                    "kgateway control did not shut down cleanly: {status}"
+                    "kfik control did not shut down cleanly: {status}"
                 );
                 return;
             }
             if Instant::now() > deadline {
-                panic!("kgateway control did not stop after SIGTERM");
+                panic!("kfik control did not stop after SIGTERM");
             }
             thread::sleep(Duration::from_millis(50));
         }

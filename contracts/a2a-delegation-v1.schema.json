@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:kgateway:a2a-delegation:v1",
+  "$id": "urn:kfik:a2a-delegation:v1",
   "title": "Single-use Kense A2A delegation ticket claims",
   "type": "object",
   "additionalProperties": false,

@@ -1,15 +1,15 @@
-//! Integration tests for kgateway
+//! Integration tests for kfik
 //!
 //! These tests spin up real TCP listeners and HTTP backends to verify
 //! end-to-end request flow through the gateway.
 
-use kgateway::config::{
+use kfik::config::{
     DiscoveryConfig, DiscoverySeedConfig, EntrypointConfig, GatewayConfig, HealthCheckConfig,
     LoadBalancerConfig, ManagementConfig, ManagementTlsConfig, MiddlewareConfig, OperatingMode,
     Protocol, RevisionConfig, RouterConfig, ServerConfig, ServiceConfig, Strategy,
 };
-use kgateway::provider::FileWatcher;
-use kgateway::Gateway;
+use kfik::provider::FileWatcher;
+use kfik::Gateway;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -32,7 +32,7 @@ async fn free_port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 
-fn is_address_in_use(error: &kgateway::GatewayError) -> bool {
+fn is_address_in_use(error: &kfik::GatewayError) -> bool {
     let text = error.to_string();
     text.contains("Address already in use")
         || text.contains("os error 10048")
@@ -540,8 +540,8 @@ providers {{
 }
 
 async fn wait_for_file_reload(
-    rx: std::sync::mpsc::Receiver<kgateway::provider::file_watcher::ReloadEvent>,
-) -> kgateway::provider::file_watcher::ReloadEvent {
+    rx: std::sync::mpsc::Receiver<kfik::provider::file_watcher::ReloadEvent>,
+) -> kfik::provider::file_watcher::ReloadEvent {
     tokio::task::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(5)))
         .await
         .unwrap()

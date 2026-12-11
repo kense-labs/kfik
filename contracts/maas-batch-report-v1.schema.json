@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:kgateway:maas-batch-report:v1",
+  "$id": "urn:kfik:maas-batch-report:v1",
   "title": "kstack MaaS batch checkpoint",
   "type": "object",
   "additionalProperties": false,

@@ -1,6 +1,6 @@
 use argon2::{password_hash::PasswordHash, Argon2, PasswordVerifier};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use kgateway::control_plane::{
+use kfik::control_plane::{
     audit, maas_releases,
     registry::sha256_hex,
     state::State,
@@ -390,17 +390,17 @@ fn batch_checkpoints_and_derived_lines_match_the_reservation() {
     };
     let first = report(1, "validating", None);
     assert_eq!(
-        kgateway::control_plane::batch_reports::ingest_report(&state, &first).unwrap()["report_id"],
+        kfik::control_plane::batch_reports::ingest_report(&state, &first).unwrap()["report_id"],
         first["report_id"]
     );
     assert_eq!(
-        kgateway::control_plane::batch_reports::ingest_report(&state, &first).unwrap()["report_id"],
+        kfik::control_plane::batch_reports::ingest_report(&state, &first).unwrap()["report_id"],
         first["report_id"]
     );
     let terminal = report(2, "completed", Some(3));
-    kgateway::control_plane::batch_reports::ingest_report(&state, &terminal).unwrap();
-    assert!(kgateway::control_plane::batch_reports::ingest_report(&state, &first).is_ok());
-    assert!(kgateway::control_plane::batch_reports::ingest_report(
+    kfik::control_plane::batch_reports::ingest_report(&state, &terminal).unwrap();
+    assert!(kfik::control_plane::batch_reports::ingest_report(&state, &first).is_ok());
+    assert!(kfik::control_plane::batch_reports::ingest_report(
         &state,
         &report(3, "validating", None)
     )

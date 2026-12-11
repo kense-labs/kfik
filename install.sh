@@ -3,21 +3,21 @@
 set -eu
 umask 077
 
-PROGRAM="kgateway"
-REPOSITORY="kense-labs/kgateway"
-RELEASES_URL="${KGATEWAY_RELEASES_URL:-https://github.com/${REPOSITORY}/releases/download}"
-LATEST_API_URL="${KGATEWAY_LATEST_API_URL:-https://api.github.com/repos/${REPOSITORY}/releases/latest}"
-VERSION="${KGATEWAY_VERSION:-}"
-INSTALL_DIR="${KGATEWAY_INSTALL_DIR:-}"
-PLATFORM_OVERRIDE="${KGATEWAY_PLATFORM:-}"
-NO_MODIFY_PATH="${KGATEWAY_NO_MODIFY_PATH:-0}"
-ALLOW_INSECURE="${KGATEWAY_ALLOW_INSECURE:-0}"
+PROGRAM="kfik"
+REPOSITORY="kense-labs/kfik"
+RELEASES_URL="${KFIK_RELEASES_URL:-${KGATEWAY_RELEASES_URL:-https://github.com/${REPOSITORY}/releases/download}}"
+LATEST_API_URL="${KFIK_LATEST_API_URL:-${KGATEWAY_LATEST_API_URL:-https://api.github.com/repos/${REPOSITORY}/releases/latest}}"
+VERSION="${KFIK_VERSION:-${KGATEWAY_VERSION:-}}"
+INSTALL_DIR="${KFIK_INSTALL_DIR:-${KGATEWAY_INSTALL_DIR:-}}"
+PLATFORM_OVERRIDE="${KFIK_PLATFORM:-${KGATEWAY_PLATFORM:-}}"
+NO_MODIFY_PATH="${KFIK_NO_MODIFY_PATH:-${KGATEWAY_NO_MODIFY_PATH:-0}}"
+ALLOW_INSECURE="${KFIK_ALLOW_INSECURE:-${KGATEWAY_ALLOW_INSECURE:-0}}"
 TEMP_DIR=""
 PENDING_BINARY=""
 
 usage() {
   cat <<'USAGE'
-Install the latest kgateway release for Linux.
+Install the latest kfik release for Linux.
 
 Usage:
   install.sh [options]
@@ -29,18 +29,18 @@ Options:
   -h, --help              Show this help.
 
 Environment overrides:
-  KGATEWAY_VERSION
-  KGATEWAY_INSTALL_DIR
-  KGATEWAY_NO_MODIFY_PATH=1
+  KFIK_VERSION
+  KFIK_INSTALL_DIR
+  KFIK_NO_MODIFY_PATH=1
 USAGE
 }
 
 log() {
-  printf '%s\n' "kgateway installer: $*"
+  printf '%s\n' "kfik installer: $*"
 }
 
 fail() {
-  printf '%s\n' "kgateway installer: error: $*" >&2
+  printf '%s\n' "kfik installer: error: $*" >&2
   exit 1
 }
 
@@ -86,7 +86,7 @@ command -v curl >/dev/null 2>&1 || fail "curl is required"
 command -v tar >/dev/null 2>&1 || fail "tar is required"
 command -v mktemp >/dev/null 2>&1 || fail "mktemp is required"
 
-download() {
+download_response() {
   url=$1
   destination=$2
   case "$url" in
@@ -94,15 +94,24 @@ download() {
       curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
         --retry 3 --connect-timeout 15 --max-time 300 \
         --header 'Accept: application/vnd.github+json' \
-        --header 'User-Agent: kgateway-installer' \
-        --output "$destination" "$url"
+        --header 'User-Agent: kfik-installer' \
+        --write-out '%{http_code}' --output "$destination" "$url"
       ;;
     *)
       [ "$ALLOW_INSECURE" = "1" ] || fail "refusing non-HTTPS download URL: $url"
       curl --fail --location --silent --show-error --retry 3 \
-        --connect-timeout 15 --max-time 300 --output "$destination" "$url"
+        --connect-timeout 15 --max-time 300 --write-out '%{http_code}' --output "$destination" "$url"
       ;;
   esac
+}
+
+download() {
+  curl_status=0
+  response=$(download_response "$1" "$2") || curl_status=$?
+  if [ "$curl_status" -eq 22 ] && [ "$response" = 404 ]; then
+    return 44
+  fi
+  return "$curl_status"
 }
 
 sha256_file() {
@@ -180,7 +189,7 @@ ensure_default_path() {
   path_line='export PATH="$HOME/.local/bin:$PATH"'
   if [ ! -f "$profile" ] || ! grep -F "$path_line" "$profile" >/dev/null 2>&1; then
     {
-      printf '\n%s\n' '# Added by kgateway installer'
+      printf '\n%s\n' '# Added by kfik installer'
       printf '%s\n' "$path_line"
     } >> "$profile"
     log "added ${INSTALL_DIR} to PATH in ${profile}; open a new shell to use it"
@@ -194,7 +203,7 @@ if [ -z "$INSTALL_DIR" ]; then
   INSTALL_DIR="${HOME}/.local/bin"
 fi
 
-TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kgateway-install.XXXXXX")
+TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kfik-install.XXXXXX")
 
 if [ -z "$VERSION" ]; then
   release_json="${TEMP_DIR}/release.json"
@@ -211,17 +220,28 @@ case "$VERSION" in
   "" | *[!0-9A-Za-z.+-]*) fail "invalid version: $VERSION" ;;
 esac
 
-ARCHIVE="${PROGRAM}-${VERSION}-${PLATFORM}.tar.gz"
 TAG="v${VERSION}"
-ARCHIVE_URL="${RELEASES_URL%/}/${TAG}/${ARCHIVE}"
-CHECKSUM_URL="${ARCHIVE_URL}.sha256"
-ARCHIVE_PATH="${TEMP_DIR}/${ARCHIVE}"
-CHECKSUM_PATH="${ARCHIVE_PATH}.sha256"
 EXTRACT_DIR="${TEMP_DIR}/extract"
 
-log "downloading ${ARCHIVE}"
-download "$ARCHIVE_URL" "$ARCHIVE_PATH"
-download "$CHECKSUM_URL" "$CHECKSUM_PATH"
+stage_archive() {
+  ARCHIVE_PROGRAM=$1
+  ARCHIVE="${ARCHIVE_PROGRAM}-${VERSION}-${PLATFORM}.tar.gz"
+  ARCHIVE_URL="${RELEASES_URL%/}/${TAG}/${ARCHIVE}"
+  ARCHIVE_PATH="${TEMP_DIR}/${ARCHIVE}"
+  log "downloading ${ARCHIVE}"
+  download "$ARCHIVE_URL" "$ARCHIVE_PATH"
+}
+
+if stage_archive "$PROGRAM"; then
+  :
+elif [ "$?" -eq 44 ]; then
+  stage_archive kgateway || fail "cannot download ${ARCHIVE}"
+  log "installing the historical ${ARCHIVE_PROGRAM} release as ${PROGRAM}"
+else
+  fail "cannot download ${ARCHIVE}"
+fi
+CHECKSUM_PATH="${ARCHIVE_PATH}.sha256"
+download "${ARCHIVE_URL}.sha256" "$CHECKSUM_PATH"
 
 EXPECTED=$(awk 'NR == 1 { print $1 }' "$CHECKSUM_PATH" | tr '[:upper:]' '[:lower:]')
 case "$EXPECTED" in
@@ -236,16 +256,16 @@ mkdir -p "$EXTRACT_DIR"
 EXTRACTED_BINARY="${EXTRACT_DIR}/${PROGRAM}"
 ARCHIVE_ENTRIES="${TEMP_DIR}/archive-entries.txt"
 tar -tzf "$ARCHIVE_PATH" > "$ARCHIVE_ENTRIES" || fail "release archive is not a valid tar.gz file"
-ENTRY_COUNT=$(awk -v program="$PROGRAM" '$0 == program { count++ } END { print count + 0 }' "$ARCHIVE_ENTRIES")
-[ "$ENTRY_COUNT" -eq 1 ] || fail "archive must contain exactly one root ${PROGRAM} entry"
-if ! tar -xOf "$ARCHIVE_PATH" "$PROGRAM" > "$EXTRACTED_BINARY"; then
-  fail "archive does not contain ${PROGRAM}"
+ENTRY_COUNT=$(awk -v program="$ARCHIVE_PROGRAM" '$0 == program { count++ } END { print count + 0 }' "$ARCHIVE_ENTRIES")
+[ "$ENTRY_COUNT" -eq 1 ] || fail "archive must contain exactly one root ${ARCHIVE_PROGRAM} entry"
+if ! tar -xOf "$ARCHIVE_PATH" "$ARCHIVE_PROGRAM" > "$EXTRACTED_BINARY"; then
+  fail "archive does not contain ${ARCHIVE_PROGRAM}"
 fi
 [ -f "$EXTRACTED_BINARY" ] && [ ! -L "$EXTRACTED_BINARY" ] || fail "archive does not contain a regular ${PROGRAM} binary"
 chmod 755 "$EXTRACTED_BINARY"
 
 REPORTED_VERSION=$("$EXTRACTED_BINARY" --version 2>&1) || fail "downloaded binary did not start"
-EXPECTED_VERSION="${PROGRAM} ${VERSION}"
+EXPECTED_VERSION="${ARCHIVE_PROGRAM} ${VERSION}"
 case "$REPORTED_VERSION" in
   "$EXPECTED_VERSION") ;;
   "$EXPECTED_VERSION "*)

@@ -2,16 +2,16 @@ mode { kind = "cloud-managed" }
 
 managed {
   gateway_id = "bc64802d-aeb2-4b34-80db-5f1d51921835"
-  state_file = "/var/lib/kgateway/snapshot.json"
+  state_file = "/var/lib/kfik/snapshot.json"
   usage_spool {
-    directory = "/var/lib/kgateway/usage"
+    directory = "/var/lib/kfik/usage"
     cloud_ingest_endpoint = "https://control-plane:9443/v1/usage"
-    cloud_ingest_token_env = "KGATEWAY_USAGE_TOKEN"
+    cloud_ingest_token_env = "KFIK_USAGE_TOKEN"
     cloud_ingest_server_ca_file = "/run/kense/tls/platform-ca.pem"
   }
   platform {
     signing_key_file = "/run/kense/tls/service-signing.key"
-    budget_state_file = "/var/lib/kgateway/budget.json"
+    budget_state_file = "/var/lib/kfik/budget.json"
     audit_receipt_endpoint = "https://control-plane:9443/v1/audit/admissions"
   }
 }
@@ -19,7 +19,7 @@ managed {
 management {
   enabled = true
   address = "0.0.0.0:9444"
-  auth_token_env = "KGATEWAY_NODE_TOKEN"
+  auth_token_env = "KFIK_NODE_TOKEN"
   allowed_ips = ["172.29.249.10"]
   tls {
     cert_file = "/run/kense/tls/node.crt"

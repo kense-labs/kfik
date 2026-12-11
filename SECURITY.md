@@ -1,4 +1,4 @@
-# kgateway security policy
+# kfik security policy
 
 ## Reporting a vulnerability
 

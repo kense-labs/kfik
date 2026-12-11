@@ -1,29 +1,29 @@
-# kgateway OCI runtime image
+# kfik OCI runtime image
 #
 # Multi-stage build that accepts a pre-built musl binary.
 # Build context must contain the compiled Linux executable.
 #
 # Build example:
 #   docker build -f Dockerfile \
-#     --build-arg BINARY_NAME=kgateway \
-#     -t kgateway:latest .
+#     --build-arg BINARY_NAME=kfik \
+#     -t kfik:latest .
 
 # ── Stage 1: Runtime ─────────────────────────────────────────────────────────
 FROM alpine:3
 
-ARG BINARY_NAME=kgateway
+ARG BINARY_NAME=kfik
 ENV BINARY_NAME=${BINARY_NAME}
 
 # Install CA certificates for HTTPS and set timezone data
 RUN apk add --no-cache ca-certificates tzdata && \
     addgroup -S -g 10001 gateway && adduser -S -u 10001 gateway -G gateway && \
-    mkdir -p /var/lib/kgateway /var/lib/kgateway-control && \
-    chown gateway:gateway /var/lib/kgateway /var/lib/kgateway-control
+    mkdir -p /var/lib/kfik /var/lib/kfik-control && \
+    chown gateway:gateway /var/lib/kfik /var/lib/kfik-control
 
 WORKDIR /
 
 # Copy the pre-built binary
-COPY --chmod=755 ${BINARY_NAME} /usr/local/bin/kgateway
+COPY --chmod=755 ${BINARY_NAME} /usr/local/bin/kfik
 
 # Switch to non-root user
 USER gateway
@@ -34,4 +34,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
 
 EXPOSE 80 443 8080
 
-ENTRYPOINT ["kgateway"]
+ENTRYPOINT ["kfik"]

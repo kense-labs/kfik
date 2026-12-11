@@ -1,6 +1,6 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use ed25519_dalek::{Signer as _, SigningKey, Verifier as _};
-use kgateway::control_plane::{
+use kfik::control_plane::{
     audit_anchor::{canonical, ANCHOR_SCHEMA},
     recovery_protocol::{CHECKPOINT, CLAIM},
     registry::sha256_hex,
@@ -19,7 +19,7 @@ fn record(
 ) -> Value {
     let _ = signing;
     let event = json!({
-        "schema": "kgateway.audit.v1", "action": action, "at": isoformat(kgateway::control_plane::util::timestamp()),
+        "schema": "kgateway.audit.v1", "action": action, "at": isoformat(kfik::control_plane::util::timestamp()),
     });
     let prefix = format!("kgateway.audit.v1\0{tenant}\0{sequence}\0{previous}\0");
     let digest = sha256_hex(&[prefix.as_bytes(), &canonical(&event)].concat());
@@ -116,8 +116,8 @@ fn archive_signs_reads_and_single_destination_checkpoints() {
 #[test]
 fn signing_key_fixture_is_real_ed25519() {
     let key = SigningKey::from_bytes(&[9_u8; 32]);
-    let signature = key.sign(b"kgateway-witness");
+    let signature = key.sign(b"kfik-witness");
     key.verifying_key()
-        .verify(b"kgateway-witness", &signature)
+        .verify(b"kfik-witness", &signature)
         .unwrap();
 }

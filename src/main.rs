@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
-/// kgateway — AI-native API gateway
+/// kfik — AI-native API gateway
 #[derive(Parser)]
 #[command(
-    name = "kgateway",
-    version = concat!(env!("CARGO_PKG_VERSION"), " ", env!("KGATEWAY_GIT_SHA")),
+    name = "kfik",
+    version = concat!(env!("CARGO_PKG_VERSION"), " ", env!("KFIK_GIT_SHA")),
     about
 )]
 struct Cli {
@@ -32,7 +32,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Update kgateway to the latest version
+    /// Update kfik to the latest version
     Update,
     /// Validate a configuration file without starting the gateway
     Validate {
@@ -142,7 +142,7 @@ enum RecoveryCommands {
     },
 }
 
-fn main() -> kgateway::Result<()> {
+fn main() -> kfik::Result<()> {
     // rustls 0.23 with both `aws-lc-rs` and `ring` in the dep graph refuses to
     // auto-pick a CryptoProvider; install `ring` explicitly so kube-rs/reqwest
     // TLS clients don't panic on first use.
@@ -154,11 +154,11 @@ fn main() -> kgateway::Result<()> {
     // outside a Tokio runtime so dropping the blocking client cannot panic.
     match &cli.command {
         Some(Commands::Registry { config, output }) => {
-            let result = (|| -> kgateway::control_plane::Result<()> {
-                let loaded = kgateway::control_plane::util::load_json(config)?;
-                kgateway::control_plane::registry::Registry::new(
-                    kgateway::control_plane::util::field(&loaded, "routes")?,
-                )?
+            let result = (|| -> kfik::control_plane::Result<()> {
+                let loaded = kfik::control_plane::util::load_json(config)?;
+                kfik::control_plane::registry::Registry::new(kfik::control_plane::util::field(
+                    &loaded, "routes",
+                )?)?
                 .write_artifacts(output)
             })();
             if let Err(error) = result {
@@ -173,13 +173,13 @@ fn main() -> kgateway::Result<()> {
                     config,
                     archive,
                     recipients,
-                } => kgateway::control_plane::recovery::handoff(config, archive, recipients),
+                } => kfik::control_plane::recovery::handoff(config, archive, recipients),
                 RecoveryCommands::Restore {
                     config,
                     archive,
                     identity,
                     witness_reader_env,
-                } => kgateway::control_plane::recovery::recover(
+                } => kfik::control_plane::recovery::recover(
                     config,
                     archive,
                     identity,
@@ -188,10 +188,7 @@ fn main() -> kgateway::Result<()> {
             };
             match result {
                 Ok(value) => {
-                    println!(
-                        "{}",
-                        kgateway::control_plane::json::canonical_string(&value)
-                    );
+                    println!("{}", kfik::control_plane::json::canonical_string(&value));
                     return Ok(());
                 }
                 Err(error) => {
@@ -206,16 +203,16 @@ fn main() -> kgateway::Result<()> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .map_err(|error| kgateway::GatewayError::Other(error.to_string()))?
+        .map_err(|error| kfik::GatewayError::Other(error.to_string()))?
         .block_on(async_main(cli))
 }
 
-async fn async_main(cli: Cli) -> kgateway::Result<()> {
+async fn async_main(cli: Cli) -> kfik::Result<()> {
     // Handle update subcommand early
     if matches!(cli.command, Some(Commands::Update)) {
         return update_gateway()
             .await
-            .map_err(|error| kgateway::GatewayError::Other(error.to_string()));
+            .map_err(|error| kfik::GatewayError::Other(error.to_string()));
     }
 
     // Handle validate subcommand
@@ -243,8 +240,8 @@ async fn async_main(cli: Cli) -> kgateway::Result<()> {
     }
 
     if let Some(Commands::Witness { config }) = &cli.command {
-        if let Err(error) = kgateway::control_plane::witness::serve(config).await {
-            eprintln!("kgateway witness: {error}");
+        if let Err(error) = kfik::control_plane::witness::serve(config).await {
+            eprintln!("kfik witness: {error}");
             std::process::exit(1);
         }
         return Ok(());
@@ -254,8 +251,8 @@ async fn async_main(cli: Cli) -> kgateway::Result<()> {
         tracing_subscriber::fmt()
             .with_env_filter(EnvFilter::from_default_env())
             .init();
-        if let Err(error) = kgateway::control_plane::control::run(config).await {
-            eprintln!("kgateway control: {error}");
+        if let Err(error) = kfik::control_plane::control::run(config).await {
+            eprintln!("kfik control: {error}");
             std::process::exit(1);
         }
         return Ok(());
@@ -268,7 +265,7 @@ async fn async_main(cli: Cli) -> kgateway::Result<()> {
         )
         .init();
 
-    tracing::info!("kgateway v{}", env!("CARGO_PKG_VERSION"));
+    tracing::info!("kfik v{}", env!("CARGO_PKG_VERSION"));
 
     // Inline wire firewall — a self-contained proxy, not part of the routing pipeline.
     #[cfg(feature = "wire")]
@@ -278,40 +275,40 @@ async fn async_main(cli: Cli) -> kgateway::Result<()> {
         sentry_config,
     }) = &cli.command
     {
-        let gate = Arc::new(kgateway::wire::WireGate::from_acl(sentry_config)?);
+        let gate = Arc::new(kfik::wire::WireGate::from_acl(sentry_config)?);
         let addr = listen
             .parse()
-            .map_err(|e| kgateway::GatewayError::Config(format!("bad --listen `{listen}`: {e}")))?;
+            .map_err(|e| kfik::GatewayError::Config(format!("bad --listen `{listen}`: {e}")))?;
         tracing::info!(listen = %listen, upstream = %upstream, "Starting a3s inline wire firewall");
-        return kgateway::wire::serve(addr, gate, Arc::new(upstream.clone()))
+        return kfik::wire::serve(addr, gate, Arc::new(upstream.clone()))
             .await
-            .map_err(|e| kgateway::GatewayError::Other(e.to_string()));
+            .map_err(|e| kfik::GatewayError::Other(e.to_string()));
     }
 
     // Load configuration — missing path fails closed (same posture as
-    // `kgateway validate`). Soft-defaulting to an empty 0.0.0.0:80 listener
+    // `kfik validate`). Soft-defaulting to an empty 0.0.0.0:80 listener
     // would hide typos and start an unintended process.
     if !std::path::Path::new(&cli.config).exists() {
-        return Err(kgateway::GatewayError::Config(format!(
+        return Err(kfik::GatewayError::Config(format!(
             "Config file not found: {}",
             cli.config
         )));
     }
     tracing::info!(config = cli.config, "Loading configuration");
-    let mut config = kgateway::provider::load_merged_gateway_config(&cli.config)?;
+    let mut config = kfik::provider::load_merged_gateway_config(&cli.config)?;
 
     // Override listen address if provided
     if let Some(listen) = &cli.listen {
         config.entrypoints.insert(
             "web".to_string(),
-            kgateway::config::EntrypointConfig::new(listen),
+            kfik::config::EntrypointConfig::new(listen),
         );
     }
 
     // Path-aware construct: same parent-watch probe as FileWatcher::watch when
     // providers.file.watch is enabled (load_merged already probed; re-probe
     // keeps Gateway::new_at_path ≡ CLI activate).
-    let gateway = Arc::new(kgateway::Gateway::new_at_path(config.clone(), &cli.config)?);
+    let gateway = Arc::new(kfik::Gateway::new_at_path(config.clone(), &cli.config)?);
     gateway.start().await?;
 
     tracing::info!("Gateway ready — press Ctrl+C to stop");
@@ -319,7 +316,7 @@ async fn async_main(cli: Cli) -> kgateway::Result<()> {
     // Start hot reload watcher if configured
     if let Some(ref file_config) = config.providers.file {
         if file_config.watch {
-            let watcher = kgateway::provider::FileWatcher::new(&cli.config);
+            let watcher = kfik::provider::FileWatcher::new(&cli.config);
             let watcher = if let Some(ref dir) = file_config.directory {
                 watcher.with_directory(dir)
             } else {
@@ -357,7 +354,7 @@ async fn async_main(cli: Cli) -> kgateway::Result<()> {
                     // providers.file.watch requested hot reload; continuing
                     // without it soft-opens a different operational contract.
                     gateway.shutdown().await;
-                    return Err(kgateway::GatewayError::Config(format!(
+                    return Err(kfik::GatewayError::Config(format!(
                         "providers.file.watch is enabled but the file watcher could not start: {e}"
                     )));
                 }
@@ -393,20 +390,19 @@ async fn update_gateway() -> Result<(), self_update::errors::Error> {
     let mut update = self_update::backends::github::Update::configure();
     update
         .repo_owner("kense-labs")
-        .repo_name("kgateway")
-        .bin_name("kgateway")
+        .repo_name("kfik")
+        .bin_name("kfik")
         .current_version(CURRENT_VERSION)
         .checksum_from_asset("SHA256SUMS")
         .no_confirm(true)
         .asset_matcher(move |assets| {
             assets
                 .iter()
-                .find(|asset| {
-                    asset.name().starts_with("kgateway-") && asset.name().ends_with(&suffix)
-                })
+                .find(|asset| asset.name().starts_with("kfik-") && asset.name().ends_with(&suffix))
                 .cloned()
         });
-    if let Ok(base) = std::env::var("KGATEWAY_GITHUB_API_BASE")
+    if let Ok(base) = std::env::var("KFIK_GITHUB_API_BASE")
+        .or_else(|_| std::env::var("KGATEWAY_GITHUB_API_BASE"))
         .or_else(|_| std::env::var("A3S_UPDATER_GITHUB_API_BASE"))
     {
         update.api_base_url(base.trim_end_matches('/'));
@@ -424,11 +420,11 @@ async fn update_gateway() -> Result<(), self_update::errors::Error> {
         .build_async()?
         .update_async()
         .await?;
-    println!("Updated kgateway to v{}.", status.version());
+    println!("Updated kfik to v{}.", status.version());
     Ok(())
 }
 
-async fn inspect_config(path: &str, command: &ConfigCommands) -> kgateway::Result<()> {
+async fn inspect_config(path: &str, command: &ConfigCommands) -> kfik::Result<()> {
     let config = load_validated_config(path).await?;
 
     match command {
@@ -440,7 +436,7 @@ async fn inspect_config(path: &str, command: &ConfigCommands) -> kgateway::Resul
         ConfigCommands::Providers => print!("{}", render_providers(&config)),
         ConfigCommands::Json => {
             let json = serde_json::to_string_pretty(&config)
-                .map_err(|e| kgateway::GatewayError::Other(e.to_string()))?;
+                .map_err(|e| kfik::GatewayError::Other(e.to_string()))?;
             println!("{}", json);
         }
     }
@@ -448,11 +444,11 @@ async fn inspect_config(path: &str, command: &ConfigCommands) -> kgateway::Resul
     Ok(())
 }
 
-async fn load_validated_config(path: &str) -> kgateway::Result<kgateway::config::GatewayConfig> {
-    kgateway::provider::load_merged_gateway_config(path)
+async fn load_validated_config(path: &str) -> kfik::Result<kfik::config::GatewayConfig> {
+    kfik::provider::load_merged_gateway_config(path)
 }
 
-fn render_config_summary(config: &kgateway::config::GatewayConfig) -> String {
+fn render_config_summary(config: &kfik::config::GatewayConfig) -> String {
     use std::fmt::Write;
 
     let mut out = String::new();
@@ -480,7 +476,7 @@ fn render_config_summary(config: &kgateway::config::GatewayConfig) -> String {
     out
 }
 
-fn render_entrypoints(config: &kgateway::config::GatewayConfig) -> String {
+fn render_entrypoints(config: &kfik::config::GatewayConfig) -> String {
     use std::fmt::Write;
 
     let mut out = String::new();
@@ -497,7 +493,7 @@ fn render_entrypoints(config: &kgateway::config::GatewayConfig) -> String {
     out
 }
 
-fn render_routes(config: &kgateway::config::GatewayConfig) -> String {
+fn render_routes(config: &kfik::config::GatewayConfig) -> String {
     use std::fmt::Write;
 
     let mut out = String::new();
@@ -517,7 +513,7 @@ fn render_routes(config: &kgateway::config::GatewayConfig) -> String {
     out
 }
 
-fn render_services(config: &kgateway::config::GatewayConfig) -> String {
+fn render_services(config: &kfik::config::GatewayConfig) -> String {
     use std::fmt::Write;
 
     let mut out = String::new();
@@ -540,7 +536,7 @@ fn render_services(config: &kgateway::config::GatewayConfig) -> String {
     out
 }
 
-fn render_middlewares(config: &kgateway::config::GatewayConfig) -> String {
+fn render_middlewares(config: &kfik::config::GatewayConfig) -> String {
     use std::fmt::Write;
 
     let mut out = String::new();
@@ -552,7 +548,7 @@ fn render_middlewares(config: &kgateway::config::GatewayConfig) -> String {
     out
 }
 
-fn render_providers(config: &kgateway::config::GatewayConfig) -> String {
+fn render_providers(config: &kfik::config::GatewayConfig) -> String {
     use std::fmt::Write;
 
     let mut out = String::new();
@@ -562,7 +558,7 @@ fn render_providers(config: &kgateway::config::GatewayConfig) -> String {
     out
 }
 
-fn provider_names(config: &kgateway::config::GatewayConfig) -> Vec<&'static str> {
+fn provider_names(config: &kfik::config::GatewayConfig) -> Vec<&'static str> {
     let mut providers = Vec::new();
     if config.providers.file.is_some() {
         providers.push("file");
@@ -583,7 +579,7 @@ fn provider_names(config: &kgateway::config::GatewayConfig) -> Vec<&'static str>
 }
 
 /// Validate a configuration file and print diagnostics
-async fn validate_config(path: &str) -> kgateway::Result<()> {
+async fn validate_config(path: &str) -> kfik::Result<()> {
     use std::path::Path;
 
     let config_path = Path::new(path);
@@ -593,7 +589,7 @@ async fn validate_config(path: &str) -> kgateway::Result<()> {
     }
 
     // Parse + merge providers.file.directory fragments (validate ≡ activate).
-    let config = match kgateway::provider::load_merged_gateway_config(path) {
+    let config = match kfik::provider::load_merged_gateway_config(path) {
         Ok(c) => {
             println!("✓ Config parsed successfully ({})", path);
             c
@@ -677,7 +673,7 @@ async fn validate_config(path: &str) -> kgateway::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kgateway::config::{
+    use kfik::config::{
         EntrypointConfig, GatewayConfig, LoadBalancerConfig, Protocol, RouterConfig, ServerConfig,
         ServiceConfig, Strategy,
     };
@@ -756,7 +752,7 @@ mod tests {
 
     #[test]
     fn embedded_git_sha_is_publishable_or_explicitly_unknown() {
-        let sha = env!("KGATEWAY_GIT_SHA");
+        let sha = env!("KFIK_GIT_SHA");
         let clean = sha.len() == 40
             && sha
                 .bytes()
@@ -766,7 +762,7 @@ mod tests {
             && sha.as_bytes()[..40]
                 .iter()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase());
-        assert!(sha == "unknown" || clean || dirty, "KGATEWAY_GIT_SHA={sha}");
+        assert!(sha == "unknown" || clean || dirty, "KFIK_GIT_SHA={sha}");
     }
 
     #[test]

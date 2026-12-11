@@ -1,11 +1,11 @@
 //! Real-listener evidence: TCP entrypoints route by ClientHello SNI via
 //! pure `HostSNI(...)` rules compiled into `TcpRouterTable`.
 
-use kgateway::config::{
+use kfik::config::{
     EntrypointConfig, GatewayConfig, LoadBalancerConfig, Protocol, RouterConfig, ServerConfig,
     ServiceConfig, Strategy,
 };
-use kgateway::Gateway;
+use kfik::Gateway;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;

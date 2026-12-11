@@ -1,11 +1,11 @@
 //! End-to-end graceful-drain and forced-cancellation evidence.
 
 use futures_util::StreamExt;
-use kgateway::config::{
+use kfik::config::{
     EntrypointConfig, GatewayConfig, LoadBalancerConfig, Protocol, RouterConfig, ServerConfig,
     ServiceConfig, Strategy,
 };
-use kgateway::{Gateway, GatewayState};
+use kfik::{Gateway, GatewayState};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;

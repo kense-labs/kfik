@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["cryptography==50.0.2", "mcp==1.29.0", "a2a-sdk==1.3.0", "openapi-spec-validator==0.7.2"]
 # ///
-"""Run the live kgateway-to-kstack transport contract against two built binaries."""
+"""Run the live kfik-to-kstack transport contract against two built binaries."""
 
 import argparse
 import base64
@@ -103,7 +103,7 @@ def run(
     now = datetime.now(UTC)
     ca_key = Ed25519PrivateKey.generate()
     ca_name = x509.Name(
-        [x509.NameAttribute(NameOID.COMMON_NAME, "kgateway integration CA")]
+        [x509.NameAttribute(NameOID.COMMON_NAME, "kfik integration CA")]
     )
 
     def certificate_builder(name, issuer, public_key):
@@ -171,7 +171,7 @@ def run(
     server_key = scratch / "kstack.key"
     server_cert.write_bytes(private_cert_pem)
     server_key.write_bytes(private_key_pem)
-    client_cert_pem, client_key_pem = leaf("kgateway", ExtendedKeyUsageOID.CLIENT_AUTH)
+    client_cert_pem, client_key_pem = leaf("kfik", ExtendedKeyUsageOID.CLIENT_AUTH)
     client_identity = scratch / "client-identity.pem"
     client_identity.write_bytes(client_cert_pem + client_key_pem)
 
@@ -369,7 +369,7 @@ def run(
             check=True,
         )
         with process(
-            gateway_binary, ["--config", str(gateway_config)], scratch / "kgateway.log"
+            gateway_binary, ["--config", str(gateway_config)], scratch / "kfik.log"
         ) as gateway:
             url = f"http://127.0.0.1:{gateway_port}/v1/models"
             deadline = time.monotonic() + 20
@@ -481,7 +481,7 @@ def run(
 
                 benchmark_ingress = (cert, direct_credential)
                 benchmark_artifacts = {
-                    "kgateway": gateway_binary,
+                    "kfik": gateway_binary,
                     "control-plane": control_binary,
                     "witness": witness_binary,
                     "kstack": kstack_binary,
@@ -586,7 +586,7 @@ def run(
             "Verified legacy key cohort cutover and shutdown of the legacy /v1 listener."
         )
     print(
-        "Live kgateway to kstack transport and snapshot-managed primary-key admission passed."
+        "Live kfik to kstack transport and snapshot-managed primary-key admission passed."
     )
 
 
@@ -908,7 +908,7 @@ def exercise_platform_admission(
                 management {{
                     enabled = true
                     address = "127.0.0.1:{node_port}"
-                    auth_token_env = "KGATEWAY_PLATFORM_TEST_ADMIN"
+                    auth_token_env = "KFIK_PLATFORM_TEST_ADMIN"
                 }}
                 {entry}
             '''
@@ -1101,7 +1101,7 @@ def exercise_platform_admission(
             )
             node = f"http://127.0.0.1:{node_port}/api/gateway"
             public = f"http://127.0.0.1:{gateway_port}"
-            env = dict(os.environ, KGATEWAY_PLATFORM_TEST_ADMIN=admin)
+            env = dict(os.environ, KFIK_PLATFORM_TEST_ADMIN=admin)
 
             def publish(revision, configuration):
                 envelope = {
@@ -1155,7 +1155,7 @@ def exercise_platform_admission(
             with process(
                 gateway_binary,
                 ["--config", str(gateway_config)],
-                scratch / "kgateway-platform.log",
+                scratch / "kfik-platform.log",
                 env,
             ) as gateway:
                 wait_ready(gateway)
@@ -1236,7 +1236,7 @@ def exercise_platform_admission(
             with process(
                 gateway_binary,
                 ["--config", str(gateway_config)],
-                scratch / "kgateway-platform-restart.log",
+                scratch / "kfik-platform-restart.log",
                 env,
             ) as gateway:
                 wait_ready(gateway)
@@ -1303,7 +1303,7 @@ def exercise_platform_admission(
             with process(
                 gateway_binary,
                 ["--config", str(gateway_config)],
-                scratch / "kgateway-platform-revocation-restart.log",
+                scratch / "kfik-platform-revocation-restart.log",
                 env,
             ) as gateway:
                 wait_ready(gateway)
@@ -1422,7 +1422,7 @@ def check_mcp_session(fetch, public, primary, other, session, raw_session):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kgateway", type=Path, help="default binary for all roles")
+    parser.add_argument("--kfik", "--kgateway", type=Path, help="default binary for all roles")
     parser.add_argument("--gateway-binary", type=Path, help="gateway replica binary")
     parser.add_argument("--control-binary", type=Path, help="control and registry binary")
     parser.add_argument("--witness-binary", type=Path, help="independent witness binary")
@@ -1466,10 +1466,10 @@ def main():
     )
     parser.add_argument("--performance-concurrency", type=int, default=8)
     args = parser.parse_args()
-    gateway = args.gateway_binary or args.kgateway
+    gateway = args.gateway_binary or args.kfik
     if gateway is None:
-        parser.error("--kgateway or --gateway-binary is required")
-    control = args.control_binary or args.kgateway or gateway
+        parser.error("--kfik or --gateway-binary is required")
+    control = args.control_binary or args.kfik or gateway
     witness = args.witness_binary or control
     roles = {"gateway": gateway, "control": control, "witness": witness}
     if args.recovery_control_binary is not None:
@@ -1524,7 +1524,7 @@ def main():
             args.performance_concurrency,
             minimum_prompt_tokens=int(metal is not None),
         )
-    scratch = Path(tempfile.mkdtemp(prefix="kgateway-kstack-transport-"))
+    scratch = Path(tempfile.mkdtemp(prefix="kfik-kstack-transport-"))
     evidence = None
     if args.evidence_output:
         args.evidence_output.parent.mkdir(parents=True, exist_ok=True)

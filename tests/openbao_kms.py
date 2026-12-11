@@ -17,7 +17,7 @@ from urllib.request import (
 from uuid import uuid4
 
 IMAGE = "ghcr.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9"
-KEY = "kgateway-egress"
+KEY = "kfik-egress"
 KEY_ID = f"openbao/transit/keys/{KEY}"
 
 
@@ -244,7 +244,7 @@ listener "tcp" {
   tls_min_version = "tls12"
 }
 """)
-    name = "kgateway-openbao-" + uuid4().hex
+    name = "kfik-openbao-" + uuid4().hex
     subprocess.run(
         [
             "docker",

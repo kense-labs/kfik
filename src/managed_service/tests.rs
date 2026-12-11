@@ -420,7 +420,7 @@ fn cloud_managed_acl(
     base_upstream: Option<SocketAddr>,
 ) -> String {
     // Node API requires a configured bearer env when management.enabled.
-    std::env::set_var("KGATEWAY_TEST_ADMIN_TOKEN", "managed-service-test-token");
+    std::env::set_var("KFIK_TEST_ADMIN_TOKEN", "managed-service-test-token");
     let traffic = base_upstream.map_or_else(String::new, |upstream| {
         format!(
             r#"
@@ -449,7 +449,7 @@ management {{
   enabled        = true
   address        = "{management_address}"
   path_prefix    = "/api/gateway"
-  auth_token_env = "KGATEWAY_TEST_ADMIN_TOKEN"
+  auth_token_env = "KFIK_TEST_ADMIN_TOKEN"
   allowed_ips    = ["127.0.0.1"]
 }}
 {traffic}

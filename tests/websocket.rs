@@ -3,11 +3,11 @@
 use futures_util::{SinkExt, StreamExt};
 use http::header::{AUTHORIZATION, COOKIE, ORIGIN, SEC_WEBSOCKET_PROTOCOL};
 use http::HeaderValue;
-use kgateway::config::{
+use kfik::config::{
     EntrypointConfig, GatewayConfig, LoadBalancerConfig, MiddlewareConfig, Protocol, RouterConfig,
     ServerConfig, ServiceConfig, Strategy,
 };
-use kgateway::Gateway;
+use kfik::Gateway;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;

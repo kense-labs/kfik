@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$Version = $env:KGATEWAY_VERSION,
-    [string]$InstallDir = $env:KGATEWAY_INSTALL_DIR,
+    [string]$Version,
+    [string]$InstallDir,
     [switch]$NoModifyPath
 )
 
@@ -12,26 +12,38 @@ Set-StrictMode -Version Latest
 [Net.ServicePointManager]::SecurityProtocol =
     [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$Program = "kgateway"
-$Repository = "kense-labs/kgateway"
-$ReleasesUrl = if ($env:KGATEWAY_RELEASES_URL) {
-    $env:KGATEWAY_RELEASES_URL.TrimEnd("/")
+$Program = "kfik"
+$Repository = "kense-labs/kfik"
+
+function Get-InstallerSetting {
+    param([string]$Name)
+    $value = [Environment]::GetEnvironmentVariable("KFIK_$Name")
+    if ($value) { return $value }
+    return [Environment]::GetEnvironmentVariable("KGATEWAY_$Name")
+}
+
+if (-not $Version) { $Version = Get-InstallerSetting "VERSION" }
+if (-not $InstallDir) { $InstallDir = Get-InstallerSetting "INSTALL_DIR" }
+$ReleaseOverride = Get-InstallerSetting "RELEASES_URL"
+$ApiOverride = Get-InstallerSetting "LATEST_API_URL"
+$ReleasesUrl = if ($ReleaseOverride) {
+    $ReleaseOverride.TrimEnd("/")
 } else {
     "https://github.com/$Repository/releases/download"
 }
-$LatestApiUrl = if ($env:KGATEWAY_LATEST_API_URL) {
-    $env:KGATEWAY_LATEST_API_URL
+$LatestApiUrl = if ($ApiOverride) {
+    $ApiOverride
 } else {
     "https://api.github.com/repos/$Repository/releases/latest"
 }
-$AllowInsecure = $env:KGATEWAY_ALLOW_INSECURE -eq "1"
-$SkipPathUpdate = $NoModifyPath -or $env:KGATEWAY_NO_MODIFY_PATH -eq "1"
-$TempDir = Join-Path ([System.IO.Path]::GetTempPath()) "kgateway-install-$([guid]::NewGuid().ToString('N'))"
+$AllowInsecure = (Get-InstallerSetting "ALLOW_INSECURE") -eq "1"
+$SkipPathUpdate = $NoModifyPath -or (Get-InstallerSetting "NO_MODIFY_PATH") -eq "1"
+$TempDir = Join-Path ([System.IO.Path]::GetTempPath()) "kfik-install-$([guid]::NewGuid().ToString('N'))"
 $PendingBinary = $null
 
 function Write-InstallerLog {
     param([Parameter(Mandatory = $true)][string]$Message)
-    Write-Host "kgateway installer: $Message"
+    Write-Host "kfik installer: $Message"
 }
 
 function Assert-SafeUrl {
@@ -52,7 +64,7 @@ function Invoke-InstallerDownload {
         try {
             Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Destination -Headers @{
                 Accept = "application/vnd.github+json"
-                "User-Agent" = "kgateway-installer"
+                "User-Agent" = "kfik-installer"
             } -TimeoutSec 300
             return
         } catch {
@@ -79,8 +91,9 @@ function Resolve-InstallerPlatform {
     )) {
         throw "This installer supports Windows only; use install.sh on macOS or Linux"
     }
-    if ($env:KGATEWAY_PLATFORM) {
-        $platform = $env:KGATEWAY_PLATFORM
+    $override = Get-InstallerSetting "PLATFORM"
+    if ($override) {
+        $platform = $override
     } else {
         $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
         switch ($architecture) {
@@ -170,7 +183,7 @@ try {
         if (-not $localAppData) {
             throw "LocalApplicationData is unavailable; pass -InstallDir explicitly"
         }
-        $InstallDir = Join-Path $localAppData "kgateway/bin"
+        $InstallDir = Join-Path $localAppData "kfik/bin"
     }
     $InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
 

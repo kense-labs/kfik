@@ -103,7 +103,7 @@ impl HttpUsageCloudTransport {
         }
         let mut builder = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
-            .user_agent(concat!("kgateway/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("kfik/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
             .referer(false);
         match &auth {

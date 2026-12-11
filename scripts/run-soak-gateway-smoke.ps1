@@ -3,16 +3,16 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 
-$Bin = if ($args.Count -ge 1) { $args[0] } else { ".\target\debug\kgateway.exe" }
+$Bin = if ($args.Count -ge 1) { $args[0] } else { ".\target\debug\kfik.exe" }
 if (-not (Test-Path $Bin)) {
-  Write-Host "building kgateway..."
-  cargo build --bin kgateway
-  $Bin = ".\target\debug\kgateway.exe"
+  Write-Host "building kfik..."
+  cargo build --bin kfik
+  $Bin = ".\target\debug\kfik.exe"
 }
 
-$Dur = if ($env:KGATEWAY_SOAK_DURATION) { $env:KGATEWAY_SOAK_DURATION } else { "30" }
-$HttpC = if ($env:KGATEWAY_SOAK_CONCURRENCY_HTTP) { $env:KGATEWAY_SOAK_CONCURRENCY_HTTP } else { "16" }
-$SseC = if ($env:KGATEWAY_SOAK_CONCURRENCY_SSE) { $env:KGATEWAY_SOAK_CONCURRENCY_SSE } else { "8" }
+$Dur = if ($env:KFIK_SOAK_DURATION) { $env:KFIK_SOAK_DURATION } else { "30" }
+$HttpC = if ($env:KFIK_SOAK_CONCURRENCY_HTTP) { $env:KFIK_SOAK_CONCURRENCY_HTTP } else { "16" }
+$SseC = if ($env:KFIK_SOAK_CONCURRENCY_SSE) { $env:KFIK_SOAK_CONCURRENCY_SSE } else { "8" }
 
 function Invoke-Python {
   param([string[]]$PythonArgs)

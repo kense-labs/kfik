@@ -1,4 +1,4 @@
-# kgateway - Justfile
+# kfik - Justfile
 
 default:
     @just --list
@@ -32,7 +32,7 @@ test:
 
     echo ""
     echo -e "${BOLD}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}"
-    echo -e "${BOLD}  kgateway — Test Suite${RESET}"
+    echo -e "${BOLD}  kfik — Test Suite${RESET}"
     echo -e "${BOLD}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}"
     echo ""
 

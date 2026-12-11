@@ -1,7 +1,7 @@
 # Official OpenAI SDK conformance
 
 This suite runs the pinned official Python SDK against a real
-`kgateway` process. It applies a complete inference policy through the
+`kfik` process. It applies a complete inference policy through the
 native managed snapshot API and uses a controllable HTTP/SSE upstream.
 
 The cases cover:
@@ -20,16 +20,16 @@ The cases cover:
 Run it from the Gateway repository:
 
 ```bash
-cargo build --locked --bin kgateway
+cargo build --locked --bin kfik
 python -m pip install --requirement tests/openai_sdk/requirements.txt
 python tests/openai_sdk/test_conformance.py
 ```
 
 The same commands work on Windows and automatically select
-`target/debug/kgateway.exe`. To exercise a binary at another location, set
-`KGATEWAY_BINARY` first:
+`target/debug/kfik.exe`. To exercise a binary at another location, set
+`KFIK_BINARY` first:
 
 ```powershell
-$env:KGATEWAY_BINARY = (Resolve-Path target/debug/kgateway.exe).Path
+$env:KFIK_BINARY = (Resolve-Path target/debug/kfik.exe).Path
 python tests/openai_sdk/test_conformance.py
 ```

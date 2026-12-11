@@ -3,7 +3,7 @@ use ed25519_dalek::{
     pkcs8::{spki::der::pem::LineEnding, EncodePrivateKey},
     SigningKey,
 };
-use kgateway::control_plane::{audit, delegation, state::State, util::isoformat};
+use kfik::control_plane::{audit, delegation, state::State, util::isoformat};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use time::{Duration, OffsetDateTime};

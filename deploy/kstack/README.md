@@ -1,6 +1,6 @@
-# Deploy kgateway with kstack
+# Deploy kfik with kstack
 
-Run kgateway, kstack and the control plane as separate services. The Compose bundle publishes the public TLS listener and binds the two operator interfaces to loopback. The Node API and MaaS listener use the private platform network.
+Run kfik, kstack and the control plane as separate services. The Compose bundle publishes the public TLS listener and binds the two operator interfaces to loopback. The Node API and MaaS listener use the private platform network.
 
 ## Prepare the configuration
 
@@ -14,11 +14,11 @@ cp server.yaml runtime/kstack/server.yaml
 cp control.json runtime/control/control.json
 ```
 
-Provision certificates with these names and file locations. The private keys need to be readable by their service container. The provided images run `kgateway` (both gateway and `control-plane`) as UID 10001 and `kstack` as UID 10003.
+Provision certificates with these names and file locations. The private keys need to be readable by their service container. The provided images run `kfik` (both gateway and `control-plane`) as UID 10001 and `kstack` as UID 10003.
 
 | Directory | Files |
 | --- | --- |
-| `runtime/gateway/tls` | `edge.crt` and `edge.key` for the public hostname. `node.crt` and `node.key` for the DNS name `kgateway`. `node-client-ca.pem` trusts the control-plane client certificate. `platform-ca.pem` trusts kstack and the control plane. `maas-client.pem` contains the client certificate and private key for the MaaS listener. `service-signing.key` contains the Ed25519 signing key in PKCS#8 PEM. |
+| `runtime/gateway/tls` | `edge.crt` and `edge.key` for the public hostname. `node.crt` and `node.key` for the DNS name `kfik`. `node-client-ca.pem` trusts the control-plane client certificate. `platform-ca.pem` trusts kstack and the control plane. `maas-client.pem` contains the client certificate and private key for the MaaS listener. `service-signing.key` contains the Ed25519 signing key in PKCS#8 PEM. |
 | `runtime/kstack/tls` | `maas.crt` and `maas.key` for the DNS name `kstack`. `gateway-client-ca.pem` trusts the gateway's MaaS client certificate. `gateway-1.pem` contains the Ed25519 public key. `platform-ca.pem` trusts the control plane. |
 | `runtime/control/tls` | `control.crt` and `control.key` for the DNS name `control-plane` and the local operator hostname. `platform-ca.pem` trusts the gateway Node API. `node-client.crt` and `node-client.key` are the control plane's client identity for the Node API. |
 
@@ -28,16 +28,16 @@ The control plane allocates the next window's replica leases during the final 30
 
 Each budget applies to one registered operation. Add `project` for a project budget and add both `project` and `env` for an environment budget. Each scoped budget requires its parent in the same tenant and operation. Assign each replica its exclusive request allowance. A replica with no share of a configured project or environment budget denies requests for that scope. Gateways charge all applicable budgets in one durable debit. Usage and sensitive admission records carry the tenant `lease_id` and the charged `scope_lease_ids` in project-to-environment order.
 
-The sample Node API allowlists the control plane at `172.29.249.10`. To use a different platform subnet, set `KGATEWAY_PLATFORM_SUBNET` and `KGATEWAY_CONTROL_INTERNAL_IP`, then update `management.allowed_ips` in both runtime ACL files.
+The sample Node API allowlists the control plane at `172.29.249.10`. To use a different platform subnet, set `KFIK_PLATFORM_SUBNET` and `KFIK_CONTROL_INTERNAL_IP`, then update `management.allowed_ips` in both runtime ACL files.
 
 ## Start the paired images
 
-Set `KGATEWAY_IMAGE` and `KSTACK_IMAGE` to the chosen image references and record both digests together for release and rollback. Both the data-plane proxy and the `control-plane` service (`kgateway control`) run from the single `kgateway` binary and OCI image published by this repository. The kstack Dockerfile packages a prebuilt Linux `cmd/gpuworks` executable named `kstack`.
+Set `KFIK_IMAGE` and `KSTACK_IMAGE` to the chosen image references and record both digests together for release and rollback. Both the data-plane proxy and the `control-plane` service (`kfik control`) run from the single `kfik` binary and OCI image published by this repository. The kstack Dockerfile packages a prebuilt Linux `cmd/gpuworks` executable named `kstack`.
 
 ```sh
 docker compose config --quiet
 docker compose up -d
-docker compose logs kgateway kstack control-plane
+docker compose logs kfik kstack control-plane
 ```
 
 The sample enables `GET /v1/models` for `tenant-example`. Create an operator-authorized Key with `POST /v1/keys` using `tenant`, `project`, `env`, `org`, `ttl_seconds` and the grant `{"maas.models.list":["urn:plat:maas:models"]}`. Use the returned Key as the public request's bearer credential.
@@ -50,10 +50,10 @@ Give stable and candidate deployments distinct kstack `served_name` values. The 
 
 The supplied `server.yaml` closes the legacy `/v1` entry on all of kstack's main listeners. Existing installations can keep `disable_legacy_gateway: false` during migration. Keep kstack's anonymous inference access disabled. Inventory the legacy API key prefixes and outstanding Files and Batches by tenant, then move one group of clients at a time.
 
-1. Publish the tenant's model aliases and grant the matching operations to its new Kense Keys. Change the client's base URL to kgateway and verify model listing, inference, and usage settlement for that tenant.
+1. Publish the tenant's model aliases and grant the matching operations to its new Kense Keys. Change the client's base URL to kfik and verify model listing, inference, and usage settlement for that tenant.
 2. Stop submitting work through the old entry. Let outstanding streams and batches finish, and download any results and files that must be retained. Legacy assets are tied to the original kstack key. New uploads and batches use the owning Kense Key.
 3. Revoke the migrated keys by prefix through the kstack console or `DELETE /api/v1/apikeys/{prefix}`. Check that the pilot keys receive `401` at the old entry and that clients in later groups can still use their own keys. To return a client to the old entry during the migration, issue a replacement key with the approved deployment scope.
-4. When all groups have moved, set `disable_legacy_gateway: true`, restart kstack, and retire the old `/v1` route at the reverse proxy or firewall. Verify `/v1` returns `404` on the main listeners, signed MaaS requests through kgateway still work, and kstack management and node connections are healthy.
+4. When all groups have moved, set `disable_legacy_gateway: true`, restart kstack, and retire the old `/v1` route at the reverse proxy or firewall. Verify `/v1` returns `404` on the main listeners, signed MaaS requests through kfik still work, and kstack management and node connections are healthy.
 
 ### Publish and roll back model weights
 
@@ -75,7 +75,7 @@ Check candidate health and its deployment revision in kstack before publishing. 
 
 Wait until each replica's reported `release_revision` equals the desired revision. Verify its reported `revision` and `snapshot_digest` via the exact Node API readiness check below. These publication records represent the latest confirmed application, and the Node API reports live readiness.
 
-During a paired upgrade, start the compatible kstack release before switching kgateway to the release that emits the `model_aliases` claim for discovery. The private MaaS listener also accepts earlier discovery credentials that omit the alias map. [Service-token contract](../../contracts/service-token-v1.schema.json)
+During a paired upgrade, start the compatible kstack release before switching kfik to the release that emits the `model_aliases` claim for discovery. The private MaaS listener also accepts earlier discovery credentials that omit the alias map. [Service-token contract](../../contracts/service-token-v1.schema.json)
 
 Upgrade all gateway replicas to a version that understands `tenant_targets` before the first scoped rollout. Restore the default routing for all active overrides and verify replica readiness before reverting gateways to a version that predates tenant overrides. [Platform policy contract](../../contracts/platform-policy-v1.schema.json)
 
@@ -127,7 +127,7 @@ The separate `CONTROL_AUDITOR_TOKEN` can read a tenant's audit chain at `GET /v1
 
 Set `requires_audit_receipt` on sensitive routes in the control-plane registry. The gateway obtains a durable, request-bound receipt from the configured control plane before forwarding the operation.
 
-To require a second durable copy, run the `kgateway` image with arguments `witness --config /path/to/witness.json` on separate storage in the audit fault domain. The witness configuration supplies `bind`, `port`, `state_file`, `tls.cert`, `tls.key`, `signing_key_file`, `append_token_env`, and `audit_token_env`. Give the witness its own TLS identity, Ed25519 key and separate append and recovery credentials.
+To require a second durable copy, run the `kfik` image with arguments `witness --config /path/to/witness.json` on separate storage in the audit fault domain. The witness configuration supplies `bind`, `port`, `state_file`, `tls.cert`, `tls.key`, `signing_key_file`, `append_token_env`, and `audit_token_env`. Give the witness its own TLS identity, Ed25519 key and separate append and recovery credentials.
 
 Set `audit_witness` in the main control configuration with the HTTPS `endpoint` ending in `/v1/anchors`, `token_env`, `ca_file`, and the witness's public `verification_key`. The optional `interval_seconds` controls periodic tenant-chain anchors and defaults to 60. Sensitive admission requires a verified witness signature when configured. Vault redemption then also requires the corresponding witness acknowledgement. The witness auditor can independently recover signed records at `/v1/anchors/{tenant}?after=0` and receives a signed read receipt.
 
@@ -135,12 +135,12 @@ Set `audit_witness` in the main control configuration with the HTTPS `endpoint` 
 
 The control plane and audit witness use WAL with SQLite versions that include the checkpoint race fix. Earlier SQLite runtimes use a rollback journal with full synchronous writes. [SQLite WAL checkpoint fix](https://sqlite.org/wal.html#the_wal_reset_bug)
 
-Prepare a replacement using the same release pair, replica identities, signing authorization, route policy, budgets and bootstrap ACL contents. Keep the independent audit witness running. Use the Rust `kgateway recovery` subcommand from the matching kgateway build (`cargo build --release --bin kgateway`); age cryptography is performed in-process without an external age or Python runtime. The source needs only the recipients file, while the replacement uses the private decryption identity from separate custody. The checkpoint holds the SQLite state. Preserve runtime configuration, certificates, key material, gateway ledgers and kstack storage through their respective recovery procedures. [age](https://github.com/FiloSottile/age/releases/tag/v1.3.2) · [SQLite Backup API](https://www.sqlite.org/backup.html)
+Prepare a replacement using the same release pair, replica identities, signing authorization, route policy, budgets and bootstrap ACL contents. Keep the independent audit witness running. Use the Rust `kfik recovery` subcommand from the matching kfik build (`cargo build --release --bin kfik`); age cryptography is performed in-process without an external age or Python runtime. The source needs only the recipients file, while the replacement uses the private decryption identity from separate custody. The checkpoint holds the SQLite state. Preserve runtime configuration, certificates, key material, gateway ledgers and kstack storage through their respective recovery procedures. [age](https://github.com/FiloSottile/age/releases/tag/v1.3.2) · [SQLite Backup API](https://www.sqlite.org/backup.html)
 
 Stop the old controller and keep its process stopped. Run `handoff` with its configured witness writer credential. The command checks that the writer lock is idle, synchronizes the audit heads, publishes an encrypted archive under a fresh name, and durably fences the old state. The independent witness signs the archive, policy and audit-head digests. Store the archive on separate storage. Retrying after a lost witness response uses the same archive path and the same fenced source.
 
 ```sh
-../../target/release/kgateway recovery handoff \
+../../target/release/kfik recovery handoff \
   --config /secure/primary/control.json \
   --archive /backup/control-2026-11-25.age \
   --recipients /secure/recipients.txt
@@ -149,7 +149,7 @@ Stop the old controller and keep its process stopped. Run `handoff` with its con
 Restore into a fresh state path with the configured writer credential and a separate witness reader credential in `RECOVERY_WITNESS_READER`. The tool verifies a fresh signed checkpoint, verifies the archive and SQLite integrity, and claims the checkpoint for one destination at the witness. The local `.restore` marker preserves the destination identity across an interrupted invocation. Retry there with the same inputs. On successful restore the marker is cleared and the normal control-plane startup can use the database.
 
 ```sh
-../../target/release/kgateway recovery restore \
+../../target/release/kfik recovery restore \
   --config /secure/replacement/control.json \
   --archive /backup/control-2026-11-25.age \
   --identity /secure/recovery.agekey \
@@ -184,4 +184,4 @@ An agent uses its workload credential on the private `POST /v1/delegations/excha
 
 ## Verify a release pair
 
-For public repositories, run **Paired MaaS conformance** on the kgateway candidate and supply the kstack repository and its full commit SHA. For a private kstack repository, call the same reusable workflow from the private repository and supply `gateway_repository`, `gateway_revision`, `kstack_repository`, and `kstack_revision`. Pin the workflow call and both checkouts by full SHA. The Actions logs and artifacts stay in the caller's repository, and its built-in token can read its own checkout. The workflow exercises weighted rollout, rollback and recovery with `--release-rollout --recovery`, and the Vault path with `--openbao`. A successful run records both commits and the contract digests in `paired-maas-revisions`. [Paired workflow](../../.github/workflows/paired-maas.yml)
+For public repositories, run **Paired MaaS conformance** on the kfik candidate and supply the kstack repository and its full commit SHA. For a private kstack repository, call the same reusable workflow from the private repository and supply `gateway_repository`, `gateway_revision`, `kstack_repository`, and `kstack_revision`. Pin the workflow call and both checkouts by full SHA. The Actions logs and artifacts stay in the caller's repository, and its built-in token can read its own checkout. The workflow exercises weighted rollout, rollback and recovery with `--release-rollout --recovery`, and the Vault path with `--openbao`. A successful run records both commits and the contract digests in `paired-maas-revisions`. [Paired workflow](../../.github/workflows/paired-maas.yml)

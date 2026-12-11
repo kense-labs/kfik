@@ -64,7 +64,7 @@ jobs:
       - name: Build the shipped Gateway release profile
         run: |
           bash scripts/run-cargo-annotated.sh cargo build --locked --release \
-            --bin kgateway \
+            --bin kfik \
             --example protocol_benchmark_upstream \
             --example protocol_benchmark_load \
             --example ai_benchmark_upstream \
@@ -91,14 +91,14 @@ jobs:
           python3 -m json.tool website/assets/performance-comparison.json >/dev/null
           python3 website/scripts/check_site.py
           echo '## Same-host multi-protocol comparison' >> "$GITHUB_STEP_SUMMARY"
-          echo '| Traffic | kgateway ops/s | NGINX ops/s | kgateway/NGINX | P99 ratio | Alignment |' >> "$GITHUB_STEP_SUMMARY"
+          echo '| Traffic | kfik ops/s | NGINX ops/s | kfik/NGINX | P99 ratio | Alignment |' >> "$GITHUB_STEP_SUMMARY"
           echo '| --- | ---: | ---: | ---: | ---: | --- |' >> "$GITHUB_STEP_SUMMARY"
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json
 
           data = json.load(open("website/assets/performance-comparison.json"))
           for profile in data["profiles"].values():
-              a3s = profile["proxies"]["kgateway"]["median"]
+              a3s = profile["proxies"]["kfik"]["median"]
               nginx = profile["proxies"]["nginx"]["median"]
               ratios = profile["comparison"]
               print(
@@ -127,14 +127,14 @@ jobs:
           python3 -m json.tool website/assets/ai-gateway-comparison.json >/dev/null
           python3 website/scripts/check_site.py
           echo '## AI token-streaming comparison' >> "$GITHUB_STEP_SUMMARY"
-          echo '| Profile | kgateway TTFT P50 | NGINX TTFT P50 | TTFT ratio | ITL P99 ratio | Token goodput ratio |' >> "$GITHUB_STEP_SUMMARY"
+          echo '| Profile | kfik TTFT P50 | NGINX TTFT P50 | TTFT ratio | ITL P99 ratio | Token goodput ratio |' >> "$GITHUB_STEP_SUMMARY"
           echo '| --- | ---: | ---: | ---: | ---: | ---: |' >> "$GITHUB_STEP_SUMMARY"
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json
 
           data = json.load(open("website/assets/ai-gateway-comparison.json"))
           for profile in data["profiles"].values():
-              a3s = profile["products"]["kgateway"]["median"]
+              a3s = profile["products"]["kfik"]["median"]
               nginx = profile["products"]["nginx"]["median"]
               ratios = profile["comparison"]
               print(

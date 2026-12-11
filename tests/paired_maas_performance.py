@@ -284,7 +284,7 @@ def measure(workload, model, ingresses, binaries, engine):
         },
         "binary_sha256": {name: file_digest(path) for name, path in binaries.items()},
         "control_plane_sha256": {
-            "kgateway": file_digest(binaries.get("control-plane", binaries["kgateway"]))
+            "kfik": file_digest(binaries.get("control-plane", binaries["kfik"]))
         },
         "engine": engine,
         "workload": {
@@ -296,7 +296,7 @@ def measure(workload, model, ingresses, binaries, engine):
             "warmup_per_trial": workload.concurrency,
             "rounds_per_ingress": ROUNDS,
             "transport": "HTTP/1.1 over TLS, one reusable connection per worker",
-            "kgateway": "Kense Key, durable quota and usage, sensitive admission with separate audit witness, then kstack mTLS",
+            "kfik": "Kense Key, durable quota and usage, sensitive admission with separate audit witness, then kstack mTLS",
             "kstack-direct": "private mTLS listener with preissued service credentials and matched usage starts",
             "percentile": "nearest-rank P99 over all measured requests; warmup excluded",
         },

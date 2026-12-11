@@ -51,7 +51,7 @@ report_failure() {
   printf '::error file=scripts/run-proxy-comparison.sh,line=%s,title=Protocol benchmark failed::stage=%s; exit=%s\n' \
     "$line" "$benchmark_stage" "$status"
   for log in \
-    "$output_root/kgateway.log" \
+    "$output_root/kfik.log" \
     "$output_root/nginx.log" \
     "$output_root/protocol-upstream.log" \
     "$output_root/upstream.log"; do
@@ -92,7 +92,7 @@ proxy_port() {
   local proxy="$1"
   local a3s_port="$2"
   local nginx_port="$3"
-  if [[ "$proxy" == "kgateway" ]]; then
+  if [[ "$proxy" == "kfik" ]]; then
     printf '%s' "$a3s_port"
   else
     printf '%s' "$nginx_port"
@@ -253,8 +253,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
   -out "$certificate" >/dev/null 2>&1
 printf '\x00\x00\x00\x00\x00' >"$grpc_request"
 
-benchmark_stage="validate kgateway configuration"
-"$repository_root/target/release/kgateway" validate \
+benchmark_stage="validate kfik configuration"
+"$repository_root/target/release/kfik" validate \
   --config "$fixture_root/gateway.acl"
 benchmark_stage="validate NGINX upstream configuration"
 nginx -t -c "$fixture_root/nginx-upstream.conf"
@@ -275,15 +275,15 @@ wait_for_tcp 18090
 wait_for_tcp 18091
 wait_for_tcp 18093
 
-benchmark_stage="start kgateway and NGINX"
+benchmark_stage="start kfik and NGINX"
 nginx -c "$fixture_root/nginx-gateway.conf" -g 'daemon off;' \
   >"$output_root/nginx.log" 2>&1 &
 nginx_pid=$!
-"$repository_root/target/release/kgateway" --config "$fixture_root/gateway.acl" \
-  >"$output_root/kgateway.log" 2>&1 &
+"$repository_root/target/release/kfik" --config "$fixture_root/gateway.acl" \
+  >"$output_root/kfik.log" 2>&1 &
 a3s_pid=$!
 
-benchmark_stage="wait for kgateway and NGINX"
+benchmark_stage="wait for kfik and NGINX"
 wait_for_endpoint "http://127.0.0.1:18081/benchmark"
 wait_for_endpoint "http://127.0.0.1:18082/benchmark"
 wait_for_endpoint "https://127.0.0.1:18443/benchmark" --insecure
@@ -292,9 +292,9 @@ wait_for_tcp 19081
 wait_for_tcp 19083
 
 for profile in "${profiles[@]}"; do
-  benchmark_stage="warm up ${profile} through kgateway"
-  run_profile "$profile" kgateway \
-    "$output_root/warmup-${profile}-kgateway.json" "$warmup_seconds"
+  benchmark_stage="warm up ${profile} through kfik"
+  run_profile "$profile" kfik \
+    "$output_root/warmup-${profile}-kfik.json" "$warmup_seconds"
   benchmark_stage="warm up ${profile} through NGINX"
   run_profile "$profile" nginx \
     "$output_root/warmup-${profile}-nginx.json" "$warmup_seconds"
@@ -302,9 +302,9 @@ done
 
 for trial in $(seq 1 "$trials"); do
   if (( trial % 2 == 1 )); then
-    order=(kgateway nginx)
+    order=(kfik nginx)
   else
-    order=(nginx kgateway)
+    order=(nginx kfik)
   fi
   for profile in "${profiles[@]}"; do
     for proxy in "${order[@]}"; do
@@ -329,7 +329,7 @@ python3 "$repository_root/scripts/export-proxy-comparison.py" \
   --logical-cpus "${LOGICAL_CPUS:-$(nproc)}" \
   --memory-mib "${MEMORY_MIB:-0}" \
   --kernel "${KERNEL_VERSION:-$(uname -srmo)}" \
-  --a3s-version "$("$repository_root/target/release/kgateway" --version)" \
+  --a3s-version "$("$repository_root/target/release/kfik" --version)" \
   --nginx-version "$(nginx -v 2>&1)" \
   --oha-version "$(oha --version)" \
   --trials "$trials" \

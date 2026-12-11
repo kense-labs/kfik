@@ -96,8 +96,8 @@ pub(crate) struct SkillSearchArgs {
     skill_dirs: Vec<PathBuf>,
 }
 
-pub(crate) async fn operate_agent(command: &AgentCommands) -> kgateway::Result<()> {
-    use kgateway::agent::{find_executable, AgentRegistry, AgentRuntime};
+pub(crate) async fn operate_agent(command: &AgentCommands) -> kfik::Result<()> {
+    use kfik::agent::{find_executable, AgentRegistry, AgentRuntime};
 
     let registry = AgentRegistry::with_builtins();
     match command {
@@ -117,7 +117,7 @@ pub(crate) async fn operate_agent(command: &AgentCommands) -> kgateway::Result<(
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&profiles)
-                        .map_err(|error| kgateway::GatewayError::Other(error.to_string()))?
+                        .map_err(|error| kfik::GatewayError::Other(error.to_string()))?
                 );
             } else {
                 for profile in registry.profiles() {
@@ -151,7 +151,7 @@ pub(crate) async fn operate_agent(command: &AgentCommands) -> kgateway::Result<(
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&body)
-                        .map_err(|error| kgateway::GatewayError::Other(error.to_string()))?
+                        .map_err(|error| kfik::GatewayError::Other(error.to_string()))?
                 );
             } else {
                 println!("Agent:       {} ({})", profile.display_name(), profile.id());
@@ -195,8 +195,8 @@ pub(crate) async fn operate_agent(command: &AgentCommands) -> kgateway::Result<(
     Ok(())
 }
 
-pub(crate) async fn operate_skill(command: &SkillCommands) -> kgateway::Result<()> {
-    use kgateway::agent::{AgentRegistry, AgentRuntime, SkillCatalog, SkillDiscovery};
+pub(crate) async fn operate_skill(command: &SkillCommands) -> kfik::Result<()> {
+    use kfik::agent::{AgentRegistry, AgentRuntime, SkillCatalog, SkillDiscovery};
 
     let registry = AgentRegistry::with_builtins();
     match command {
@@ -216,7 +216,7 @@ pub(crate) async fn operate_skill(command: &SkillCommands) -> kgateway::Result<(
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&skills)
-                        .map_err(|error| kgateway::GatewayError::Other(error.to_string()))?
+                        .map_err(|error| kfik::GatewayError::Other(error.to_string()))?
                 );
             } else {
                 for skill in catalog.skills() {
@@ -250,7 +250,7 @@ pub(crate) async fn operate_skill(command: &SkillCommands) -> kgateway::Result<(
             task,
         } => {
             if task.trim().is_empty() {
-                return Err(kgateway::GatewayError::Skill(
+                return Err(kfik::GatewayError::Skill(
                     "--task must not be empty".to_string(),
                 ));
             }
@@ -274,9 +274,9 @@ pub(crate) async fn operate_skill(command: &SkillCommands) -> kgateway::Result<(
 
 fn discover_skills(
     search: &SkillSearchArgs,
-    registry: &kgateway::agent::AgentRegistry,
-) -> kgateway::Result<kgateway::agent::SkillCatalog> {
-    use kgateway::agent::{SkillCatalog, SkillDiscovery};
+    registry: &kfik::agent::AgentRegistry,
+) -> kfik::Result<kfik::agent::SkillCatalog> {
+    use kfik::agent::{SkillCatalog, SkillDiscovery};
 
     let mut discovery = SkillDiscovery::new(&search.workspace)
         .with_explicit_roots(search.skill_dirs.iter().cloned());
@@ -303,11 +303,11 @@ fn join_arguments(arguments: &[OsString]) -> String {
     }
 }
 
-fn require_agent_success(agent: &str, status: std::process::ExitStatus) -> kgateway::Result<()> {
+fn require_agent_success(agent: &str, status: std::process::ExitStatus) -> kfik::Result<()> {
     if status.success() {
         Ok(())
     } else {
-        Err(kgateway::GatewayError::Agent(format!(
+        Err(kfik::GatewayError::Agent(format!(
             "agent `{agent}` exited with {}",
             status
                 .code()

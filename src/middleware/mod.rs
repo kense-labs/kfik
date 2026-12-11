@@ -66,7 +66,7 @@ pub struct RequestContext {
 /// Implement this trait and register the value with [`MiddlewareRegistry`] to
 /// embed application-specific policy in a programmatic Gateway deployment.
 /// Registered middleware is compiled into the same immutable route snapshot as
-/// built-in middleware. The standalone `kgateway` binary does not load
+/// built-in middleware. The standalone `kfik` binary does not load
 /// dynamic libraries or Wasm plugins.
 // `#[async_trait]` expands each method to a boxed `Future` and adds a bare
 // `#[must_use]`, which newer clippy flags as `double_must_use` because the

@@ -103,7 +103,7 @@ impl Rule {
     /// # Examples
     ///
     /// ```rust,ignore
-    /// use kgateway::router::Rule;
+    /// use kfik::router::Rule;
     ///
     /// let rule = Rule::parse("Host(`example.com`) && PathPrefix(`/api`)").unwrap();
     /// ```

@@ -10,7 +10,7 @@ fn crate_publication_is_source_bound_tested_and_idempotent() {
     assert!(workflow.contains("cargo publish --locked --dry-run"));
     assert!(workflow.contains("already exists; skipping upload"));
     assert!(workflow.contains("cargo publish --locked"));
-    assert!(workflow.contains("cargo info \"kgateway@$VERSION\""));
+    assert!(workflow.contains("cargo info \"kfik@$VERSION\""));
 
     for action in workflow.lines().filter_map(|line| {
         line.trim()
@@ -29,7 +29,7 @@ fn crate_publication_is_source_bound_tested_and_idempotent() {
 
 #[test]
 fn patch_release_metadata_is_synchronized() {
-    let chart = include_str!("../deploy/helm/kgateway/Chart.yaml");
+    let chart = include_str!("../deploy/helm/kfik/Chart.yaml");
     let release: serde_json::Value = serde_json::from_str(include_str!("../release.json")).unwrap();
     let version = env!("CARGO_PKG_VERSION");
 

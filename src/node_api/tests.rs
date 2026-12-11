@@ -42,7 +42,7 @@ fn node_api_exposes_version() {
     let response = api.handle(&Method::GET, "/api/gateway/version", &state);
 
     assert_eq!(response.status, 200);
-    assert!(response.body.contains("kgateway"));
+    assert!(response.body.contains("kfik"));
 }
 
 #[test]
@@ -109,7 +109,7 @@ async fn node_api_health_exposes_the_durable_usage_spool() {
 fn version_info_identifies_the_machine_contract() {
     let version = VersionInfo::current();
 
-    assert_eq!(version.name, "kgateway");
+    assert_eq!(version.name, "kfik");
     assert!(!version.version.is_empty());
     assert_eq!(version.api_version, "v1");
 }

@@ -14,10 +14,10 @@ on:
   workflow_call:
     inputs:
       gateway_repository:
-        description: kgateway repository when called from a different repository
+        description: kfik repository when called from a different repository
         type: string
       gateway_revision:
-        description: Full kgateway commit SHA when called from a different repository
+        description: Full kfik commit SHA when called from a different repository
         type: string
       runner:
         description: Runner label in the caller repository
@@ -42,8 +42,8 @@ jobs:
     timeout-minutes: 35
     env:
       TZ: UTC
-      KGATEWAY_REPOSITORY: ${{ inputs.gateway_repository || github.repository }}
-      KGATEWAY_REVISION: ${{ inputs.gateway_revision || github.sha }}
+      KFIK_REPOSITORY: ${{ inputs.gateway_repository || github.repository }}
+      KFIK_REVISION: ${{ inputs.gateway_revision || github.sha }}
       KSTACK_REPOSITORY: ${{ inputs.kstack_repository }}
       KSTACK_REVISION: ${{ inputs.kstack_revision }}
     steps:
@@ -51,16 +51,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$KGATEWAY_REPOSITORY" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]
-          [[ "$KGATEWAY_REVISION" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$KFIK_REPOSITORY" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]
+          [[ "$KFIK_REVISION" =~ ^[a-f0-9]{40}$ ]]
           [[ "$KSTACK_REPOSITORY" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]
           [[ "$KSTACK_REVISION" =~ ^[a-f0-9]{40}$ ]]
 
       - uses: actions/checkout@v4
         with:
-          repository: ${{ env.KGATEWAY_REPOSITORY }}
-          ref: ${{ env.KGATEWAY_REVISION }}
-          path: kgateway
+          repository: ${{ env.KFIK_REPOSITORY }}
+          ref: ${{ env.KFIK_REVISION }}
+          path: kfik
           persist-credentials: false
 
       - name: Checkout the paired kstack commit
@@ -91,7 +91,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: kgateway
+          workspaces: kfik
 
       - name: Build the kstack web bundle
         working-directory: kstack/ui
@@ -110,11 +110,11 @@ jobs:
           go build -o "$RUNNER_TEMP/kstack" ./cmd/gpuworks
           go build -o "$RUNNER_TEMP/fleet-host" ./test/l2/cmd/fleet-host
 
-      - name: Build kgateway and run the paired test
-        working-directory: kgateway
+      - name: Build kfik and run the paired test
+        working-directory: kfik
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$KGATEWAY_REVISION"
+          test "$(git rev-parse HEAD)" = "$KFIK_REVISION"
           python -m pip install cryptography==50.0.2 mcp==1.29.0 a2a-sdk==1.3.0 openapi-spec-validator==0.7.2
           cargo test --locked --lib control_plane
           cargo test --locked \
@@ -124,27 +124,27 @@ jobs:
             --test control_plane_registry_artifacts \
             --test control_plane_state_flows \
             --test control_plane_witness_archive
-          cargo build --locked --bin kgateway
+          cargo build --locked --bin kfik
           python tests/kstack_maas_transport.py \
-            --kgateway target/debug/kgateway \
+            --kfik target/debug/kfik \
             --kstack "$RUNNER_TEMP/kstack" \
             --fleet-host "$RUNNER_TEMP/fleet-host" \
             --openbao
           GOBIN="$RUNNER_TEMP/recovery-tools" go install filippo.io/age/cmd/age@v1.3.2 filippo.io/age/cmd/age-keygen@v1.3.2
           PATH="$RUNNER_TEMP/recovery-tools:$PATH" python tests/kstack_maas_transport.py \
-            --kgateway target/debug/kgateway \
+            --kfik target/debug/kfik \
             --kstack "$RUNNER_TEMP/kstack" \
             --fleet-host "$RUNNER_TEMP/fleet-host" \
             --release-rollout --recovery
           python tests/kstack_maas_transport.py \
-            --kgateway target/debug/kgateway \
+            --kfik target/debug/kfik \
             --kstack "$RUNNER_TEMP/kstack" \
             --fleet-host "$RUNNER_TEMP/fleet-host" \
             --performance-output "$RUNNER_TEMP/paired-maas-performance.json"
-          target/debug/kgateway registry --config deploy/kstack/control.json --output "$RUNNER_TEMP/registry"
+          target/debug/kfik registry --config deploy/kstack/control.json --output "$RUNNER_TEMP/registry"
           cmp contracts/openapi.json "$RUNNER_TEMP/registry/openapi.json"
           {
-            printf 'kgateway %s\n' "$(git rev-parse HEAD)"
+            printf 'kfik %s\n' "$(git rev-parse HEAD)"
             printf '%s %s\n' "$KSTACK_REPOSITORY" "$KSTACK_REVISION"
             PYTHONPATH=tests python -c 'from openbao_kms import IMAGE; print("openbao", IMAGE)'
             sha256sum contracts/*.schema.json

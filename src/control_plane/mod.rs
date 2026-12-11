@@ -1,4 +1,4 @@
-//! Kense OS control plane, built directly into `kgateway`.
+//! Kense OS control plane, built directly into `kfik`.
 //!
 //! This module keeps the existing HTTP, SQLite, digest, and signature contracts
 //! so an existing control-plane database can be reopened without a data migration.

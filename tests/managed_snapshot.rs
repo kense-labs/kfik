@@ -1,9 +1,9 @@
 #[path = "support/node_auth.rs"]
 mod node_auth;
 
-use kgateway::managed_snapshot::{ManagedSnapshot, ManagedSnapshotState, ManagedSnapshotStatus};
-use kgateway::time::{SignedDuration as Duration, Timestamp};
-use kgateway::{config::GatewayConfig, Gateway};
+use kfik::managed_snapshot::{ManagedSnapshot, ManagedSnapshotState, ManagedSnapshotStatus};
+use kfik::time::{SignedDuration as Duration, Timestamp};
+use kfik::{config::GatewayConfig, Gateway};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -116,7 +116,7 @@ management {{
   enabled        = true
   address        = "127.0.0.1:{management_port}"
   path_prefix    = "/api/gateway"
-  auth_token_env = "KGATEWAY_TEST_NODE_TOKEN"
+  auth_token_env = "KFIK_TEST_NODE_TOKEN"
   allowed_ips    = ["127.0.0.1"]
 }}
 "#
@@ -149,7 +149,7 @@ management {{
   enabled        = true
   address        = "127.0.0.1:{management_port}"
   path_prefix    = "/api/gateway"
-  auth_token_env = "KGATEWAY_TEST_NODE_TOKEN"
+  auth_token_env = "KFIK_TEST_NODE_TOKEN"
   allowed_ips    = ["127.0.0.1"]
 }}
 "#

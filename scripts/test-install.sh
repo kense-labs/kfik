@@ -3,7 +3,7 @@
 set -euo pipefail
 
 repository_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-fixture_root=$(mktemp -d "${TMPDIR:-/tmp}/kgateway-installer-test.XXXXXX")
+fixture_root=$(mktemp -d "${TMPDIR:-/tmp}/kfik-installer-test.XXXXXX")
 server_pid=""
 
 cleanup() {
@@ -16,21 +16,21 @@ cleanup() {
 trap cleanup EXIT
 
 version="9.8.7-test"
-binary_version="kgateway ${version} 1234567890abcdef1234567890abcdef12345678"
+binary_version="kfik ${version} 1234567890abcdef1234567890abcdef12345678"
 platform="linux-x86_64-musl"
-archive="kgateway-${version}-${platform}.tar.gz"
+archive="kfik-${version}-${platform}.tar.gz"
 release_dir="$fixture_root/download/v${version}"
 install_dir="$fixture_root/install"
 port_file="$fixture_root/port"
 mkdir -p "$release_dir" "$fixture_root/archive"
 printf '{"tag_name":"v%s"}\n' "$version" > "$fixture_root/latest.json"
 
-cat > "$fixture_root/archive/kgateway" <<EOF
+cat > "$fixture_root/archive/kfik" <<EOF
 #!/bin/sh
 printf '%s\n' '${binary_version}'
 EOF
-chmod 755 "$fixture_root/archive/kgateway"
-tar -czf "$release_dir/$archive" -C "$fixture_root/archive" kgateway
+chmod 755 "$fixture_root/archive/kfik"
+tar -czf "$release_dir/$archive" -C "$fixture_root/archive" kfik
 
 if command -v sha256sum >/dev/null 2>&1; then
   archive_sha=$(sha256sum "$release_dir/$archive" | awk '{print $1}')
@@ -66,39 +66,39 @@ done
 port=$(<"$port_file")
 releases_url="http://127.0.0.1:${port}/download"
 
-installer_output=$(KGATEWAY_RELEASES_URL="$releases_url" \
-  KGATEWAY_PLATFORM="$platform" \
-  KGATEWAY_ALLOW_INSECURE=1 \
+installer_output=$(KFIK_RELEASES_URL="$releases_url" \
+  KFIK_PLATFORM="$platform" \
+  KFIK_ALLOW_INSECURE=1 \
   sh "$repository_root/install.sh" \
     --version "$version" \
     --install-dir "$install_dir" \
     --no-modify-path)
 
 grep -F "verified SHA-256" <<<"$installer_output" >/dev/null
-grep -F "installed kgateway ${version}" <<<"$installer_output" >/dev/null
-[[ -x "$install_dir/kgateway" ]]
-[[ "$("$install_dir/kgateway" --version)" == "$binary_version" ]]
+grep -F "installed kfik ${version}" <<<"$installer_output" >/dev/null
+[[ -x "$install_dir/kfik" ]]
+[[ "$("$install_dir/kfik" --version)" == "$binary_version" ]]
 
 latest_install_dir="$fixture_root/install-latest"
-KGATEWAY_RELEASES_URL="$releases_url" \
-  KGATEWAY_LATEST_API_URL="http://127.0.0.1:${port}/latest.json" \
-  KGATEWAY_PLATFORM="$platform" \
-  KGATEWAY_ALLOW_INSECURE=1 \
+KFIK_RELEASES_URL="$releases_url" \
+  KFIK_LATEST_API_URL="http://127.0.0.1:${port}/latest.json" \
+  KFIK_PLATFORM="$platform" \
+  KFIK_ALLOW_INSECURE=1 \
   sh "$repository_root/install.sh" \
     --install-dir "$latest_install_dir" \
     --no-modify-path >/dev/null
-[[ "$("$latest_install_dir/kgateway" --version)" == "$binary_version" ]]
+[[ "$("$latest_install_dir/kfik" --version)" == "$binary_version" ]]
 
 installed_sha_before=$(if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum "$install_dir/kgateway" | awk '{print $1}'
+  sha256sum "$install_dir/kfik" | awk '{print $1}'
 else
-  shasum -a 256 "$install_dir/kgateway" | awk '{print $1}'
+  shasum -a 256 "$install_dir/kfik" | awk '{print $1}'
 fi)
 printf '%064d  %s\n' 0 "$archive" > "$release_dir/$archive.sha256"
 
-if KGATEWAY_RELEASES_URL="$releases_url" \
-  KGATEWAY_PLATFORM="$platform" \
-  KGATEWAY_ALLOW_INSECURE=1 \
+if KFIK_RELEASES_URL="$releases_url" \
+  KFIK_PLATFORM="$platform" \
+  KFIK_ALLOW_INSECURE=1 \
   sh "$repository_root/install.sh" \
     --version "$version" \
     --install-dir "$install_dir" \
@@ -108,14 +108,14 @@ if KGATEWAY_RELEASES_URL="$releases_url" \
 fi
 
 installed_sha_after=$(if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum "$install_dir/kgateway" | awk '{print $1}'
+  sha256sum "$install_dir/kfik" | awk '{print $1}'
 else
-  shasum -a 256 "$install_dir/kgateway" | awk '{print $1}'
+  shasum -a 256 "$install_dir/kfik" | awk '{print $1}'
 fi)
 [[ "$installed_sha_before" == "$installed_sha_after" ]]
 
 for unsupported_platform in darwin-arm64 windows-x86_64 plan9-mips; do
-  if output=$(KGATEWAY_PLATFORM="$unsupported_platform" sh "$repository_root/install.sh" \
+  if output=$(KFIK_PLATFORM="$unsupported_platform" sh "$repository_root/install.sh" \
     --version "$version" --install-dir "$install_dir" --no-modify-path 2>&1); then
     echo "installer accepted unsupported platform $unsupported_platform" >&2
     exit 1
@@ -124,4 +124,23 @@ for unsupported_platform in darwin-arm64 windows-x86_64 plan9-mips; do
 done
 
 sh "$repository_root/install.sh" --help | grep -F -- "--install-dir" >/dev/null
+
+legacy_version="9.8.6-test"
+legacy_archive="kgateway-${legacy_version}-${platform}.tar.gz"
+legacy_dir="$fixture_root/download/v${legacy_version}"
+legacy_install_dir="$fixture_root/install-legacy"
+mkdir "$legacy_dir"
+printf '#!/bin/sh\nprintf "%%s\\n" "kgateway %s"\n' "$legacy_version" > "$fixture_root/archive/kgateway"
+chmod 755 "$fixture_root/archive/kgateway"
+tar -czf "$legacy_dir/$legacy_archive" -C "$fixture_root/archive" kgateway
+if command -v sha256sum >/dev/null 2>&1; then
+  (cd "$legacy_dir" && sha256sum "$legacy_archive" > "$legacy_archive.sha256")
+else
+  (cd "$legacy_dir" && shasum -a 256 "$legacy_archive" > "$legacy_archive.sha256")
+fi
+legacy_output=$(KGATEWAY_RELEASES_URL="$releases_url" KGATEWAY_PLATFORM="$platform" KGATEWAY_ALLOW_INSECURE=1 \
+  sh "$repository_root/install.sh" --version "$legacy_version" --install-dir "$legacy_install_dir" --no-modify-path)
+grep -F "verified SHA-256" <<<"$legacy_output" >/dev/null
+[[ "$("$legacy_install_dir/kfik" --version)" == "kgateway $legacy_version" ]]
+
 echo "Linux installer tests passed."

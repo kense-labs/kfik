@@ -162,11 +162,11 @@ class EnterpriseGaStatusTests(unittest.TestCase):
                 "--envelope-status lab-extended\n", encoding="utf-8"
             )
             (scripts / "run-soak-gateway-published.sh").write_text(
-                "KGATEWAY_DEDICATED_RUNNER\n7200\n--envelope-status published\n",
+                "KFIK_DEDICATED_RUNNER\n7200\n--envelope-status published\n",
                 encoding="utf-8",
             )
             (scripts / "run-soak-gateway-published.ps1").write_text(
-                "KGATEWAY_DEDICATED_RUNNER\n7200\n--envelope-status published\n",
+                "KFIK_DEDICATED_RUNNER\n7200\n--envelope-status published\n",
                 encoding="utf-8",
             )
             old_root = mod.ROOT
@@ -204,7 +204,7 @@ class EnterpriseGaStatusTests(unittest.TestCase):
             ):
                 body = f"--envelope-status {status}\n{profiles}\n"
                 if "published" in name:
-                    body += "KGATEWAY_DEDICATED_RUNNER\n7200\n"
+                    body += "KFIK_DEDICATED_RUNNER\n7200\n"
                 (scripts / name).write_text(body, encoding="utf-8")
             old_root = mod.ROOT
             mod.ROOT = root
@@ -684,7 +684,7 @@ class EnterpriseGaStatusTests(unittest.TestCase):
                     "memory_gb": 64,
                 },
                 "gateway": {
-                    "version": "kgateway 1.1.1",
+                    "version": "kfik 1.1.1",
                     "git_sha": "a" * 40,
                 },
             },

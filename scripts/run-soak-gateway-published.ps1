@@ -12,21 +12,21 @@ function Require-Env([string]$Name) {
   return $v
 }
 
-$dedicated = Require-Env "KGATEWAY_DEDICATED_RUNNER"
-if ($dedicated -ne "1") { throw "refuse: KGATEWAY_DEDICATED_RUNNER must be 1" }
-Require-Env "KGATEWAY_HW_HOST" | Out-Null
-Require-Env "KGATEWAY_HW_CPU_MODEL" | Out-Null
-Require-Env "KGATEWAY_HW_MEMORY_GB" | Out-Null
+$dedicated = Require-Env "KFIK_DEDICATED_RUNNER"
+if ($dedicated -ne "1") { throw "refuse: KFIK_DEDICATED_RUNNER must be 1" }
+Require-Env "KFIK_HW_HOST" | Out-Null
+Require-Env "KFIK_HW_CPU_MODEL" | Out-Null
+Require-Env "KFIK_HW_MEMORY_GB" | Out-Null
 
-$Bin = if ($args.Count -ge 1) { $args[0] } else { ".\target\release\kgateway.exe" }
+$Bin = if ($args.Count -ge 1) { $args[0] } else { ".\target\release\kfik.exe" }
 if (-not (Test-Path $Bin)) {
-  Write-Host "building release kgateway..."
-  cargo build --locked --release --bin kgateway
-  $Bin = ".\target\release\kgateway.exe"
+  Write-Host "building release kfik..."
+  cargo build --locked --release --bin kfik
+  $Bin = ".\target\release\kfik.exe"
 }
 
-$Dur = if ($env:KGATEWAY_SOAK_DURATION) { $env:KGATEWAY_SOAK_DURATION } else { "7200" }
-$C = if ($env:KGATEWAY_SOAK_CONCURRENCY) { $env:KGATEWAY_SOAK_CONCURRENCY } else { "16" }
+$Dur = if ($env:KFIK_SOAK_DURATION) { $env:KFIK_SOAK_DURATION } else { "7200" }
+$C = if ($env:KFIK_SOAK_CONCURRENCY) { $env:KFIK_SOAK_CONCURRENCY } else { "16" }
 
 function Invoke-Python {
   param([string[]]$PythonArgs)

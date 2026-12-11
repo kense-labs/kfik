@@ -4,9 +4,9 @@ The repository publishes complementary performance datasets.
 
 - Criterion measurements for route matching, middleware execution, and ACL
   parsing without socket or upstream work.
-- A same-host kgateway and NGINX matrix covering every traffic type
+- A same-host kfik and NGINX matrix covering every traffic type
   implemented by the Gateway data plane.
-- A paired MaaS baseline comparing kgateway with the private kstack listener.
+- A paired MaaS baseline comparing kfik with the private kstack listener.
 
 ## Criterion
 
@@ -32,17 +32,17 @@ regression evidence; they are not capacity envelopes.
 
 ## Paired MaaS baseline
 
-Run the load against a single kstack deployment served by the `fleet-host` test engine. The two paths use the same JSON bodies and the same warm engine. The direct path uses the private mTLS listener with preissued service tokens and usage starts. The public path enters kgateway over TLS with a Kense Key, durable quota and metering, and the independent audit witness enabled. Both paths deliver their MaaS token usage to the control plane.
+Run the load against a single kstack deployment served by the `fleet-host` test engine. The two paths use the same JSON bodies and the same warm engine. The direct path uses the private mTLS listener with preissued service tokens and usage starts. The public path enters kfik over TLS with a Kense Key, durable quota and metering, and the independent audit witness enabled. Both paths deliver their MaaS token usage to the control plane.
 
 ```sh
 uv run tests/kstack_maas_transport.py \
-  --kgateway target/debug/kgateway \
+  --kfik target/debug/kfik \
   --kstack /path/to/kstack \
   --fleet-host /path/to/fleet-host \
   --performance-output /tmp/paired-maas-performance.json
 ```
 
-The default workload runs two rounds of 64 measured requests per protocol and path, with eight TLS workers and one warmup per worker per trial. It alternates path order and measures the first SSE content delta and the `[DONE]` event. The report records per-request samples, throughput, P99, error and stream interruption rates, host load, and exact SHA-256 hashes of the artifacts. The paired workflow archives the report with the tested revisions. The local ARM64 sample uses debug kgateway and records a shared host under concurrent compilation. Production capacity validation uses the target deployment and real model hardware. [Local result](soak/results/paired-maas-arm64-local.json) · [Paired workload](../tests/paired_maas_performance.py) · [Paired workflow](../.github/workflows/paired-maas.yml)
+The default workload runs two rounds of 64 measured requests per protocol and path, with eight TLS workers and one warmup per worker per trial. It alternates path order and measures the first SSE content delta and the `[DONE]` event. The report records per-request samples, throughput, P99, error and stream interruption rates, host load, and exact SHA-256 hashes of the artifacts. The paired workflow archives the report with the tested revisions. The historical ARM64 sample used the debug binary under its original name on a shared host during compilation. Production capacity validation uses the target deployment and real model hardware. [Local result](soak/results/paired-maas-arm64-local.json) · [Paired workload](../tests/paired_maas_performance.py) · [Paired workflow](../.github/workflows/paired-maas.yml)
 
 ### Apple Silicon with actual model weights
 
@@ -51,9 +51,9 @@ Build the native agent and run the same comparison against a model deployed by k
 The Apple M5 run completed all 128 measured requests with zero stream interruptions at two workers. The report includes the device, the 25 offloaded layers, and per-request samples. [Apple Metal result](soak/results/paired-maas-apple-metal-local.json)
 
 ```sh
-(cd ../kstack && go build -o ../kgateway/target/debug/kstack-agent ./cmd/gpuworks-agent)
+(cd ../kstack && go build -o ../kfik/target/debug/kstack-agent ./cmd/gpuworks-agent)
 uv run tests/kstack_maas_transport.py \
-  --kgateway target/debug/kgateway \
+  --kfik target/debug/kfik \
   --kstack /path/to/kstack \
   --metal-agent target/debug/kstack-agent \
   --metal-model /path/to/weights/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf \
@@ -64,7 +64,7 @@ uv run tests/kstack_maas_transport.py \
 
 ## Same-host protocol matrix
 
-The matrix runs kgateway and NGINX on one Ubuntu 24.04 GitHub-hosted runner.
+The matrix runs kfik and NGINX on one Ubuntu 24.04 GitHub-hosted runner.
 Both products use the same certificate and the same local upstream for each
 profile. Observability and access logs are disabled. Product order alternates
 on every trial to reduce fixed order bias.
@@ -103,9 +103,9 @@ and UDP so these protocols are not represented as HTTP requests.
 
 HTTP, HTTPS, HTTP/2, gRPC, SSE, WebSocket, TCP, and UDP use comparable
 forwarding capabilities in both products. The two OpenAI profiles deliberately
-measure a different question: kgateway recognizes and validates the OpenAI
+measure a different question: kfik recognizes and validates the OpenAI
 request shape before using its bounded response relay, while NGINX performs
-transport-only forwarding. Those rows quantify the cost of enabled kgateway
+transport-only forwarding. Those rows quantify the cost of enabled kfik
 features and are not an equivalent policy-capability comparison.
 
 The result remains a synthetic same-host measurement on shared infrastructure.
@@ -127,7 +127,7 @@ then build the shipped release profile and benchmark fixtures:
 
 ```bash
 cargo build --locked --release \
-  --bin kgateway \
+  --bin kfik \
   --example protocol_benchmark_upstream \
   --example protocol_benchmark_load
 bash scripts/run-proxy-comparison.sh

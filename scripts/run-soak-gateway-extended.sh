@@ -4,15 +4,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-BIN="${1:-./target/debug/kgateway}"
+BIN="${1:-./target/debug/kfik}"
 if [[ ! -x "$BIN" && ! -f "$BIN" ]]; then
-  echo "building kgateway..."
-  cargo build --bin kgateway
-  BIN=./target/debug/kgateway
+  echo "building kfik..."
+  cargo build --bin kfik
+  BIN=./target/debug/kfik
 fi
 
-DUR="${KGATEWAY_SOAK_DURATION:-120}"
-C="${KGATEWAY_SOAK_CONCURRENCY:-8}"
+DUR="${KFIK_SOAK_DURATION:-120}"
+C="${KFIK_SOAK_CONCURRENCY:-8}"
 
 for profile in http-json sse-finite openai-json openai-sse; do
   python3 scripts/soak-gateway.py \

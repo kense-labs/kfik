@@ -1,4 +1,4 @@
-//! Configuration types for kgateway
+//! Configuration types for kfik
 //!
 //! Defines the configuration model following Traefik's
 //! entrypoint → router → middleware → service architecture.
@@ -1098,7 +1098,7 @@ fn default_management_path_prefix() -> String {
 }
 
 fn default_management_auth_token_env() -> Option<String> {
-    Some("KGATEWAY_ADMIN_TOKEN".to_string())
+    Some("KFIK_ADMIN_TOKEN".to_string())
 }
 
 fn default_management_allowed_ips() -> Vec<String> {

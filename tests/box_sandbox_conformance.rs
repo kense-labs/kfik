@@ -127,7 +127,7 @@ management {{
   enabled        = true
   address        = "127.0.0.1:{management_port}"
   path_prefix    = "/api/gateway"
-  auth_token_env = "KGATEWAY_TEST_BOX_NODE_API_TOKEN"
+  auth_token_env = "KFIK_TEST_BOX_NODE_API_TOKEN"
   allowed_ips    = ["127.0.0.1"]
 }}
 
@@ -165,16 +165,15 @@ fn start_box(
 }
 
 fn start_gateway(config: &Path) -> TestResult<ProcessGuard> {
-    let binary =
-        env::var_os("KGATEWAY_BINARY").unwrap_or_else(|| env!("CARGO_BIN_EXE_kgateway").into());
+    let binary = env::var_os("KFIK_BINARY").unwrap_or_else(|| env!("CARGO_BIN_EXE_kfik").into());
     let mut command = Command::new(binary);
     command
         .arg("--config")
         .arg(config)
-        .env("KGATEWAY_TEST_BOX_NODE_API_TOKEN", TEST_NODE_API_TOKEN)
+        .env("KFIK_TEST_BOX_NODE_API_TOKEN", TEST_NODE_API_TOKEN)
         .arg("--log-level")
         .arg("info");
-    ProcessGuard::spawn("kgateway", &mut command)
+    ProcessGuard::spawn("kfik", &mut command)
 }
 
 async fn wait_for_health(process: &mut ProcessGuard, client: &Client, url: &str) -> TestResult {
@@ -281,8 +280,8 @@ fn required_path(name: &str) -> TestResult<PathBuf> {
 
 #[test]
 fn generated_gateway_acl_validates() {
-    env::set_var("KGATEWAY_TEST_BOX_NODE_API_TOKEN", TEST_NODE_API_TOKEN);
-    let config = kgateway::config::GatewayConfig::from_acl(&gateway_config(18080, 18081, 19090))
+    env::set_var("KFIK_TEST_BOX_NODE_API_TOKEN", TEST_NODE_API_TOKEN);
+    let config = kfik::config::GatewayConfig::from_acl(&gateway_config(18080, 18081, 19090))
         .expect("Box Sandbox conformance ACL should parse");
     config
         .validate()
@@ -292,8 +291,8 @@ fn generated_gateway_acl_validates() {
 #[tokio::test]
 #[ignore = "requires the pinned A3S Box and OCI Runtime on a privileged Linux host"]
 async fn real_box_sandbox_endpoint_relay_scales_from_zero_and_retires() -> TestResult {
-    if env::var("KGATEWAY_TEST_BOX_SANDBOX").as_deref() != Ok("1") {
-        return Err("set KGATEWAY_TEST_BOX_SANDBOX=1 to run this destructive gate".into());
+    if env::var("KFIK_TEST_BOX_SANDBOX").as_deref() != Ok("1") {
+        return Err("set KFIK_TEST_BOX_SANDBOX=1 to run this destructive gate".into());
     }
     if !cfg!(target_os = "linux") {
         return Err("real Box Sandbox conformance requires Linux".into());
@@ -307,9 +306,9 @@ async fn real_box_sandbox_endpoint_relay_scales_from_zero_and_retires() -> TestR
         env::var(name).map_err(|_| format!("{name} must be set"))?;
     }
 
-    let box_binary = required_path("KGATEWAY_BOX_BINARY")?;
-    let image = env::var("KGATEWAY_BOX_SANDBOX_IMAGE")
-        .unwrap_or_else(|_| DEFAULT_SANDBOX_IMAGE.to_string());
+    let box_binary = required_path("KFIK_BOX_BINARY")?;
+    let image =
+        env::var("KFIK_BOX_SANDBOX_IMAGE").unwrap_or_else(|_| DEFAULT_SANDBOX_IMAGE.to_string());
     let directory = tempfile::tempdir()?;
     let catalog = directory.path().join("services.acl");
     let box_state = directory.path().join("scale-authority.json");

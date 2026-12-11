@@ -32,13 +32,13 @@ def main():
         raise SystemExit("missing Linux installer or installer link")
     if "./install.ps1" in links or (SITE / "install.ps1").exists():
         raise SystemExit("the landing page publishes the Windows installer")
-    if "<title>kgateway</title>" not in source or (SITE / "docs/index.html").exists():
-        raise SystemExit("site does not match the kgateway landing page")
+    if "<title>kfik</title>" not in source or (SITE / "docs/index.html").exists():
+        raise SystemExit("site does not match the kfik landing page")
     for name in DATASETS:
         dataset = SITE / "assets" / name
         if dataset.is_file() and not isinstance(json.loads(dataset.read_text(encoding="utf-8")), dict):
             raise SystemExit(f"{dataset.name} must be a JSON object")
-    print("kgateway landing page and generated datasets passed")
+    print("kfik landing page and generated datasets passed")
 
 
 if __name__ == "__main__":

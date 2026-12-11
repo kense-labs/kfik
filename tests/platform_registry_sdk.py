@@ -56,16 +56,16 @@ import (
     // @CHAT_IMPORT@
     "time"
 
-    "example.test/registry-probe/kgateway"
+    "example.test/registry-probe/kfik"
 )
 
 func main() {
     ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
     defer cancel()
     token, file := os.Getenv("SDK_TOKEN"), os.Getenv("SDK_FILE_ID")
-    if kgateway.APIContractSHA256 != os.Getenv("SDK_DIGEST") { log.Fatal("contract digest differs") }
-    if _, err := kgateway.NewClient("http://example.test", token, nil); err == nil { log.Fatal("accepted insecure origin") }
-    client, err := kgateway.NewClient(os.Getenv("SDK_BASE"), token, nil)
+    if kfik.APIContractSHA256 != os.Getenv("SDK_DIGEST") { log.Fatal("contract digest differs") }
+    if _, err := kfik.NewClient("http://example.test", token, nil); err == nil { log.Fatal("accepted insecure origin") }
+    client, err := kfik.NewClient(os.Getenv("SDK_BASE"), token, nil)
     if err != nil { log.Fatal(err) }
     if _, err := client.RequestMaasFilesGet(ctx, "file-../invalid", nil); err == nil { log.Fatal("accepted invalid file ID") }
     body := func(request *http.Request, err error) []byte {
@@ -184,7 +184,7 @@ def build_probes(directory, with_chat):
         if dep["name"] in {"reqwest", "tokio", "serde_json"}
     }
     artifacts = subprocess.check_output(
-        ["cargo", "build", "--locked", "--bin", "kgateway", "--message-format=json"],
+        ["cargo", "build", "--locked", "--bin", "kfik", "--message-format=json"],
         cwd=ROOT,
         text=True,
     )
@@ -226,7 +226,7 @@ def build_probes(directory, with_chat):
         rust.extend(("--extern", f"{name}={path}"))
     subprocess.run(rust, check=True)
 
-    package = directory / "kgateway"
+    package = directory / "kfik"
     package.mkdir()
     (package / "client.go").write_bytes((directory / "client.go").read_bytes())
     go = directory / "cmd"
@@ -266,4 +266,4 @@ def check_probes(directory, base, token, file_id, model):
         subprocess.run(
             [str(directory / f"{language}-probe")], env=env, check=True, timeout=30
         )
-    print("Registry-generated Rust and Go SDKs called the live kgateway routes.")
+    print("Registry-generated Rust and Go SDKs called the live kfik routes.")

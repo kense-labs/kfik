@@ -12,7 +12,7 @@ async fn test_gateway_lifecycle() {
 
     // Health check
     let health = gw.health();
-    assert_eq!(health.state, kgateway::GatewayState::Running);
+    assert_eq!(health.state, kfik::GatewayState::Running);
 
     gw.shutdown().await;
     assert!(gw.is_shutdown());

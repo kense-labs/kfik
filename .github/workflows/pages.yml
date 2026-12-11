@@ -52,9 +52,9 @@ jobs:
           cp -R website/. _site/
           cp install.sh _site/
       - name: Preserve published benchmark datasets
-        if: vars.KGATEWAY_PAGES_URL != ''
+        if: (vars.KFIK_PAGES_URL || vars.KGATEWAY_PAGES_URL) != ''
         env:
-          PUBLISHED_SITE_URL: ${{ vars.KGATEWAY_PAGES_URL }}
+          PUBLISHED_SITE_URL: ${{ vars.KFIK_PAGES_URL || vars.KGATEWAY_PAGES_URL }}
         run: |
           mkdir -p _site/assets
           for asset in performance-comparison.json performance-data.json ai-gateway-comparison.json; do

@@ -1,5 +1,5 @@
 image:
-  repository: kgateway
+  repository: kfik
   tag: "0.2.1"
   pullPolicy: Never  # use local image (OrbStack shares Docker daemon with k8s)
 

@@ -1912,7 +1912,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kgateway"
+name = "kfik"
 version = "1.1.1"
 dependencies = [
  "a3s-acl",

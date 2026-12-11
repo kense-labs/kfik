@@ -4,11 +4,11 @@
 mod node_auth;
 
 use futures_util::StreamExt;
-use kgateway::config::{
+use kfik::config::{
     EntrypointConfig, GatewayConfig, LoadBalancerConfig, ObservabilityConfig, RouterConfig,
     ServerConfig, ServiceConfig, Strategy,
 };
-use kgateway::Gateway;
+use kfik::Gateway;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -65,11 +65,11 @@ fn config(
     management_address: SocketAddr,
     backend_address: SocketAddr,
 ) -> GatewayConfig {
-    let management = kgateway::config::ManagementConfig {
+    let management = kfik::config::ManagementConfig {
         enabled: true,
         address: management_address.to_string(),
         auth_token_env: Some(node_auth::TOKEN_ENV.to_owned()),
-        ..kgateway::config::ManagementConfig::default()
+        ..kfik::config::ManagementConfig::default()
     };
 
     GatewayConfig {

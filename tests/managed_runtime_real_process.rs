@@ -6,11 +6,11 @@
 //! replay must preserve the opaque binding identity. Runs on Windows and Unix
 //! (no `cfg(unix)` gate).
 
-use kgateway::config::{EntrypointConfig, GatewayConfig, ManagedTargetConfig};
-use kgateway::managed_service::{
+use kfik::config::{EntrypointConfig, GatewayConfig, ManagedTargetConfig};
+use kfik::managed_service::{
     ManagedServiceBindingRequest, ManagedServiceHealthCheck, ManagedServicePhase,
 };
-use kgateway::Gateway;
+use kfik::Gateway;
 use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 use std::process::Stdio;

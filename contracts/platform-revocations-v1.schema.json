@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:kgateway:platform-revocations:v1",
-  "title": "kgateway replica revocation update",
+  "$id": "urn:kfik:platform-revocations:v1",
+  "title": "kfik replica revocation update",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "gateway_id", "sequence", "issued_at", "valid_until", "changes"],

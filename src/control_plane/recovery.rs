@@ -501,10 +501,10 @@ mod tests {
         let recovered = temporary.path().join("recovered");
         std::fs::write(&recipients, format!("{}\n", identity.to_public_string())).unwrap();
         std::fs::write(&identities, identity.to_secret_string().as_str()).unwrap();
-        std::fs::write(&source, b"kgateway-native-age").unwrap();
+        std::fs::write(&source, b"kfik-native-age").unwrap();
         encrypt_file(&recipients, &source, &sealed).unwrap();
         decrypt_file(&identities, &sealed, &recovered).unwrap();
-        assert_eq!(std::fs::read(recovered).unwrap(), b"kgateway-native-age");
+        assert_eq!(std::fs::read(recovered).unwrap(), b"kfik-native-age");
     }
 
     #[test]
@@ -523,7 +523,7 @@ mod tests {
             wrong_identity.to_secret_string().as_str(),
         )
         .unwrap();
-        std::fs::write(&source, b"kgateway-native-age").unwrap();
+        std::fs::write(&source, b"kfik-native-age").unwrap();
         encrypt_file(&recipients, &source, &sealed).unwrap();
         let error = decrypt_file(&wrong_identities, &sealed, &recovered).unwrap_err();
         assert!(

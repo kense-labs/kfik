@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:kgateway:a2a-task-receipt:v1",
+  "$id": "urn:kfik:a2a-task-receipt:v1",
   "title": "Claims of an A2A task receipt signed by the registered agent",
   "type": "object",
   "additionalProperties": false,

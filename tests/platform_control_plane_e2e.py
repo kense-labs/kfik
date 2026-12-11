@@ -563,7 +563,7 @@ def exercise_control_plane(
                 model[0],
                 {
                     "kstack-direct": Ingress(maas_port, direct_tls, prepare_direct),
-                    "kgateway": Ingress(
+                    "kfik": Ingress(
                         first["test_benchmark_port"],
                         control_tls,
                         lambda count: [key] * count,
@@ -581,7 +581,7 @@ def exercise_control_plane(
                 )
                 for tenant, name in (
                     (DIRECT_TENANT, "kstack-direct"),
-                    (BENCHMARK_TENANT, "kgateway"),
+                    (BENCHMARK_TENANT, "kfik"),
                 )
             }
 

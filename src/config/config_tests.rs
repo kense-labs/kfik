@@ -1720,7 +1720,7 @@ fn default_docker_block_fails_validate_on_windows() {
 fn validate_rejects_docker_unix_socket_host_when_path_missing() {
     let mut config = GatewayConfig::default();
     config.providers.docker = Some(DockerProviderConfig {
-        host: "/tmp/kgateway-missing-docker.sock".into(),
+        host: "/tmp/kfik-missing-docker.sock".into(),
         ..DockerProviderConfig::default()
     });
     let error = config.validate().unwrap_err();

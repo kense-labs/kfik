@@ -1,4 +1,4 @@
-use kgateway::control_plane::registry::{sha256_hex, Registry};
+use kfik::control_plane::registry::{sha256_hex, Registry};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 

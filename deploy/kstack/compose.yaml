@@ -1,19 +1,25 @@
 services:
-  kgateway:
-    image: ${KGATEWAY_IMAGE:?set the paired kgateway image}
-    command: ["--config", "/etc/kgateway/gateway.acl"]
+  kfik:
+    image: &kfik_image ${KFIK_IMAGE:-${KGATEWAY_IMAGE:?set the paired kfik image}}
+    command: ["--config", "/etc/kfik/gateway.acl"]
     healthcheck:
       disable: true
     environment:
-      KGATEWAY_NODE_TOKEN: ${KGATEWAY_NODE_TOKEN:?set a replica Node API token}
-      KGATEWAY_USAGE_TOKEN: ${KGATEWAY_USAGE_TOKEN:?set a replica usage token}
+      KFIK_NODE_TOKEN: &node_token ${KFIK_NODE_TOKEN:-${KGATEWAY_NODE_TOKEN:?set a replica Node API token}}
+      KFIK_USAGE_TOKEN: &usage_token ${KFIK_USAGE_TOKEN:-${KGATEWAY_USAGE_TOKEN:?set a replica usage token}}
+      KGATEWAY_NODE_TOKEN: *node_token
+      KGATEWAY_USAGE_TOKEN: *usage_token
     volumes:
-      - ./runtime/gateway/gateway.acl:/etc/kgateway/gateway.acl:ro
+      - ./runtime/gateway/gateway.acl:/etc/kfik/gateway.acl:ro
       - ./runtime/gateway/tls:/run/kense/tls:ro
+      - gateway-state:/var/lib/kfik
       - gateway-state:/var/lib/kgateway
     ports:
-      - "${KGATEWAY_PORT:-8443}:8443"
-    networks: [platform, edge]
+      - "${KFIK_PORT:-${KGATEWAY_PORT:-8443}}:8443"
+    networks:
+      platform:
+        aliases: [kgateway]
+      edge: {}
     restart: unless-stopped
 
   kstack:
@@ -32,25 +38,28 @@ services:
     restart: unless-stopped
 
   control-plane:
-    # Runs the built-in control plane from the same kgateway image.
-    image: ${KGATEWAY_IMAGE:?set the paired kgateway image}
-    command: ["control", "--config", "/etc/kgateway-control/control.json"]
+    # Runs the built-in control plane from the same kfik image.
+    image: *kfik_image
+    command: ["control", "--config", "/etc/kfik-control/control.json"]
     healthcheck:
       disable: true
     environment:
       CONTROL_ADMIN_TOKEN: ${CONTROL_ADMIN_TOKEN:?set the control-plane operator token}
       CONTROL_AUDITOR_TOKEN: ${CONTROL_AUDITOR_TOKEN:?set the control-plane auditor token}
-      KGATEWAY_NODE_TOKEN: ${KGATEWAY_NODE_TOKEN:?set a replica Node API token}
-      KGATEWAY_USAGE_TOKEN: ${KGATEWAY_USAGE_TOKEN:?set a replica usage token}
+      KFIK_NODE_TOKEN: *node_token
+      KFIK_USAGE_TOKEN: *usage_token
+      KGATEWAY_NODE_TOKEN: *node_token
+      KGATEWAY_USAGE_TOKEN: *usage_token
       KSTACK_MAAS_USAGE_TOKEN: ${KSTACK_MAAS_USAGE_TOKEN:?set the MaaS metering token}
     volumes:
-      - ./runtime/control:/etc/kgateway-control:ro
+      - ./runtime/control:/etc/kfik-control:ro
+      - control-state:/var/lib/kfik-control
       - control-state:/var/lib/kgateway-control
     ports:
       - "127.0.0.1:${CONTROL_PORT:-9443}:9443"
     networks:
       platform:
-        ipv4_address: ${KGATEWAY_CONTROL_INTERNAL_IP:-172.29.249.10}
+        ipv4_address: ${KFIK_CONTROL_INTERNAL_IP:-${KGATEWAY_CONTROL_INTERNAL_IP:-172.29.249.10}}
       management: {}
     restart: unless-stopped
 
@@ -59,7 +68,7 @@ networks:
     internal: true
     ipam:
       config:
-        - subnet: ${KGATEWAY_PLATFORM_SUBNET:-172.29.249.0/24}
+        - subnet: ${KFIK_PLATFORM_SUBNET:-${KGATEWAY_PLATFORM_SUBNET:-172.29.249.0/24}}
   edge: {}
   management: {}
 

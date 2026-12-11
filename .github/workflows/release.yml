@@ -35,8 +35,8 @@ jobs:
 
           version="${GITHUB_REF_NAME#v}"
           manifest_version=$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)
-          chart_version=$(awk '/^version:/ { print $2; exit }' deploy/helm/kgateway/Chart.yaml | tr -d '"')
-          app_version=$(awk '/^appVersion:/ { print $2; exit }' deploy/helm/kgateway/Chart.yaml | tr -d '"')
+          chart_version=$(awk '/^version:/ { print $2; exit }' deploy/helm/kfik/Chart.yaml | tr -d '"')
+          app_version=$(awk '/^appVersion:/ { print $2; exit }' deploy/helm/kfik/Chart.yaml | tr -d '"')
 
           for pair in \
             "Cargo.toml:$manifest_version" \
@@ -132,17 +132,17 @@ jobs:
         shell: bash
         run: |
           if [ "${{ matrix.use_cross }}" = "true" ]; then
-            cross build --locked -p kgateway --release --target ${{ matrix.target }} --features kube,redis
+            cross build --locked -p kfik --release --target ${{ matrix.target }} --features kube,redis
           elif [ "${{ matrix.use_zigbuild }}" = "true" ]; then
-            cargo zigbuild --locked -p kgateway --release --target ${{ matrix.target }} --features kube,redis
+            cargo zigbuild --locked -p kfik --release --target ${{ matrix.target }} --features kube,redis
           else
-            cargo build --locked -p kgateway --release --target ${{ matrix.target }} --features kube,redis
+            cargo build --locked -p kfik --release --target ${{ matrix.target }} --features kube,redis
           fi
 
       - name: Strip (Linux gnu)
         if: matrix.use_zigbuild != true
         run: |
-          BIN="target/${{ matrix.target }}/release/kgateway"
+          BIN="target/${{ matrix.target }}/release/kfik"
           if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ]; then
             sudo apt-get install -y --no-install-recommends binutils-aarch64-linux-gnu
             aarch64-linux-gnu-strip "$BIN"
@@ -154,21 +154,21 @@ jobs:
         if: matrix.use_zigbuild == true
         run: |
           sudo apt-get install -y --no-install-recommends llvm
-          llvm-strip "target/${{ matrix.target }}/release/kgateway"
+          llvm-strip "target/${{ matrix.target }}/release/kfik"
 
       - name: Package Linux archive
         shell: bash
         run: |
-          BIN="target/${{ matrix.target }}/release/kgateway"
+          BIN="target/${{ matrix.target }}/release/kfik"
           VER="${GITHUB_REF_NAME#v}"
-          ARCHIVE="kgateway-${VER}-${{ matrix.platform }}.tar.gz"
-          tar czf "$ARCHIVE" -C "$(dirname "$BIN")" kgateway
+          ARCHIVE="kfik-${VER}-${{ matrix.platform }}.tar.gz"
+          tar czf "$ARCHIVE" -C "$(dirname "$BIN")" kfik
           sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
-          path: kgateway-*
+          path: kfik-*
 
   # ───────────────────────────────────────────────
   # Create GitHub Release with binaries
@@ -194,7 +194,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           mkdir release
           for platform in linux-x86_64 linux-arm64 linux-x86_64-musl linux-arm64-musl; do
-            archive="kgateway-${version}-${platform}.tar.gz"
+            archive="kfik-${version}-${platform}.tar.gz"
             cp "artifacts/$archive" "artifacts/$archive.sha256" release/
           done
           cd release
@@ -279,10 +279,10 @@ jobs:
           mkdir -p bin/linux-amd64 bin/linux-arm64
 
           tar -xzf bin/x86_64-unknown-linux-musl/*.tar.gz -C bin/linux-amd64
-          mv bin/linux-amd64/kgateway bin/linux-amd64/kgateway-amd64
+          mv bin/linux-amd64/kfik bin/linux-amd64/kfik-amd64
 
           tar -xzf bin/aarch64-unknown-linux-musl/*.tar.gz -C bin/linux-arm64
-          mv bin/linux-arm64/kgateway bin/linux-arm64/kgateway-arm64
+          mv bin/linux-arm64/kfik bin/linux-arm64/kfik-arm64
 
           cp Dockerfile bin/linux-amd64/
           cp Dockerfile bin/linux-arm64/
@@ -304,7 +304,7 @@ jobs:
         id: version
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          REGISTRY="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/kgateway"
+          REGISTRY="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/kfik"
           echo "VER=$VER" >> "$GITHUB_OUTPUT"
           echo "REGISTRY=$REGISTRY" >> "$GITHUB_OUTPUT"
 
@@ -314,7 +314,7 @@ jobs:
           context: bin/linux-amd64
           file: bin/linux-amd64/Dockerfile
           platforms: linux/amd64
-          build-args: BINARY_NAME=kgateway-amd64
+          build-args: BINARY_NAME=kfik-amd64
           tags: ${{ steps.version.outputs.REGISTRY }}:${{ steps.version.outputs.VER }}-amd64
           push: true
           provenance: false
@@ -325,7 +325,7 @@ jobs:
           context: bin/linux-arm64
           file: bin/linux-arm64/Dockerfile
           platforms: linux/arm64
-          build-args: BINARY_NAME=kgateway-arm64
+          build-args: BINARY_NAME=kfik-arm64
           tags: ${{ steps.version.outputs.REGISTRY }}:${{ steps.version.outputs.VER }}-arm64
           push: true
           provenance: false

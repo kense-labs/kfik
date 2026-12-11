@@ -6,25 +6,25 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-: "${KGATEWAY_DEDICATED_RUNNER:?set to 1 on a dedicated runner}"
-: "${KGATEWAY_HW_HOST:?set dedicated host name}"
-: "${KGATEWAY_HW_CPU_MODEL:?set CPU model string}"
-: "${KGATEWAY_HW_MEMORY_GB:?set RAM in GiB}"
+: "${KFIK_DEDICATED_RUNNER:?set to 1 on a dedicated runner}"
+: "${KFIK_HW_HOST:?set dedicated host name}"
+: "${KFIK_HW_CPU_MODEL:?set CPU model string}"
+: "${KFIK_HW_MEMORY_GB:?set RAM in GiB}"
 
-if [[ "${KGATEWAY_DEDICATED_RUNNER}" != "1" ]]; then
-  echo "refuse: KGATEWAY_DEDICATED_RUNNER must be 1" >&2
+if [[ "${KFIK_DEDICATED_RUNNER}" != "1" ]]; then
+  echo "refuse: KFIK_DEDICATED_RUNNER must be 1" >&2
   exit 2
 fi
 
-BIN="${1:-./target/release/kgateway}"
+BIN="${1:-./target/release/kfik}"
 if [[ ! -x "$BIN" && ! -f "$BIN" ]]; then
-  echo "building release kgateway..."
-  cargo build --locked --release --bin kgateway
-  BIN=./target/release/kgateway
+  echo "building release kfik..."
+  cargo build --locked --release --bin kfik
+  BIN=./target/release/kfik
 fi
 
-DUR="${KGATEWAY_SOAK_DURATION:-7200}"
-C="${KGATEWAY_SOAK_CONCURRENCY:-16}"
+DUR="${KFIK_SOAK_DURATION:-7200}"
+C="${KFIK_SOAK_CONCURRENCY:-16}"
 
 for profile in http-json sse-finite openai-json openai-sse; do
   python3 scripts/soak-gateway.py \

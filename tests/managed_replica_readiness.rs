@@ -1,8 +1,8 @@
 #[path = "support/node_auth.rs"]
 mod node_auth;
 
-use kgateway::managed_snapshot::{ManagedSnapshot, ManagedSnapshotState, ManagedSnapshotStatus};
-use kgateway::time::{SignedDuration as Duration, Timestamp};
+use kfik::managed_snapshot::{ManagedSnapshot, ManagedSnapshotState, ManagedSnapshotStatus};
+use kfik::time::{SignedDuration as Duration, Timestamp};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -18,7 +18,7 @@ struct GatewayProcess {
 
 impl GatewayProcess {
     fn start(config_path: &Path) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_kgateway"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kfik"));
         command
             .env(node_auth::TOKEN_ENV, node_auth::TOKEN)
             .arg("--config")
@@ -218,7 +218,7 @@ management {{
   enabled        = true
   address        = "127.0.0.1:{management_port}"
   path_prefix    = "/api/gateway"
-  auth_token_env = "KGATEWAY_TEST_NODE_TOKEN"
+  auth_token_env = "KFIK_TEST_NODE_TOKEN"
   allowed_ips    = ["127.0.0.1"]
 }}
 
@@ -287,7 +287,7 @@ management {{
   enabled        = true
   address        = "127.0.0.1:{management_port}"
   path_prefix    = "/api/gateway"
-  auth_token_env = "KGATEWAY_TEST_NODE_TOKEN"
+  auth_token_env = "KFIK_TEST_NODE_TOKEN"
   allowed_ips    = ["127.0.0.1"]
 }}
 

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::GatewayConfig;
 use crate::error::{GatewayError, Result};
 
-/// Process-level operating mode for kgateway.
+/// Process-level operating mode for kfik.
 ///
 /// The mode selects the desired-state authority and cannot be changed by hot
 /// reload. Restart the process to cross this boundary.
@@ -458,7 +458,7 @@ mod tests {
 
     fn absolute_managed_path(relative: &str) -> std::path::PathBuf {
         std::env::temp_dir()
-            .join("kgateway-config-tests")
+            .join("kfik-config-tests")
             .join(relative)
     }
 
@@ -842,7 +842,7 @@ mod tests {
         let without_identity = GatewayConfig::from_acl(
             r#"
             mode { kind = "cloud-managed" }
-            managed { state_file = "/var/lib/kgateway/snapshot.json" }
+            managed { state_file = "/var/lib/kfik/snapshot.json" }
             "#,
         )
         .unwrap();

@@ -199,7 +199,7 @@ impl Registry {
         }
         Ok(json!({
             "openapi": "3.1.0",
-            "info": {"title": "kgateway registered API", "version": "1.0.0"},
+            "info": {"title": "kfik registered API", "version": "1.0.0"},
             "paths": Value::Object(paths),
             "components": {"securitySchemes": {
                 "KenseKey": {"type": "http", "scheme": "bearer", "bearerFormat": "Kense Key"},

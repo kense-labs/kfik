@@ -79,7 +79,7 @@ async fn private_upstream_requires_the_configured_client_identity() {
         })
         .unwrap();
     let material = tempfile::tempdir().unwrap();
-    let identity_file = material.path().join("kgateway-client.pem");
+    let identity_file = material.path().join("kfik-client.pem");
     let mut pem = std::fs::read(path("usage_mtls_client.pem")).unwrap();
     pem.extend(std::fs::read(path("usage_mtls_client.key")).unwrap());
     std::fs::write(&identity_file, pem).unwrap();
