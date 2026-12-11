@@ -65,6 +65,9 @@ OPENAI_STREAM_REQUEST = json.dumps(
 
 
 class QuietThreadingHTTPServer(ThreadingHTTPServer):
+    # The HTTPServer default backlog of five rejects concurrent connection bursts.
+    request_queue_size = socket.SOMAXCONN
+
     def handle_error(self, *_args):
         return
 

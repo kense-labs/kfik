@@ -1,0 +1,10 @@
+/target
+/.git
+/.a3s-test
+/.ruff_cache
+/**/__pycache__
+*.py[cod]
+.DS_Store
+deploy/kstack/runtime
+website
+benchmarks

@@ -32,8 +32,11 @@ services:
     restart: unless-stopped
 
   control-plane:
-    image: ${KGATEWAY_CONTROL_IMAGE:?set the paired control-plane image}
-    command: ["--config", "/etc/kgateway-control/control.json"]
+    # Runs the built-in control plane from the same kgateway image.
+    image: ${KGATEWAY_IMAGE:?set the paired kgateway image}
+    command: ["control", "--config", "/etc/kgateway-control/control.json"]
+    healthcheck:
+      disable: true
     environment:
       CONTROL_ADMIN_TOKEN: ${CONTROL_ADMIN_TOKEN:?set the control-plane operator token}
       CONTROL_AUDITOR_TOKEN: ${CONTROL_AUDITOR_TOKEN:?set the control-plane auditor token}

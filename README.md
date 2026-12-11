@@ -4,7 +4,7 @@
 
 ## Install on Linux
 
-Releases provide GNU libc and musl archives for Linux AMD64 and ARM64. The `kgateway` and `kgateway-control` OCI images support both architectures. [Linux installer](https://kense-labs.github.io/kgateway/install.sh) · [GitHub Releases](https://github.com/kense-labs/kgateway/releases)
+Releases provide GNU libc and musl archives and a single `kgateway` OCI image for Linux AMD64 and ARM64 (serving both gateway proxy mode and built-in platform control-plane subcommands). [Linux installer](https://kense-labs.github.io/kgateway/install.sh) · [GitHub Releases](https://github.com/kense-labs/kgateway/releases)
 
 ## Build and run
 
@@ -35,7 +35,7 @@ services "local" {
 
 `kgateway` validates Kense Keys against managed policy and issues a short-lived credential for the selected service. `kstack` runs models and selects a replica within the deployment named in that credential. It verifies the credential and the gateway's mTLS identity on its private listener.
 
-The control plane creates and revokes Keys, publishes replica snapshots and allowances, and receives idempotent gateway and MaaS usage events. The paired deployment runs all three services independently. [Paired deployment](deploy/kstack/README.md) · [Implementation plan](IMPLEMENTATION_PLAN.md) · [Service-token contract](contracts/service-token-v1.schema.json)
+The platform control plane (built into `kgateway` via `kgateway control`, `kgateway registry`, `kgateway witness`, and `kgateway recovery`) creates and revokes Keys, publishes replica snapshots and allowances, and receives idempotent gateway and MaaS usage events. The paired deployment runs the proxy, control plane, and `kstack` as separate services from the matched images. [Paired deployment](deploy/kstack/README.md) · [Implementation plan](IMPLEMENTATION_PLAN.md) · [Service-token contract](contracts/service-token-v1.schema.json)
 
 ## Testing
 
@@ -44,7 +44,7 @@ cargo fmt --all -- --check
 cargo test --locked --lib --bins --tests
 ```
 
-Build both services and the kstack test agent to exercise chat, text completions, embeddings, Files and Batches with a local test engine, two gateway replicas, and a control-plane process. The same suite verifies MCP 2025-11-25 and A2A JSON-RPC through the pinned Python SDKs.
+`cargo build --locked --bin kgateway` produces the unified `kgateway` binary under `target/debug/kgateway` used for both the data plane and control-plane subcommands. The paired suite exercises chat, text completions, embeddings, Files and Batches with a local test engine, two gateway replicas, and a `kgateway control` process. It also verifies MCP 2025-11-25 and A2A JSON-RPC through the pinned Python SDKs.
 
 ```sh
 (cd ../kstack && go build -o ../kgateway/target/debug/kstack ./cmd/gpuworks)
@@ -56,5 +56,12 @@ uv run tests/kstack_maas_transport.py \
 ```
 
 The paired suite covers legacy key cutover and shutdown of the old `/v1` entry. A native Apple Silicon run also verifies inference and token settlement with actual weights. [Client migration](deploy/kstack/README.md#migrate-existing-kstack-clients) · [Real model test](benchmarks/README.md#apple-silicon-with-actual-model-weights)
+
+With Docker running, verify shared rate limiting and recovery across two gateway processes:
+
+```sh
+cargo build --locked --bin kgateway --features redis
+python3 tests/redis_restart_e2e.py target/debug/kgateway
+```
 
 See [LICENSE](LICENSE) for the MIT license.

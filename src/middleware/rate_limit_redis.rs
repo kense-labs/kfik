@@ -50,7 +50,7 @@ end
 /// Redis-backed distributed rate limiter
 pub struct RedisRateLimitMiddleware {
     /// Redis connection (lazily connected)
-    connection: Arc<Mutex<Option<redis::aio::MultiplexedConnection>>>,
+    connection: Mutex<Option<Arc<redis::aio::MultiplexedConnection>>>,
     /// Redis URL
     redis_url: String,
     /// Rate: tokens per second
@@ -84,7 +84,7 @@ impl RedisRateLimitMiddleware {
         }
 
         Ok(Self {
-            connection: Arc::new(Mutex::new(None)),
+            connection: Mutex::new(None),
             redis_url: redis_url.to_string(),
             rate,
             burst,
@@ -107,7 +107,7 @@ impl RedisRateLimitMiddleware {
             ));
         }
         Ok(Self {
-            connection: Arc::new(Mutex::new(None)),
+            connection: Mutex::new(None),
             redis_url: redis_url.to_string(),
             rate,
             burst,
@@ -119,14 +119,14 @@ impl RedisRateLimitMiddleware {
     /// Get or create the Redis connection
     async fn get_connection(
         &self,
-    ) -> std::result::Result<redis::aio::MultiplexedConnection, redis::RedisError> {
+    ) -> std::result::Result<Arc<redis::aio::MultiplexedConnection>, redis::RedisError> {
         let mut guard = self.connection.lock().await;
         if let Some(ref conn) = *guard {
             return Ok(conn.clone());
         }
 
         let client = redis::Client::open(self.redis_url.as_str())?;
-        let conn = client.get_multiplexed_async_connection().await?;
+        let conn = Arc::new(client.get_multiplexed_async_connection().await?);
         *guard = Some(conn.clone());
         Ok(conn)
     }
@@ -138,7 +138,7 @@ impl RedisRateLimitMiddleware {
     pub(crate) async fn probe_activation(redis_url: &str) -> Result<()> {
         let client = redis::Client::open(redis_url).map_err(|error| {
             GatewayError::Config(format!(
-                "rate-limit-redis cannot activate: invalid redis_url '{redis_url}': {error}"
+                "rate-limit-redis cannot activate: invalid Redis URL: {error}"
             ))
         })?;
         let mut conn = client
@@ -146,7 +146,7 @@ impl RedisRateLimitMiddleware {
             .await
             .map_err(|error| {
                 GatewayError::Config(format!(
-                    "rate-limit-redis cannot activate: Redis unreachable at '{redis_url}': {error}"
+                    "rate-limit-redis cannot activate: Redis unreachable: {error}"
                 ))
             })?;
         let _: String = redis::cmd("PING")
@@ -154,7 +154,7 @@ impl RedisRateLimitMiddleware {
             .await
             .map_err(|error| {
                 GatewayError::Config(format!(
-                    "rate-limit-redis cannot activate: Redis PING failed at '{redis_url}': {error}"
+                    "rate-limit-redis cannot activate: Redis PING failed: {error}"
                 ))
             })?;
         Ok(())
@@ -241,8 +241,8 @@ impl Middleware for RedisRateLimitMiddleware {
             .unwrap_or_default()
             .as_secs_f64();
 
-        let conn = match self.get_connection().await {
-            Ok(c) => c,
+        let connection = match self.get_connection().await {
+            Ok(connection) => connection,
             Err(e) => {
                 tracing::warn!(
                     error = %e,
@@ -257,13 +257,14 @@ impl Middleware for RedisRateLimitMiddleware {
             }
         };
 
+        let mut conn = connection.as_ref().clone();
         let result: std::result::Result<i32, redis::RedisError> =
             redis::Script::new(TOKEN_BUCKET_LUA)
                 .key(&key)
                 .arg(self.rate)
                 .arg(self.burst)
                 .arg(now)
-                .invoke_async(&mut conn.clone())
+                .invoke_async(&mut conn)
                 .await;
 
         match result {
@@ -282,6 +283,16 @@ impl Middleware for RedisRateLimitMiddleware {
                 ))
             }
             Err(e) => {
+                if e.is_unrecoverable_error() {
+                    let mut cached = self.connection.lock().await;
+                    // A late failure from an old connection must not evict its replacement.
+                    if cached
+                        .as_ref()
+                        .is_some_and(|current| Arc::ptr_eq(current, &connection))
+                    {
+                        *cached = None;
+                    }
+                }
                 tracing::warn!(
                     error = %e,
                     fail_open = self.fail_open,
@@ -419,16 +430,16 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn probe_activation_rejects_unreachable_redis() {
-        let error = RedisRateLimitMiddleware::probe_activation("redis://127.0.0.1:1")
-            .await
-            .unwrap_err();
+        let error =
+            RedisRateLimitMiddleware::probe_activation("redis://alice:private-test@127.0.0.1:1")
+                .await
+                .unwrap_err()
+                .to_string();
         assert!(
-            error.to_string().contains("Redis unreachable")
-                || error
-                    .to_string()
-                    .contains("rate-limit-redis cannot activate"),
+            error.contains("Redis unreachable"),
             "unreachable Redis must fail probe_activation: {error}"
         );
+        assert!(!error.contains("private-test"));
     }
 
     #[test]

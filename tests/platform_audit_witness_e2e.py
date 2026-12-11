@@ -6,8 +6,6 @@ import json
 import os
 import secrets
 import ssl
-import sys
-from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -26,7 +24,8 @@ def event_digest(record):
 
 
 class Witness:
-    def __init__(self, scratch, port, ca, cert, tls_key, fetch, process):
+    def __init__(self, gateway, scratch, port, ca, cert, tls_key, fetch, process):
+        self.gateway = gateway
         self.port = port
         self.fetch = fetch
         self.process = process
@@ -77,10 +76,9 @@ class Witness:
         }
 
     def start(self, log):
-        script = Path(__file__).resolve().parents[1] / "control-plane/witness.py"
         return self.process(
-            sys.executable,
-            [str(script), "--config", str(self.config)],
+            self.gateway,
+            ["witness", "--config", str(self.config)],
             self.directory / log,
             {**os.environ, WRITER_ENV: self.writer, READER_ENV: self.reader},
         )

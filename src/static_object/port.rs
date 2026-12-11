@@ -22,6 +22,10 @@ pub struct StaticObjectBytes {
 }
 
 /// Closed object-authority surface used by static bundle serving.
+// `#[async_trait]` adds a bare `#[must_use]` to the boxed-Future methods;
+// the `Future` type is already `#[must_use]`, so newer clippy reports
+// `double_must_use`. The attribute is macro-generated, so allow it here.
+#[allow(clippy::double_must_use)]
 #[async_trait]
 pub trait ReadOnlyObjectPort: Send + Sync {
     async fn head(&self, digest: &str) -> Result<StaticObjectMeta, StaticObjectError>;

@@ -518,3 +518,44 @@ fn skill_show_reports_an_unknown_skill_without_starting_an_agent() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("Skill `missing` was not found"));
 }
+
+#[test]
+fn control_plane_subcommands_expose_help() {
+    for args in [
+        &["control", "--help"][..],
+        &["registry", "--help"],
+        &["witness", "--help"],
+        &["recovery", "--help"],
+    ] {
+        let output = run(args);
+        assert!(
+            output.status.success(),
+            "{args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn registry_subcommand_matches_checked_in_openapi_contract() {
+    let out = tempdir().unwrap();
+    let config = format!("{}/deploy/kstack/control.json", env!("CARGO_MANIFEST_DIR"));
+    let expected = format!("{}/contracts/openapi.json", env!("CARGO_MANIFEST_DIR"));
+    let output = run(&[
+        "registry",
+        "--config",
+        &config,
+        "--output",
+        out.path().to_str().unwrap(),
+    ]);
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read(out.path().join("openapi.json")).unwrap(),
+        fs::read(expected).unwrap()
+    );
+}

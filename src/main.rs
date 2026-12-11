@@ -2,6 +2,7 @@ mod coding_agent_cli;
 
 use clap::{Parser, Subcommand};
 use coding_agent_cli::{operate_agent, operate_skill, AgentCommands, SkillCommands};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
@@ -57,6 +58,32 @@ enum Commands {
         #[command(subcommand)]
         command: SkillCommands,
     },
+    /// Run the Kense platform control plane
+    Control {
+        /// Path to control-plane JSON configuration file
+        #[arg(long)]
+        config: PathBuf,
+    },
+    /// Export OpenAPI, ACL, and clients from the Kense URN registry
+    Registry {
+        /// Path to control-plane JSON configuration file
+        #[arg(long)]
+        config: PathBuf,
+        /// Directory to write generated registry artifacts
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Run the independent Kense audit witness
+    Witness {
+        /// Path to witness JSON configuration file
+        #[arg(long)]
+        config: PathBuf,
+    },
+    /// Hand off or restore an encrypted, witnessed control-plane checkpoint
+    Recovery {
+        #[command(subcommand)]
+        command: RecoveryCommands,
+    },
     /// Run the inline LLM/MCP wire firewall — mask secrets + run a3s-sentry's detectors on the wire
     #[cfg(feature = "wire")]
     Wire {
@@ -91,8 +118,31 @@ enum ConfigCommands {
     Json,
 }
 
-#[tokio::main]
-async fn main() -> kgateway::Result<()> {
+#[derive(Subcommand)]
+enum RecoveryCommands {
+    /// Fence the source database and write an encrypted, witnessed handoff archive
+    Handoff {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        archive: PathBuf,
+        #[arg(long)]
+        recipients: PathBuf,
+    },
+    /// Verify and restore an encrypted, witnessed handoff archive into fresh storage
+    Restore {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        archive: PathBuf,
+        #[arg(long)]
+        identity: PathBuf,
+        #[arg(long)]
+        witness_reader_env: String,
+    },
+}
+
+fn main() -> kgateway::Result<()> {
     // rustls 0.23 with both `aws-lc-rs` and `ring` in the dep graph refuses to
     // auto-pick a CryptoProvider; install `ring` explicitly so kube-rs/reqwest
     // TLS clients don't panic on first use.
@@ -100,6 +150,67 @@ async fn main() -> kgateway::Result<()> {
 
     let cli = Cli::parse();
 
+    // Synchronous control-plane utilities use reqwest::blocking and must run
+    // outside a Tokio runtime so dropping the blocking client cannot panic.
+    match &cli.command {
+        Some(Commands::Registry { config, output }) => {
+            let result = (|| -> kgateway::control_plane::Result<()> {
+                let loaded = kgateway::control_plane::util::load_json(config)?;
+                kgateway::control_plane::registry::Registry::new(
+                    kgateway::control_plane::util::field(&loaded, "routes")?,
+                )?
+                .write_artifacts(output)
+            })();
+            if let Err(error) = result {
+                eprintln!("registry: {error}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        Some(Commands::Recovery { command }) => {
+            let result = match command {
+                RecoveryCommands::Handoff {
+                    config,
+                    archive,
+                    recipients,
+                } => kgateway::control_plane::recovery::handoff(config, archive, recipients),
+                RecoveryCommands::Restore {
+                    config,
+                    archive,
+                    identity,
+                    witness_reader_env,
+                } => kgateway::control_plane::recovery::recover(
+                    config,
+                    archive,
+                    identity,
+                    witness_reader_env,
+                ),
+            };
+            match result {
+                Ok(value) => {
+                    println!(
+                        "{}",
+                        kgateway::control_plane::json::canonical_string(&value)
+                    );
+                    return Ok(());
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        _ => {}
+    }
+
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| kgateway::GatewayError::Other(error.to_string()))?
+        .block_on(async_main(cli))
+}
+
+async fn async_main(cli: Cli) -> kgateway::Result<()> {
     // Handle update subcommand early
     if matches!(cli.command, Some(Commands::Update)) {
         return update_gateway()
@@ -129,6 +240,25 @@ async fn main() -> kgateway::Result<()> {
 
     if let Some(Commands::Skill { command }) = &cli.command {
         return operate_skill(command).await;
+    }
+
+    if let Some(Commands::Witness { config }) = &cli.command {
+        if let Err(error) = kgateway::control_plane::witness::serve(config).await {
+            eprintln!("kgateway witness: {error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    if let Some(Commands::Control { config }) = &cli.command {
+        tracing_subscriber::fmt()
+            .with_env_filter(EnvFilter::from_default_env())
+            .init();
+        if let Err(error) = kgateway::control_plane::control::run(config).await {
+            eprintln!("kgateway control: {error}");
+            std::process::exit(1);
+        }
+        return Ok(());
     }
 
     // Initialize tracing

@@ -354,14 +354,3 @@ jobs:
           echo ""
           echo "=== ${REGISTRY}:latest ==="
           docker buildx imagetools inspect "${REGISTRY}:latest"
-
-      - name: Build and push the control plane image
-        uses: docker/build-push-action@v6
-        with:
-          context: control-plane
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.version.outputs.REGISTRY }}-control:${{ steps.version.outputs.VER }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-          push: true

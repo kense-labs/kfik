@@ -271,6 +271,10 @@ impl UsageIngestAck {
 }
 
 /// Sink implemented by Cloud (or a local test double).
+// `#[async_trait]` adds a bare `#[must_use]` to the boxed-Future methods;
+// the `Future` type is already `#[must_use]`, so newer clippy reports
+// `double_must_use`. The attribute is macro-generated, so allow it here.
+#[allow(clippy::double_must_use)]
 #[async_trait::async_trait]
 pub(crate) trait UsageCloudTransport: Send + Sync {
     async fn submit_batch(

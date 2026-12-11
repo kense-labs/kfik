@@ -38,10 +38,7 @@ pub struct VaultBinding {
 impl VaultBinding {
     pub(crate) fn valid(&self) -> bool {
         (1..(1 << 53)).contains(&self.version)
-            && self
-                .secret_ref
-                .strip_prefix("urn:plat:vault:secret:")
-                .is_some_and(valid_identifier)
+            && crate::domain::valid_vault_secret_ref(&self.secret_ref)
     }
 }
 
@@ -185,10 +182,7 @@ impl ServiceTokenSigner {
 }
 
 pub(crate) fn valid_identifier(value: &str) -> bool {
-    (1..=128).contains(&value.len())
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-'))
+    crate::domain::valid_identifier(value)
 }
 
 #[cfg(test)]

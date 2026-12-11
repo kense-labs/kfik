@@ -68,6 +68,11 @@ pub struct RequestContext {
 /// Registered middleware is compiled into the same immutable route snapshot as
 /// built-in middleware. The standalone `kgateway` binary does not load
 /// dynamic libraries or Wasm plugins.
+// `#[async_trait]` expands each method to a boxed `Future` and adds a bare
+// `#[must_use]`, which newer clippy flags as `double_must_use` because the
+// pinned `Future` type is already `#[must_use]`. The attribute is generated,
+// so the lint is allowed on the trait rather than removed in source.
+#[allow(clippy::double_must_use)]
 #[async_trait]
 pub trait Middleware: Send + Sync {
     /// Process the request. Return Ok(None) to continue the pipeline,

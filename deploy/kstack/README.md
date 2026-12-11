@@ -14,7 +14,7 @@ cp server.yaml runtime/kstack/server.yaml
 cp control.json runtime/control/control.json
 ```
 
-Provision certificates with these names and file locations. The private keys need to be readable by their service container. The provided images run kgateway as UID 10001, the control plane as UID 10002 and kstack as UID 10003.
+Provision certificates with these names and file locations. The private keys need to be readable by their service container. The provided images run `kgateway` (both gateway and `control-plane`) as UID 10001 and `kstack` as UID 10003.
 
 | Directory | Files |
 | --- | --- |
@@ -32,7 +32,7 @@ The sample Node API allowlists the control plane at `172.29.249.10`. To use a di
 
 ## Start the paired images
 
-Set `KGATEWAY_IMAGE`, `KSTACK_IMAGE` and `KGATEWAY_CONTROL_IMAGE` to the chosen image references. Record the three digests together for release and rollback. The kstack Dockerfile packages a prebuilt Linux `cmd/gpuworks` executable named `kstack`, and the control-plane Dockerfile is in `../../control-plane`.
+Set `KGATEWAY_IMAGE` and `KSTACK_IMAGE` to the chosen image references and record both digests together for release and rollback. Both the data-plane proxy and the `control-plane` service (`kgateway control`) run from the single `kgateway` binary and OCI image published by this repository. The kstack Dockerfile packages a prebuilt Linux `cmd/gpuworks` executable named `kstack`.
 
 ```sh
 docker compose config --quiet
@@ -65,6 +65,9 @@ Send these requests to the private control plane with the configured operator be
 | `POST /v1/releases/maas` | Accepts `expected_revision`, `alias`, `targets` and an optional `tenant`. Each target has `deployment.id`, `deployment.version` and a positive `weight` from 1 to 65,535. The transaction updates all kstack MaaS routes that expose the alias and returns the new release revision. |
 | `GET /v1/releases/maas?revision=0` | Reads a historical target manifest and its change record. The first publication saves the bootstrap targets as revision `0`. |
 | `POST /v1/releases/maas/rollback` | Accepts `expected_revision`, `alias`, `rollback_revision` and an optional `tenant`. Restores the alias for that scope from the earlier revision and creates a new, higher revision. |
+| `GET /v1/releases/maas/readiness?revision=N` | Returns the current release revision and `pending`, `ready`, or `superseded`. Readiness checks each configured replica's recorded snapshot identity against its live Node API. |
+
+Both write routes accept one optional `Idempotency-Key`. The control plane records the key with the release transaction and returns that revision on replay. Reusing it for a different operation or body returns `409`. To give a workflow access to these endpoints, set `maas_release_token_env` in the control configuration and provision a distinct token in that variable.
 
 Supply `tenant` to roll out the alias only for that tenant. The gateway selects the tenant from the verified Kense Key. The override applies to discovery, online inference, and batch admission and preserves existing grants. Other tenants use their own override or the default weights. Rolling back to a revision without an override for the selected tenant and alias resumes the current default weights. Changing or rolling back the default weights preserves active tenant overrides. A route can carry overrides for up to 64 tenants.
 
@@ -76,7 +79,7 @@ During a paired upgrade, start the compatible kstack release before switching kg
 
 Upgrade all gateway replicas to a version that understands `tenant_targets` before the first scoped rollout. Restore the default routing for all active overrides and verify replica readiness before reverting gateways to a version that predates tenant overrides. [Platform policy contract](../../contracts/platform-policy-v1.schema.json)
 
-Use the paired CI artifact `paired-revisions.txt` to identify the tested source revisions and contract digests. Compare `docker compose config --images` with the corresponding three immutable image references in the deployment record before rollout.
+Use the paired CI artifact `paired-revisions.txt` to identify the tested source revisions and contract digests. Compare `docker compose config --images` with the corresponding two immutable image references in the deployment record before rollout.
 
 From the allowlisted control-plane network, send an mTLS request with the replica's Node API token to `GET /api/gateway/snapshots/status`. Confirm the `applied` snapshot matches the intended revision and digest. Query the same endpoint with `gateway_id`, `revision` and `snapshot_digest` set to that snapshot's identity and require `ready: true` before moving traffic to the replica.
 
@@ -87,7 +90,7 @@ Preserve the snapshot, budget, usage and control-plane volumes across restart. A
 Each registration names the exact HTTP method and path, the operation and resource URNs, and its `routing.service` and `routing.entrypoints`. Its `contract` declares the protocol, metering units, quota dimensions and SLO. Add request and response media types and schemas using `request_body` and `responses`. Sensitive routes use `requires_audit_receipt` in the registration. The publisher reads bootstrap and upstream services from the snapshot ACL and inserts the registered routers.
 
 ```sh
-python3 ../../control-plane/registry.py --config runtime/control/control.json --output runtime/registry
+cargo run -- registry --config runtime/control/control.json --output runtime/registry
 ```
 
 The export includes `openapi.json`, `client.rs`, `client.go`, `routers.acl` and a `manifest.json` with their SHA-256 digests. The operator can also retrieve the OpenAPI document at `GET /v1/registry/openapi.json` using `CONTROL_ADMIN_TOKEN`. [Sample contract](../../contracts/openapi.json) · [OpenAPI 3.1 specification](https://spec.openapis.org/oas/v3.1.0)
@@ -124,7 +127,7 @@ The separate `CONTROL_AUDITOR_TOKEN` can read a tenant's audit chain at `GET /v1
 
 Set `requires_audit_receipt` on sensitive routes in the control-plane registry. The gateway obtains a durable, request-bound receipt from the configured control plane before forwarding the operation.
 
-To require a second durable copy, run `python /app/witness.py --config /path/to/witness.json` from the control-plane image on separate storage in the audit fault domain. The witness configuration supplies `bind`, `port`, `state_file`, `tls.cert`, `tls.key`, `signing_key_file`, `append_token_env`, and `audit_token_env`. Give the witness its own TLS identity, Ed25519 key and separate append and recovery credentials.
+To require a second durable copy, run the `kgateway` image with arguments `witness --config /path/to/witness.json` on separate storage in the audit fault domain. The witness configuration supplies `bind`, `port`, `state_file`, `tls.cert`, `tls.key`, `signing_key_file`, `append_token_env`, and `audit_token_env`. Give the witness its own TLS identity, Ed25519 key and separate append and recovery credentials.
 
 Set `audit_witness` in the main control configuration with the HTTPS `endpoint` ending in `/v1/anchors`, `token_env`, `ca_file`, and the witness's public `verification_key`. The optional `interval_seconds` controls periodic tenant-chain anchors and defaults to 60. Sensitive admission requires a verified witness signature when configured. Vault redemption then also requires the corresponding witness acknowledgement. The witness auditor can independently recover signed records at `/v1/anchors/{tenant}?after=0` and receives a signed read receipt.
 
@@ -132,12 +135,12 @@ Set `audit_witness` in the main control configuration with the HTTPS `endpoint` 
 
 The control plane and audit witness use WAL with SQLite versions that include the checkpoint race fix. Earlier SQLite runtimes use a rollback journal with full synchronous writes. [SQLite WAL checkpoint fix](https://sqlite.org/wal.html#the_wal_reset_bug)
 
-Prepare a replacement using the same release pair, replica identities, signing authorization, route policy, budgets and bootstrap ACL contents. Keep the independent audit witness running. Install `age` in the operator environment. The source needs only the recipients file, while the replacement uses the private decryption identity from separate custody. The checkpoint holds the SQLite state. Preserve runtime configuration, certificates, key material, gateway ledgers and kstack storage through their respective recovery procedures. [age](https://github.com/FiloSottile/age/releases/tag/v1.3.2) · [SQLite Backup API](https://www.sqlite.org/backup.html)
+Prepare a replacement using the same release pair, replica identities, signing authorization, route policy, budgets and bootstrap ACL contents. Keep the independent audit witness running. Use the Rust `kgateway recovery` subcommand from the matching kgateway build (`cargo build --release --bin kgateway`); age cryptography is performed in-process without an external age or Python runtime. The source needs only the recipients file, while the replacement uses the private decryption identity from separate custody. The checkpoint holds the SQLite state. Preserve runtime configuration, certificates, key material, gateway ledgers and kstack storage through their respective recovery procedures. [age](https://github.com/FiloSottile/age/releases/tag/v1.3.2) · [SQLite Backup API](https://www.sqlite.org/backup.html)
 
 Stop the old controller and keep its process stopped. Run `handoff` with its configured witness writer credential. The command checks that the writer lock is idle, synchronizes the audit heads, publishes an encrypted archive under a fresh name, and durably fences the old state. The independent witness signs the archive, policy and audit-head digests. Store the archive on separate storage. Retrying after a lost witness response uses the same archive path and the same fenced source.
 
 ```sh
-python control-plane/recovery.py handoff \
+../../target/release/kgateway recovery handoff \
   --config /secure/primary/control.json \
   --archive /backup/control-2026-11-25.age \
   --recipients /secure/recipients.txt
@@ -146,7 +149,7 @@ python control-plane/recovery.py handoff \
 Restore into a fresh state path with the configured writer credential and a separate witness reader credential in `RECOVERY_WITNESS_READER`. The tool verifies a fresh signed checkpoint, verifies the archive and SQLite integrity, and claims the checkpoint for one destination at the witness. The local `.restore` marker preserves the destination identity across an interrupted invocation. Retry there with the same inputs. On successful restore the marker is cleared and the normal control-plane startup can use the database.
 
 ```sh
-python control-plane/recovery.py restore \
+../../target/release/kgateway recovery restore \
   --config /secure/replacement/control.json \
   --archive /backup/control-2026-11-25.age \
   --identity /secure/recovery.agekey \

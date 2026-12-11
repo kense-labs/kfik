@@ -5,7 +5,6 @@ import json
 import shutil
 import sqlite3
 import subprocess
-import sys
 from contextlib import closing
 from pathlib import Path
 from time import monotonic
@@ -13,7 +12,6 @@ from uuid import uuid4
 
 from platform_audit_witness_e2e import READER_ENV
 
-ROOT = Path(__file__).resolve().parents[1] / "control-plane"
 WITNESS_CHECKPOINTS = "/v1/recovery/checkpoints"
 WITNESS_CLAIM = "/v1/recovery/claim"
 TABLES = (
@@ -82,6 +80,8 @@ def copy_policy(source, target):
 
 def replace_control_plane(
     *,
+    source_binary,
+    target_binary,
     scratch,
     source_config,
     source_db,
@@ -99,10 +99,11 @@ def replace_control_plane(
     backup_site.mkdir(mode=0o700)
     restore_keys = scratch / "restore-credentials"
     restore_keys.mkdir(mode=0o700)
-    identity, wrong_identity = (
-        restore_keys / name for name in ("recipient.agekey", "wrong.agekey")
+    identity, retained_identity, wrong_identity = (
+        restore_keys / name
+        for name in ("recipient.agekey", "second-recipient.agekey", "wrong.agekey")
     )
-    for key in (identity, wrong_identity):
+    for key in (identity, retained_identity, wrong_identity):
         subprocess.run(
             ["age-keygen", "-o", str(key)],
             check=True,
@@ -110,15 +111,22 @@ def replace_control_plane(
             stderr=subprocess.DEVNULL,
         )
     recipients = restore_keys / "recipients.txt"
-    recipients.write_bytes(subprocess.check_output(["age-keygen", "-y", str(identity)]))
+    recipients.write_bytes(
+        b"# Backup and disaster-recovery recipients\n"
+        + subprocess.check_output(["age-keygen", "-y", str(retained_identity)])
+        + subprocess.check_output(["age-keygen", "-y", str(identity)])
+    )
+    identity_set = restore_keys / "identities.txt"
+    identity_set.touch(mode=0o600)
+    identity_set.write_bytes(wrong_identity.read_bytes() + identity.read_bytes())
     archive = backup_site / "control-plane.age"
     reader_env = {**env, READER_ENV: witness.reader}
 
-    def run(command, config, *arguments, success=True, reader=False):
+    def run(binary, command, config, *arguments, success=True, reader=False):
         run = subprocess.run(
             [
-                sys.executable,
-                str(ROOT / "recovery.py"),
+                str(binary),
+                "recovery",
                 command,
                 "--config",
                 str(config),
@@ -138,6 +146,7 @@ def replace_control_plane(
 
     def checkpoint(*, success=True):
         return run(
+            source_binary,
             "handoff",
             source_config,
             "--archive",
@@ -147,8 +156,9 @@ def replace_control_plane(
             success=success,
         )
 
-    def restore(config, *values, sealed=archive, key=identity, success=True):
+    def restore(config, *values, sealed=archive, key=identity_set, success=True):
         return run(
+            target_binary,
             "restore",
             config,
             "--archive",
@@ -178,7 +188,7 @@ def replace_control_plane(
     assert archive.read_bytes().startswith(b"age-encryption.org/v1\n")
     assert checkpoint() == receipt  # Retry after a lost witness acknowledgement.
     failed_source = subprocess.run(
-        [sys.executable, str(ROOT / "main.py"), "--config", str(source_config)],
+        [str(source_binary), "control", "--config", str(source_config)],
         check=False,
         capture_output=True,
         timeout=6,
@@ -240,7 +250,7 @@ def replace_control_plane(
         )
         assert status == expected, (status, body)
     blocked_target = subprocess.run(
-        [sys.executable, str(ROOT / "main.py"), "--config", str(target_config)],
+        [str(target_binary), "control", "--config", str(target_config)],
         check=False,
         capture_output=True,
         timeout=6,

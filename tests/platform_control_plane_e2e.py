@@ -92,6 +92,9 @@ def exercise_control_plane(
     vault,
     agents,
     *,
+    control_binary=None,
+    witness_binary=None,
+    recovery_control_binary=None,
     budget_rollover=False,
     workload=None,
     direct_ingress=None,
@@ -101,6 +104,9 @@ def exercise_control_plane(
     recovery=False,
     on_model_settled=None,
 ):
+    control_binary = control_binary or gateway
+    witness_binary = witness_binary or control_binary
+    recovery_control_binary = recovery_control_binary or control_binary
     directory = scratch / "control-plane"
     directory.mkdir()
     control_base = f"https://127.0.0.1:{control_port}"
@@ -112,7 +118,9 @@ def exercise_control_plane(
     admin = secrets.token_urlsafe(32)
     auditor = secrets.token_urlsafe(32)
     vault_token = secrets.token_urlsafe(32)
-    witness = Witness(scratch, bind_port(), ca, server_cert, server_key, fetch, process)
+    witness = Witness(
+        witness_binary, scratch, bind_port(), ca, server_cert, server_key, fetch, process
+    )
     env = {
         **os.environ,
         "CONTROL_TEST_ADMIN": admin,
@@ -410,7 +418,7 @@ def exercise_control_plane(
     )
     sdk = directory / "registry-artifacts"
     if not budget_rollover and workload is None and rollout is None:
-        spec = generate_artifacts(config_path, sdk)
+        spec = generate_artifacts(control_binary, config_path, sdk)
         detail = spec["paths"]["/v1/files/{id}"]["get"]
         assert detail["operationId"] == "maas.files.get"
         assert detail["parameters"][0]["schema"]["pattern"] == "^file-[0-9a-f]{24}$"
@@ -429,12 +437,11 @@ def exercise_control_plane(
             ]
             assert chat["x-kense"]["audit"] == "receipt"
         build_probes(sdk, model is not None)
-    control = Path(__file__).resolve().parents[1] / "control-plane/main.py"
 
-    def control_process(name, config=config_path):
+    def control_process(name, config=config_path, binary=control_binary):
         return process(
-            sys.executable,
-            [str(control), "--config", str(config)],
+            binary,
+            ["control", "--config", str(config)],
             directory / name,
             env,
         )
@@ -467,6 +474,18 @@ def exercise_control_plane(
             {key: active[key] for key in ("gateway_id", "revision", "snapshot_digest")}
         )
         return node_status(replica, "/snapshots/status?" + identity)["ready"]
+
+    def wait_replica_ready(replica):
+        try:
+            wait_until(lambda: replica_ready(replica))
+        except AssertionError as error:
+            status = node_status(replica)
+            rejection = status.get("last_rejection", {})
+            raise AssertionError(
+                f"replica {replica['id']} did not apply a ready snapshot "
+                f"(state={status.get('state')!r}, revision={rejection.get('revision')!r}, "
+                f"reason={rejection.get('reason') or status.get('reason')!r})"
+            ) from error
 
     def next_window_leases(boundary):
         with sqlite3.connect(state_db) as db:
@@ -534,7 +553,7 @@ def exercise_control_plane(
                 processes.enter_context(gateway_process(replica, "gateway.log"))
             first, direct = replicas.values()
             for replica in replicas.values():
-                wait_until(lambda replica=replica: replica_ready(replica))
+                wait_replica_ready(replica)
             direct_tls, make_credential = direct_ingress
             prepare_direct = benchmark_reservations(
                 state_db, direct, env[direct["usage_token_env"]], api, make_credential
@@ -593,7 +612,7 @@ def exercise_control_plane(
             for replica in replicas.values():
                 processes.enter_context(gateway_process(replica, "gateway.log"))
             for replica in replicas.values():
-                wait_until(lambda replica=replica: replica_ready(replica))
+                wait_replica_ready(replica)
 
             assert api(RELEASE_API)[0] == 401
             status, raw = api(RELEASE_API, admin)
@@ -734,6 +753,8 @@ def exercise_control_plane(
                             assert status == 503, (status, body)
 
                     controller, state_db = replace_control_plane(
+                        source_binary=control_binary,
+                        target_binary=recovery_control_binary,
                         scratch=directory,
                         source_config=config_path,
                         source_db=state_db,
@@ -744,7 +765,9 @@ def exercise_control_plane(
                         standalone_models=standalone_models,
                         check_sensitive_offline=check_sensitive_offline,
                         start=lambda configuration: processes.enter_context(
-                            control_process("control-recovered.log", configuration)
+                            control_process(
+                                "control-recovered.log", configuration, recovery_control_binary
+                            )
                         ),
                         wait_until=wait_until,
                         ready=lambda: api("/healthz")[0] == 200,

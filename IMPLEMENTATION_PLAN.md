@@ -11,7 +11,7 @@
 | 平台控制面 | Identity 持有 Key 权威和信任根，Registry 持有能力目录，Releases 持有版本与流量意图，Metering 持有额度与用量账本，Audit 持有租户审计链，Vault 持有第三方凭据。当期以这些契约为边界交付最小可部署控制面。 |
 | 共享契约与联合部署 | 首版在 `kgateway/contracts/` 维护语言中立的 schema、OpenAPI 和兼容样本。生成 Rust 和 Go 客户端并锁定契约版本，两仓可独立构建。联合配置随 `kgateway/deploy/kstack/` 交付，按镜像摘要和契约版本锁定可配对发行物。 |
 
-首期控制面以 `kgateway/control-plane/` 独立构建并运行，同一个进程提供快照发布、Key 与吊销、预算租约、事件接收和审计回执，以持久化状态支撑真实联调。保持平台契约可由 Kense 控制面接管。联合部署将控制面、网关 Node API、`kstack` 管理面与节点通道放在各自的管理或私有网络上，对租户公开 `kgateway`。 [OS 控制面与数据面](../os/docs/design/unified-ai-platform-architecture.html) · [现有 Node API](src/node_api.rs)
+平台控制面已直接融合进单一的 `kgateway` crate、二进制与 OCI 镜像中（共享值对象与领域事件位于 `src/domain/`，控制面子域采用纯领域聚合 + Repository 模式组织于 `src/control_plane/`，通过 `kgateway control`、`kgateway registry`、`kgateway witness`、`kgateway recovery` 子命令提供全部控制面能力），与数据面共用同一份 `Cargo.lock`；控制面进程提供快照发布、Key 与吊销、预算租约、事件接收和审计回执，以持久化状态支撑真实联调。kgateway 通过版本化契约接收控制面的快照和吊销事件。联合部署将控制面、网关 Node API、`kstack` 管理面与节点通道放在各自的管理或私有网络上，对租户公开 `kgateway`。 [OS 控制面与数据面](../os/docs/design/unified-ai-platform-architecture.html) · [现有 Node API](src/node_api.rs)
 
 ## 请求与故障语义
 
@@ -53,10 +53,10 @@
 - 控制面支持加密检查点交接。交接封存旧库，独立见证签发归档、策略和审计链头摘要，并只向一个恢复目标确认同一检查点。双副本演练从新路径恢复吊销、额度、发布和已结算用量，补投停机期间留在网关的事件，并拒绝落后于见证的备份。 [交接与恢复](deploy/kstack/README.md#handoff-and-restore-the-control-plane) · [双副本故障演练](tests/platform_recovery_e2e.py)
 - kstack 批任务持久化状态与心跳报告，控制面对账已占用和未使用的预留请求单位。网关的硬额度保留到当前预算窗口结束。 [批任务报告契约](contracts/maas-batch-report-v1.schema.json)
 - 本地联测覆盖 OpenAI Python SDK、MCP 2025-11-25 的 Python SDK，以及 A2A JSON-RPC 的 Python SDK。 [MCP 与 A2A SDK 测试](tests/platform_protocol_sdk.py) · [OpenAI SDK 测试](tests/openai_sdk/test_conformance.py)
-- URN 注册表生成精确方法与路径的 ACL、OpenAPI 3.1 以及 Rust 和 Go 请求客户端。配对测试编译生成代码并通过网关调用模型列表、文件详情和 SSE，同时校验 MCP、A2A 和 REST 的注册路由。控制面与离线导出共用注册表，配对产物记录契约与客户端摘要。 [生成器](control-plane/registry.py) · [OpenAPI 样本](contracts/openapi.json) · [SDK 联测](tests/platform_registry_sdk.py)
+- URN 注册表生成精确方法与路径的 ACL、OpenAPI 3.1 以及 Rust 和 Go 请求客户端。配对测试编译生成代码并通过网关调用模型列表、文件详情和 SSE，同时校验 MCP、A2A 和 REST 的注册路由。控制面与离线导出共用注册表，配对产物记录契约与客户端摘要。 `src/control_plane/registry.rs` · [OpenAPI 样本](contracts/openapi.json) · [SDK 联测](tests/platform_registry_sdk.py)
 - 本地配对性能基线用同一 kstack 模拟引擎对比直连与经过 kgateway 的 JSON/SSE。灰度改造完成后的复测共完成 512 次请求，所有流正常结束。报告保存吞吐、P99、首 token 延迟、错误率、中断率、共享 ARM64 主机负载和二进制摘要。并发请求共享同一 Key 的一次冷缓存凭证验证。 [本地性能报告](benchmarks/soak/results/paired-maas-arm64-local.json) · [运行说明](benchmarks/README.md)
 - 两台网关使用同一公开模型别名在两个 kstack 部署之间加权选路。kstack 按签名绑定的部署 ID 和 revision 校验私有请求，模型目录和推理响应保留公开别名。本机和隔离的 Linux ARM64 容器均通过联测，按 kstack 请求记录验证 3∶1 灰度、过期 revision 拒绝、全量切至候选和回滚。回滚后在途 SSE 收到结束帧，32 条请求的批任务仍绑定原候选，额度账本和已吊销 Key 状态持续有效。 [灰度联测](tests/platform_release_e2e.py) · [配对工作流](.github/workflows/paired-maas.yml)
-- MaaS 发布和回滚可通过运行中的私有控制面执行。同一公开别名关联的目录、推理和批任务选路在一个发布事务中更新。发布以预期 revision 防止并发覆盖，持久化历史权重与变更记录，并提供各副本确认的快照 revision 和摘要。本机与 Linux ARM64 联测覆盖并发发布冲突、调权期间的推理、回滚及控制面重启后的恢复。按别名回滚保留其他模型的版本。 [在线发布和回滚接口](deploy/kstack/README.md#publish-and-roll-back-model-weights) · [别名回滚测试](tests/test_maas_releases.py)
+- MaaS 发布和回滚可通过运行中的私有控制面执行。同一公开别名关联的目录、推理和批任务选路在一个发布事务中更新。发布以预期 revision 防止并发覆盖，持久化历史权重与变更记录，并提供各副本确认的快照 revision 和摘要。本机与 Linux ARM64 联测覆盖并发发布冲突、调权期间的推理、回滚及控制面重启后的恢复。按别名回滚保留其他模型的版本。 [在线发布和回滚接口](deploy/kstack/README.md#publish-and-roll-back-model-weights) · [别名回滚测试](tests/control_plane_maas_releases.rs)
 - MaaS 发布可按租户覆盖同一公开别名的目标与权重。网关从已验证的 Key 选取租户，目录、在线推理和批任务提交共享选路。双副本联测验证试点和对照租户并发调用同一别名、伪造请求头、自身版本失效与回滚期间的隔离，按 kstack 记录、用量与审计核对归属。试点回滚保留默认权重和其他租户的发布。 [租户灰度联测](tests/platform_release_e2e.py)
 - kstack 的 200 节点 Linux 多进程回归中，改造前后各运行一轮 100 个部署的创建与删除。两轮均有 100 个部署进入运行状态，节点心跳无超时，服务端在部署循环分别消耗 15.1 和 15.7 CPU 秒。 [节点回归测试](../kstack/test/l2/fleet_redeploy_churn_process_test.go)
 

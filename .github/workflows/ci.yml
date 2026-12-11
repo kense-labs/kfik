@@ -184,6 +184,17 @@ jobs:
 
           echo "All-features tests passed ($total_passed tests)."
 
+      - name: Verify control-plane OpenAPI contract
+        run: |
+          set -euo pipefail
+          registry_dir=$(mktemp -d)
+          trap 'rm -rf "$registry_dir"' EXIT
+          target/debug/kgateway registry --config deploy/kstack/control.json --output "$registry_dir"
+          cmp contracts/openapi.json "$registry_dir/openapi.json"
+
+      - name: Verify distributed rate limiting across a Redis restart
+        run: python3 tests/redis_restart_e2e.py target/debug/kgateway
+
   kubernetes-scale-conformance:
     name: Kubernetes Scale / Real Cluster
     runs-on: ubuntu-latest

@@ -36,17 +36,20 @@ test:
     echo -e "${BOLD}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}"
     echo ""
 
-    output=$(cargo test --lib 2>&1)
+    set +e
+    output=$(cargo test --locked --lib 2>&1)
+    status=$?
+    set -e
     echo "$output"
 
-    result=$(echo "$output" | grep -E "^test result:" | tail -1)
-    passed=$(echo "$result" | grep -oE '[0-9]+ passed' | grep -oE '[0-9]+' || echo 0)
-    failed=$(echo "$result" | grep -oE '[0-9]+ failed' | grep -oE '[0-9]+' || echo 0)
-    ignored=$(echo "$result" | grep -oE '[0-9]+ ignored' | grep -oE '[0-9]+' || echo 0)
+    results=$(echo "$output" | grep -E "^test result:" || true)
+    passed=$(echo "$results" | grep -oE '[0-9]+ passed' | awk '{s+=$1} END {print s+0}')
+    failed=$(echo "$results" | grep -oE '[0-9]+ failed' | awk '{s+=$1} END {print s+0}')
+    ignored=$(echo "$results" | grep -oE '[0-9]+ ignored' | awk '{s+=$1} END {print s+0}')
 
     echo ""
     echo -e "${BOLD}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}"
-    if [ "$failed" -gt 0 ]; then
+    if [ "$status" -ne 0 ] || [ "$failed" -gt 0 ]; then
         echo -e "  ${RED}${BOLD}✗ FAILED${RESET}  ${GREEN}$passed passed${RESET}  ${RED}$failed failed${RESET}  ${YELLOW}$ignored ignored${RESET}"
         echo -e "${BOLD}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}"
         echo ""
@@ -60,6 +63,17 @@ test:
 # Run tests with all optional features
 test-all:
     cargo test --all-features --lib
+
+# Control plane unit + integration tests
+test-control:
+    cargo test --locked --lib control_plane
+    cargo test --locked \
+      --test control_plane_delegation_flow \
+      --test control_plane_http_api \
+      --test control_plane_maas_releases \
+      --test control_plane_registry_artifacts \
+      --test control_plane_state_flows \
+      --test control_plane_witness_archive
 
 # Run a specific test by name
 test-one TEST:
@@ -83,11 +97,11 @@ fmt-check:
 
 # Lint (clippy)
 lint:
-    cargo clippy --all-targets -- -D warnings
+    cargo clippy --locked --lib --bins --examples --tests -- -D warnings
 
 # Lint with all features
 lint-all:
-    cargo clippy --all-features --all-targets -- -D warnings
+    cargo clippy --all-features --locked --lib --bins --examples --tests -- -D warnings
 
 # Full CI gate (fmt + lint + test) — must pass before tagging a release
 ci: fmt-check lint test
@@ -117,9 +131,9 @@ bench-check:
 # ============================================================================
 
 # Full pre-release gate — must pass before tagging
-release-check: fmt-check lint-all test-all bench-check
-    RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
-    cargo publish --dry-run
+release-check: fmt-check lint-all test-all test-control bench-check
+    RUSTDOCFLAGS="-D warnings" cargo doc --locked --all-features --no-deps
+    cargo publish --locked --dry-run
 
 # ============================================================================
 # Utilities

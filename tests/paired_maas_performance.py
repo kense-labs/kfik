@@ -270,7 +270,6 @@ def measure(workload, model, ingresses, binaries, engine):
                 )
         summary[mode] = {name: summarize(trials) for name, trials in results.items()}
 
-    control_plane = Path(__file__).resolve().parents[1] / "control-plane"
     report = {
         "schema": "kgateway.paired-maas-performance.v1",
         "generated_at": datetime.now(UTC).isoformat(),
@@ -285,7 +284,7 @@ def measure(workload, model, ingresses, binaries, engine):
         },
         "binary_sha256": {name: file_digest(path) for name, path in binaries.items()},
         "control_plane_sha256": {
-            path.name: file_digest(path) for path in sorted(control_plane.glob("*.py"))
+            "kgateway": file_digest(binaries.get("control-plane", binaries["kgateway"]))
         },
         "engine": engine,
         "workload": {

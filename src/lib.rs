@@ -37,6 +37,8 @@
 
 pub mod agent;
 pub mod config;
+pub mod control_plane;
+pub mod domain;
 pub(crate) mod entrypoint;
 pub mod error;
 pub mod gateway;

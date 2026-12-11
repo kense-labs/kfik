@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 from openapi_spec_validator import validate
@@ -152,11 +151,11 @@ def registered_routes(routes, services):
     return registrations
 
 
-def generate_artifacts(config, directory):
+def generate_artifacts(gateway, config, directory):
     subprocess.run(
         [
-            sys.executable,
-            str(ROOT / "control-plane/registry.py"),
+            str(gateway),
+            "registry",
             "--config",
             str(config),
             "--output",

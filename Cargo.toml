@@ -98,9 +98,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 # CLI
 clap = { version = "4", features = ["derive"] }
 
-# HTTP client (for proxying + health checks)
+# HTTP client (for proxying, health checks, and control-plane clients)
 # default-features = false drops native-tls; rustls-tls reuses the rustls already in the binary
 reqwest = { version = "0.12", default-features = false, features = [
+    "blocking",
     "json",
     "stream",
     "rustls-tls",
@@ -115,7 +116,7 @@ base64 = "0.22"
 notify = "8"
 
 # UUID
-uuid = { version = "1", features = ["serde", "v4"] }
+uuid = { version = "1", features = ["serde", "v4", "v5"] }
 
 # Time
 jiff = { version = "0.2", default-features = false, features = ["std"] }
@@ -137,6 +138,19 @@ jsonwebtoken = "9"
 flate2 = "1"
 brotli = "7"
 
+# Platform control plane (state, HTTP server, recovery, witness, signatures)
+axum = { version = "0.8.9", features = ["http1", "json", "tokio"] }
+axum-server = { version = "0.8.0", features = ["tls-rustls-no-provider"] }
+bech32 = "0.12.0"
+ed25519-dalek = { version = "2.2.0", features = ["pem", "pkcs8"] }
+rand = "0.8.5"
+regex = "1.12"
+rusqlite = { version = "0.41.1", features = ["backup", "bundled"] }
+subtle = "2"
+tempfile = "3"
+x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
+zeroize = "1"
+
 # Redis (optional, for distributed rate limiting)
 redis = { version = "0.30", features = ["tokio-comp"], optional = true }
 
@@ -151,6 +165,9 @@ self_update = { version = "1.3.3", default-features = false, features = ["async"
 # Inline LLM/MCP wire firewall (agentfw-style): the detection + masking brain (optional)
 a3s-sentry = { version = "=0.7.0", optional = true }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [features]
 default = []
 redis = ["dep:redis"]
@@ -160,7 +177,6 @@ wire = ["dep:a3s-sentry"]
 
 [dev-dependencies]
 tokio-test = "0.4"
-tempfile = "3"
 # process drives real-binary integration fixtures; test-util provides
 # tokio::time::pause() and #[tokio::test] helpers.
 tokio = { version = "1", features = ["process", "test-util"] }

@@ -165,7 +165,9 @@ fn start_box(
 }
 
 fn start_gateway(config: &Path) -> TestResult<ProcessGuard> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_kgateway"));
+    let binary =
+        env::var_os("KGATEWAY_BINARY").unwrap_or_else(|| env!("CARGO_BIN_EXE_kgateway").into());
+    let mut command = Command::new(binary);
     command
         .arg("--config")
         .arg(config)

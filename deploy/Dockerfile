@@ -12,7 +12,8 @@
 FROM alpine:3 AS base
 RUN apk add --no-cache ca-certificates tzdata && \
     addgroup -S -g 10001 gateway && adduser -S -u 10001 gateway -G gateway && \
-    mkdir -p /var/lib/kgateway && chown gateway:gateway /var/lib/kgateway
+    mkdir -p /var/lib/kgateway /var/lib/kgateway-control && \
+    chown gateway:gateway /var/lib/kgateway /var/lib/kgateway-control
 
 # ── Linux amd64 ────────────────────────────────────────────────────────────────
 FROM base AS linux-amd64

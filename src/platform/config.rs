@@ -584,17 +584,13 @@ fn validate_model_targets<'a>(
             ));
         }
         for target in releases {
-            let Some(digest) = target.deployment.version.strip_prefix("sha256:") else {
+            if !crate::domain::valid_deployment_digest(&target.deployment.version) {
                 return Err(config_error(
                     "platform_policy contains an invalid deployment version",
                 ));
-            };
+            }
             if target.deployment.id == 0
                 || target.deployment.id >= 1_u64 << 53
-                || digest.len() != 64
-                || !digest
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
                 || !deployment_ids.insert(target.deployment.id)
                 || target.weight == 0
             {

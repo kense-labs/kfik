@@ -4,6 +4,7 @@ import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from time import time_ns
+from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import UUID
 
@@ -204,7 +205,12 @@ def exercise_release_rollout(
         },
         data=payload(stream=True),
     )
-    with opener.open(request, timeout=40) as response:
+    try:
+        stream_response = opener.open(request, timeout=40)
+    except HTTPError as error:
+        with error:
+            raise AssertionError((error.code, error.read(2048))) from error
+    with stream_response as response:
         assert (
             response.status == 200
             and response.headers.get_content_type() == "text/event-stream"

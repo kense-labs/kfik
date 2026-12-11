@@ -17,7 +17,8 @@ ENV BINARY_NAME=${BINARY_NAME}
 # Install CA certificates for HTTPS and set timezone data
 RUN apk add --no-cache ca-certificates tzdata && \
     addgroup -S -g 10001 gateway && adduser -S -u 10001 gateway -G gateway && \
-    mkdir -p /var/lib/kgateway && chown gateway:gateway /var/lib/kgateway
+    mkdir -p /var/lib/kgateway /var/lib/kgateway-control && \
+    chown gateway:gateway /var/lib/kgateway /var/lib/kgateway-control
 
 WORKDIR /
 

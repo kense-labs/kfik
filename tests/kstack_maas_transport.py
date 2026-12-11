@@ -40,7 +40,7 @@ from kstack_model_fixture import (
     running_models,
 )
 from openbao_kms import openbao
-from paired_maas_performance import CHAT_PATH, DIRECT_TENANT, Workload
+from paired_maas_performance import CHAT_PATH, DIRECT_TENANT, Workload, file_digest
 from platform_control_plane_e2e import exercise_control_plane, wait_until
 from platform_delegation_e2e import agents as delegated_agents
 from platform_protocol_sdk import check_mcp
@@ -58,7 +58,14 @@ def run(
     with_openbao=False,
     recovery=False,
     metal=None,
+    *,
+    control_binary=None,
+    witness_binary=None,
+    recovery_control_binary=None,
+    evidence=None,
 ):
+    control_binary = control_binary or gateway_binary
+    witness_binary = witness_binary or control_binary
     root = Path(__file__).resolve().parents[1]
     vector = json.loads(
         (root / "contracts/fixtures/signed-service-token-v1.json").read_text()
@@ -255,9 +262,26 @@ def run(
 
     @contextlib.contextmanager
     def process(binary, args, log, env=None):
+        if evidence is not None:
+            role = "kstack" if binary == kstack_binary else "gateway"
+            if args and args[0] in ("control", "witness"):
+                role = args[0]
+            launch = {
+                "binary": str(binary),
+                "role": role,
+                "log": str(log.relative_to(scratch)),
+            }
+            if "--config" in args:
+                config = Path(args[args.index("--config") + 1]).resolve()
+                launch["config_sha256"] = file_digest(config)
+            evidence["processes"].append(launch)
         with log.open("w") as stream:
             child = subprocess.Popen(
-                [str(binary), *args], stdout=stream, stderr=subprocess.STDOUT, env=env
+                [str(binary), *args],
+                cwd=log.parent,
+                stdout=stream,
+                stderr=subprocess.STDOUT,
+                env=env,
             )
             try:
                 yield child
@@ -369,6 +393,7 @@ def run(
                 ), (status, body)
         exercise_platform_admission(
             gateway_binary,
+            control_binary,
             scratch,
             gateway_config,
             gateway_port,
@@ -457,6 +482,8 @@ def run(
                 benchmark_ingress = (cert, direct_credential)
                 benchmark_artifacts = {
                     "kgateway": gateway_binary,
+                    "control-plane": control_binary,
+                    "witness": witness_binary,
                     "kstack": kstack_binary,
                 }
                 if metal:
@@ -492,6 +519,9 @@ def run(
                 usage_token,
                 vault,
                 agents,
+                control_binary=control_binary,
+                witness_binary=witness_binary,
+                recovery_control_binary=recovery_control_binary,
                 workload=workload,
                 direct_ingress=benchmark_ingress,
                 benchmark_artifacts=benchmark_artifacts,
@@ -521,6 +551,8 @@ def run(
                 usage_token,
                 vault,
                 agents,
+                control_binary=control_binary,
+                witness_binary=witness_binary,
                 budget_rollover=True,
             )
     if remaining_legacy_key is not None:
@@ -596,6 +628,7 @@ def legacy_cohort(base, api, alias, deployment_id, fetch):
 
 def exercise_platform_admission(
     gateway_binary,
+    registry_binary,
     scratch,
     gateway_config,
     gateway_port,
@@ -1050,7 +1083,7 @@ def exercise_platform_admission(
                 json.dumps({"routes": registered_routes(policy["routes"], services)})
             )
             output = scratch / "protocol-registry"
-            spec = generate_artifacts(registration, output)
+            spec = generate_artifacts(registry_binary, registration, output)
             mcp = spec["paths"]["/mcp"]
             assert set(mcp) == {"post", "get", "delete"}
             assert (
@@ -1335,7 +1368,7 @@ def check_rpc_routes(fetch, public, primary, other):
     )
     assert (
         status == 200 and json.loads(body)["result"]["protocolVersion"] == "2025-11-25"
-    )
+    ), (status, body)
     assert rpc("/mcp", "tools/call", lookup)[0] == 429
     assert rpc("/a2a", "GetTask", {"id": "task-from-directory"})[0] == 403
     message = {
@@ -1389,7 +1422,18 @@ def check_mcp_session(fetch, public, primary, other, session, raw_session):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kgateway", required=True, type=Path)
+    parser.add_argument("--kgateway", type=Path, help="default binary for all roles")
+    parser.add_argument("--gateway-binary", type=Path, help="gateway replica binary")
+    parser.add_argument("--control-binary", type=Path, help="control and registry binary")
+    parser.add_argument("--witness-binary", type=Path, help="independent witness binary")
+    parser.add_argument(
+        "--recovery-control-binary", type=Path, help="restore and run the replacement controller with this binary"
+    )
+    parser.add_argument(
+        "--evidence-output",
+        type=Path,
+        help="write binary identities, configuration digests, and test outcome as JSON",
+    )
     parser.add_argument("--kstack", required=True, type=Path)
     parser.add_argument("--fleet-host", type=Path)
     parser.add_argument(
@@ -1422,6 +1466,21 @@ def main():
     )
     parser.add_argument("--performance-concurrency", type=int, default=8)
     args = parser.parse_args()
+    gateway = args.gateway_binary or args.kgateway
+    if gateway is None:
+        parser.error("--kgateway or --gateway-binary is required")
+    control = args.control_binary or args.kgateway or gateway
+    witness = args.witness_binary or control
+    roles = {"gateway": gateway, "control": control, "witness": witness}
+    if args.recovery_control_binary is not None:
+        if not args.recovery:
+            parser.error("--recovery-control-binary requires --recovery")
+        roles["recovery_control"] = args.recovery_control_binary
+    binaries = {}
+    for role, binary in roles.items():
+        if not binary.is_file() or not os.access(binary, os.X_OK):
+            parser.error(f"{role} binary is not executable: {binary}")
+        binaries[role] = binary.resolve(strict=True)
     if args.release_rollout and args.fleet_host is None:
         parser.error("--release-rollout requires --fleet-host")
     if args.recovery and not args.release_rollout:
@@ -1466,9 +1525,26 @@ def main():
             minimum_prompt_tokens=int(metal is not None),
         )
     scratch = Path(tempfile.mkdtemp(prefix="kgateway-kstack-transport-"))
+    evidence = None
+    if args.evidence_output:
+        args.evidence_output.parent.mkdir(parents=True, exist_ok=True)
+        test_binaries = {**binaries, "kstack": args.kstack.resolve(strict=True)}
+        if args.fleet_host:
+            test_binaries["fleet-host"] = args.fleet_host.resolve(strict=True)
+        if metal:
+            test_binaries["metal-agent"] = metal[0]
+        evidence = {
+            "schema": "kgateway.paired-maas-evidence.v1",
+            "binaries": {
+                role: {"path": str(path), "sha256": file_digest(path)}
+                for role, path in test_binaries.items()
+            },
+            "processes": [],
+            "result": "failed",
+        }
     try:
         run(
-            args.kgateway.resolve(strict=True),
+            binaries["gateway"],
             args.kstack.resolve(strict=True),
             scratch,
             args.fleet_host.resolve(strict=True) if args.fleet_host else None,
@@ -1477,12 +1553,21 @@ def main():
             args.openbao,
             args.recovery,
             metal,
+            control_binary=binaries["control"],
+            witness_binary=binaries["witness"],
+            recovery_control_binary=binaries.get("recovery_control"),
+            evidence=evidence,
         )
     except Exception as error:
         error.add_note(f"Process logs and configuration are in {scratch}")
         raise
     else:
         shutil.rmtree(scratch)
+        if evidence is not None:
+            evidence["result"] = "passed"
+    finally:
+        if evidence is not None:
+            args.evidence_output.write_text(json.dumps(evidence, indent=2) + "\n")
 
 
 if __name__ == "__main__":
