@@ -1,13 +1,14 @@
 //! Independent witness contracts for control-plane checkpoints.
 
 use crate::control_plane::{audit_anchor::canonical, registry::sha256_hex, util, Error, Result};
+use crate::protocol_name;
 use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
 
-pub const CHECKPOINT: &str = "kgateway.control-checkpoint.v1";
-pub const STATUS: &str = "kgateway.control-checkpoint-status.v1";
-pub const CLAIM: &str = "kgateway.control-checkpoint-claim.v1";
+pub const CHECKPOINT: &str = "kfik.control-checkpoint.v1";
+pub const STATUS: &str = "kfik.control-checkpoint-status.v1";
+pub const CLAIM: &str = "kfik.control-checkpoint-claim.v1";
 pub const CHECKPOINT_PATH: &str = "/v1/recovery/checkpoints";
 pub const CLAIM_PATH: &str = "/v1/recovery/claim";
 static CHALLENGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{32}$").unwrap());
@@ -33,7 +34,7 @@ pub fn validate_checkpoint(record: &Value) -> Result<()> {
         ],
         &[],
     )?;
-    if record.get("schema").and_then(Value::as_str) != Some(CHECKPOINT)
+    if !protocol_name::matches(record.get("schema").and_then(Value::as_str), CHECKPOINT)
         || fields.iter().any(|field| {
             util::string(record, field)
                 .map(|value| !DIGEST.is_match(&value))
@@ -47,7 +48,7 @@ pub fn validate_checkpoint(record: &Value) -> Result<()> {
 
 pub fn validate_claim(record: &Value) -> Result<()> {
     util::exact_fields(record, &["schema", "archive_sha256", "destination"], &[])?;
-    if record.get("schema").and_then(Value::as_str) != Some(CLAIM)
+    if !protocol_name::matches(record.get("schema").and_then(Value::as_str), CLAIM)
         || util::string(record, "archive_sha256")
             .map(|value| !DIGEST.is_match(&value))
             .unwrap_or(true)

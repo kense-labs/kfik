@@ -7,6 +7,7 @@ use crate::control_plane::{
     util::{field, object, Stop},
     Error, Result,
 };
+use crate::protocol_name;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use ed25519_dalek::{pkcs8::DecodePublicKey, Verifier as _, VerifyingKey};
 use regex::Regex;
@@ -16,8 +17,9 @@ use serde_json::{json, Map, Value};
 use std::{io::Read as _, path::Path, sync::LazyLock, time::Duration};
 use url::Url;
 
-pub const ANCHOR_SCHEMA: &str = "kgateway.audit-anchor.v1";
-pub const RECEIPT_SCHEMA: &str = "kgateway.audit-anchor-receipt.v1";
+pub const ANCHOR_SCHEMA: &str = "kfik.audit-anchor.v1";
+const LEGACY_ANCHOR_SCHEMA: &str = "kgateway.audit-anchor.v1";
+pub const RECEIPT_SCHEMA: &str = "kfik.audit-anchor-receipt.v1";
 static DIGEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{64}$").unwrap());
 
 #[derive(Clone)]
@@ -41,7 +43,7 @@ pub fn validate(record: &Value) -> Result<()> {
         ],
         &[],
     )?;
-    if record.get("schema").and_then(Value::as_str) != Some(ANCHOR_SCHEMA) {
+    if !protocol_name::matches(record.get("schema").and_then(Value::as_str), ANCHOR_SCHEMA) {
         return Err(Error::contract("invalid audit anchor fields"));
     }
     let tenant = crate::control_plane::util::identifier(field(record, "tenant")?)?;
@@ -49,19 +51,21 @@ pub fn validate(record: &Value) -> Result<()> {
     let previous = crate::control_plane::util::string(record, "previous")?;
     let digest = crate::control_plane::util::string(record, "digest")?;
     let event = field(record, "event")?;
+    let event_schema = event
+        .get("schema")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if !(0..i64::MAX).contains(&sequence)
         || !DIGEST.is_match(&previous)
         || !DIGEST.is_match(&digest)
         || !event.is_object()
-        || event.get("schema").and_then(Value::as_str) != Some(crate::control_plane::audit::SCHEMA)
+        || !protocol_name::matches(Some(event_schema), crate::control_plane::audit::SCHEMA)
         || (sequence == 1 && previous != crate::control_plane::audit::EMPTY_HEAD)
     {
         return Err(Error::contract("invalid audit anchor context"));
     }
-    let prefix = format!(
-        "{}\0{tenant}\0{sequence}\0{previous}\0",
-        crate::control_plane::audit::SCHEMA
-    );
+    // Each entry's original schema is part of its digest, including entries already anchored.
+    let prefix = format!("{event_schema}\0{tenant}\0{sequence}\0{previous}\0");
     if sha256_hex(&[prefix.as_bytes(), &canonical(event)].concat()) != digest {
         return Err(Error::contract("audit anchor digest mismatch"));
     }
@@ -69,8 +73,13 @@ pub fn validate(record: &Value) -> Result<()> {
 }
 
 pub fn receipt_body(record: &Value) -> Result<Value> {
+    let schema = if record["schema"] == LEGACY_ANCHOR_SCHEMA {
+        "kgateway.audit-anchor-receipt.v1"
+    } else {
+        RECEIPT_SCHEMA
+    };
     Ok(json!({
-        "schema": RECEIPT_SCHEMA,
+        "schema": schema,
         "tenant": field(record, "tenant")?,
         "sequence": field(record, "sequence")?,
         "digest": field(record, "digest")?,
@@ -211,10 +220,15 @@ impl AnchorClient {
         digest: &str,
         raw_event: &str,
     ) -> Result<Value> {
+        let event: Value = serde_json::from_str(raw_event)?;
+        let schema = if protocol_name::is_legacy(event["schema"].as_str()) {
+            LEGACY_ANCHOR_SCHEMA
+        } else {
+            ANCHOR_SCHEMA
+        };
         let record = json!({
-            "schema": ANCHOR_SCHEMA, "tenant": tenant, "sequence": sequence,
-            "previous": previous, "digest": digest,
-            "event": serde_json::from_str::<Value>(raw_event)?,
+            "schema": schema, "tenant": tenant, "sequence": sequence,
+            "previous": previous, "digest": digest, "event": event,
         });
         self.deliver(&record).map_err(|_| {
             Error::Unavailable("independent audit witness did not confirm the record".into())

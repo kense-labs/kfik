@@ -78,7 +78,7 @@ pub fn redeem(
         };
         audit::append_event(db, &event)?;
         Ok(json!({
-            "schema": "kgateway.vault-envelope.v1",
+            "schema": "kfik.vault-envelope.v1",
             "ciphertext": ciphertext,
             "key_id": key_id,
         }))

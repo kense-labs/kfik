@@ -50,6 +50,7 @@ mod node_api;
 pub(crate) mod observability;
 pub mod platform;
 pub mod platform_identity;
+mod protocol_name;
 pub mod provider;
 pub(crate) mod proxy;
 pub(crate) mod response_body;

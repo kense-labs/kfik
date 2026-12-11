@@ -8,6 +8,7 @@ use crate::control_plane::{
     util::{self, field, object, parse_time},
     Error, Result,
 };
+use crate::protocol_name;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use regex::Regex;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -18,8 +19,8 @@ use uuid::Uuid;
 pub const BATCH_CREATE: &str = "maas.batches.create";
 pub const BATCH_URN: &str = "urn:plat:maas:batches";
 const MODEL_URN: &str = "urn:plat:maas:model:";
-const EVENT_SCHEMA: &str = "kgateway.platform-usage.v1";
-const MAAS_SCHEMA: &str = "kgateway.maas-usage.v1";
+const EVENT_SCHEMA: &str = "kfik.platform-usage.v1";
+const MAAS_SCHEMA: &str = "kfik.maas-usage.v1";
 
 pub fn canonical_uuid(value: &Value) -> Result<String> {
     util::canonical_uuid(value)
@@ -51,6 +52,7 @@ pub fn ingest(state: &State, replica: &str, batch: &Value) -> Result<Value> {
         &["after"],
     )?;
     let receipt_schema = match batch.get("schema").and_then(Value::as_str) {
+        Some("kfik.usage-batch.v1") => "kfik.usage-batch-receipt.v1",
         Some("kgateway.usage-batch.v1") => "kgateway.usage-batch-receipt.v1",
         Some("a3s.gateway.usage-batch.v1") => "a3s.gateway.usage-batch-receipt.v1",
         _ => return Err(Error::contract("invalid usage batch")),
@@ -176,7 +178,8 @@ pub fn ingest_maas(state: &State, event: &Value) -> Result<Value> {
     let mut required = context_keys.to_vec();
     required.extend(["schema", "status", "outcome", "tokens"]);
     util::exact_fields(event, &required, &["batch_line"])?;
-    if event.get("schema").and_then(Value::as_str) != Some(MAAS_SCHEMA) {
+    let schema = event.get("schema").and_then(Value::as_str);
+    if !protocol_name::matches(schema, MAAS_SCHEMA) {
         return Err(Error::contract("invalid MaaS usage event fields"));
     }
     let request = canonical_uuid(field(event, "request_id")?)?;
@@ -339,7 +342,12 @@ pub fn ingest_maas(state: &State, event: &Value) -> Result<Value> {
                 &Value::Object(audit_event),
             )?;
         }
-        Ok(json!({"schema": "kgateway.maas-usage-receipt.v1", "request_id": request}))
+        let receipt_schema = if protocol_name::is_legacy(schema) {
+            "kgateway.maas-usage-receipt.v1"
+        } else {
+            "kfik.maas-usage-receipt.v1"
+        };
+        Ok(json!({"schema": receipt_schema, "request_id": request}))
     })
 }
 
@@ -357,7 +365,7 @@ pub fn store_event(db: &Connection, replica: &str, event_id: &str, record: &Valu
         return Err(Error::contract("usage payload digest does not match"));
     }
     let event: Value = serde_json::from_slice(&payload)?;
-    if event.get("schema").and_then(Value::as_str) != Some(EVENT_SCHEMA)
+    if !protocol_name::matches(event.get("schema").and_then(Value::as_str), EVENT_SCHEMA)
         || event.get("event_id").and_then(Value::as_str) != Some(event_id)
     {
         return Err(Error::contract("usage event does not match the record"));

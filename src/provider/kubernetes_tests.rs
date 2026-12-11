@@ -109,6 +109,27 @@ fn test_parse_csv_multiple() {
     );
 }
 
+#[test]
+fn kfik_annotation_takes_precedence_over_previous_names() {
+    let mut annotations = HashMap::from([("a3s-gateway.io/entrypoints".into(), "legacy".into())]);
+    assert_eq!(
+        parse_csv_annotation(&annotations, ANN_ENTRYPOINTS),
+        ["legacy"]
+    );
+
+    annotations.insert("kgateway.io/entrypoints".into(), "previous".into());
+    assert_eq!(
+        parse_csv_annotation(&annotations, ANN_ENTRYPOINTS),
+        ["previous"]
+    );
+
+    annotations.insert(ANN_ENTRYPOINTS.into(), "current".into());
+    assert_eq!(
+        parse_csv_annotation(&annotations, ANN_ENTRYPOINTS),
+        ["current"]
+    );
+}
+
 // --- Strategy::from_str ---
 
 #[test]

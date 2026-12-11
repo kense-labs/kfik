@@ -210,6 +210,11 @@ fn main() -> kfik::Result<()> {
 async fn async_main(cli: Cli) -> kfik::Result<()> {
     // Handle update subcommand early
     if matches!(cli.command, Some(Commands::Update)) {
+        if !cfg!(target_os = "linux") {
+            return Err(kfik::GatewayError::Other(
+                "kfik updates are available on Linux only".into(),
+            ));
+        }
         return update_gateway()
             .await
             .map_err(|error| kfik::GatewayError::Other(error.to_string()));
@@ -370,22 +375,16 @@ async fn async_main(cli: Cli) -> kfik::Result<()> {
 
 async fn update_gateway() -> Result<(), self_update::errors::Error> {
     const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-    let os = match std::env::consts::OS {
-        "macos" => "darwin",
-        os => os,
-    };
     let architecture = match std::env::consts::ARCH {
         "aarch64" => "arm64",
         arch => arch,
     };
-    let extension = if cfg!(windows) {
-        ".zip"
-    } else if cfg!(target_env = "musl") {
+    let extension = if cfg!(target_env = "musl") {
         "-musl.tar.gz"
     } else {
         ".tar.gz"
     };
-    let suffix = format!("-{os}-{architecture}{extension}");
+    let suffix = format!("-linux-{architecture}{extension}");
 
     let mut update = self_update::backends::github::Update::configure();
     update

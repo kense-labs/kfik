@@ -29,7 +29,7 @@ use std::pin::Pin;
 /// # Example YAML
 ///
 /// ```yaml
-/// apiVersion: kgateway.io/v1alpha1
+/// apiVersion: kfik.io/v1alpha1
 /// kind: IngressRoute
 /// metadata:
 ///   name: my-app
@@ -124,7 +124,7 @@ fn default_weight() -> u32 {
 
 /// Parse one labeled IngressRoute ConfigMap `data.spec` JSON payload.
 ///
-/// Labeled ConfigMaps (`kgateway.io/type=ingressroute`) must carry a
+/// Labeled ConfigMaps (`kfik.io/type=ingressroute`) must carry a
 /// parseable `spec`; warn-and-skip would soft-open a Running provider with a
 /// silently incomplete route overlay while `validate_activation` still passed.
 pub(crate) fn parse_ingress_route_configmap_spec(
@@ -436,19 +436,26 @@ async fn poll_ingress_routes(
         Api::namespaced(client.clone(), &config.namespace)
     };
 
-    let current_selector = ListParams::default().labels("kgateway.io/type=ingressroute");
+    let current_selector = ListParams::default().labels("kfik.io/type=ingressroute");
+    let previous_selector = ListParams::default().labels("kgateway.io/type=ingressroute");
     let legacy_selector = ListParams::default().labels("a3s-gateway.io/type=ingressroute");
-    let (current, legacy) =
-        tokio::try_join!(api.list(&current_selector), api.list(&legacy_selector)).map_err(|e| {
-            crate::error::GatewayError::Other(format!(
-                "Failed to list IngressRoute ConfigMaps: {}",
-                e
-            ))
-        })?;
+    let (current, previous, legacy) = tokio::try_join!(
+        api.list(&current_selector),
+        api.list(&previous_selector),
+        api.list(&legacy_selector)
+    )
+    .map_err(|e| {
+        crate::error::GatewayError::Other(format!("Failed to list IngressRoute ConfigMaps: {e}"))
+    })?;
 
     let mut result = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for cm in current.items.into_iter().chain(legacy.items) {
+    for cm in current
+        .items
+        .into_iter()
+        .chain(previous.items)
+        .chain(legacy.items)
+    {
         if !seen.insert((cm.metadata.namespace.clone(), cm.metadata.name.clone())) {
             continue;
         }

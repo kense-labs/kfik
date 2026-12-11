@@ -417,29 +417,16 @@ class EnterpriseGaStatusTests(unittest.TestCase):
                 missing,
             )
 
-    def test_enterprise_ga_smoke_matrix_helper(self) -> None:
+    def test_enterprise_ga_smoke_runner(self) -> None:
         good = """
   enterprise-ga-smoke:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
+    runs-on: ubuntu-latest
     steps:
       - run: ./scripts/run-managed-runtime-evidence.sh
-
-  supply-chain-audit:
-    runs-on: ubuntu-latest
 """
-        self.assertTrue(self.mod.enterprise_ga_smoke_covers_linux_and_windows(good))
-        linux_only = """
-  enterprise-ga-smoke:
-    runs-on: ubuntu-latest
-    steps: []
-
-  supply-chain-audit:
-    runs-on: ubuntu-latest
-"""
+        self.assertTrue(self.mod.enterprise_ga_smoke_runs_on_linux(good))
         self.assertFalse(
-            self.mod.enterprise_ga_smoke_covers_linux_and_windows(linux_only)
+            self.mod.enterprise_ga_smoke_runs_on_linux(good.replace("ubuntu-latest", "windows-latest"))
         )
 
     def test_supply_chain_audit_helper(self) -> None:
@@ -517,9 +504,7 @@ class EnterpriseGaStatusTests(unittest.TestCase):
             ci.write_text(
                 """
   enterprise-ga-smoke:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
+    runs-on: ubuntu-latest
     steps:
       - run: ./scripts/run-managed-runtime-evidence.sh
       - run: python scripts/check-fault-suite-inventory.py

@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 const ISSUER: &str = "urn:plat:identity:delegation";
 const KEY_ID: &str = "delegation-1";
-const TOKEN_TYPE: &str = "kgateway-delegation";
+const TOKEN_TYPE: &str = "kfik-delegation";
 const MAX_DEPTH: usize = 4;
 const MAX_TARGETS: usize = 16;
 const PARENT_LIFETIME: i64 = 4 * 60;
@@ -412,7 +412,7 @@ impl Exchange {
 
     fn reply(&self, claims: &Value) -> Result<Value> {
         Ok(json!({
-            "schema": "kgateway.delegation.v1",
+            "schema": "kfik.delegation.v1",
             "access_token": format!("kdel.{}", self.sign(claims)),
             "token_type": "Bearer",
             "expires_at": util::integer(claims, "exp")?,

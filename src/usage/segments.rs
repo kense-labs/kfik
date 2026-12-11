@@ -209,7 +209,7 @@ fn validate_header(
     gateway_id: Uuid,
 ) -> Result<(), UsageSpoolError> {
     let schema_matches = match header.schema.as_str() {
-        SEGMENT_SCHEMA | LEGACY_SEGMENT_V2 => true,
+        SEGMENT_SCHEMA | "kgateway.usage-spool-segment.v2" | LEGACY_SEGMENT_V2 => true,
         LEGACY_SEGMENT_SCHEMA => header.first_sequence == 1 && epoch.first_sequence.0 == 1,
         _ => false,
     };

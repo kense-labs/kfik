@@ -42,7 +42,7 @@ fn admission(
     parent: Option<&Value>,
 ) -> Value {
     let mut event = json!({
-        "schema": "kgateway.audit-admission.v1",
+        "schema": "kfik.audit-admission.v1",
         "gateway_id": "gateway-a",
         "request_id": request,
         "reservation_id": Uuid::new_v4().to_string(),

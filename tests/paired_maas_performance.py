@@ -271,7 +271,7 @@ def measure(workload, model, ingresses, binaries, engine):
         summary[mode] = {name: summarize(trials) for name, trials in results.items()}
 
     report = {
-        "schema": "kgateway.paired-maas-performance.v1",
+        "schema": "kfik.paired-maas-performance.v1",
         "generated_at": datetime.now(UTC).isoformat(),
         "host": {
             "system": platform.system(),

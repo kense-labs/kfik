@@ -313,7 +313,7 @@ impl State {
             })?.collect::<std::result::Result<Vec<_>, _>>()?;
             let changes = &rows[..rows.len().min(1024)];
             let update = json!({
-                "schema": "kgateway.platform-revocations.v1",
+                "schema": "kfik.platform-revocations.v1",
                 "gateway_id": replica,
                 "sequence": sequence + 1,
                 "issued_at": isoformat(at),

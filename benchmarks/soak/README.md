@@ -16,7 +16,7 @@ set `envelope_status: "published"` and fill every hardware pin field.
     "cpu_model": null,
     "cpu_cores": null,
     "memory_gb": null,
-    "os": "windows",
+    "os": "linux",
     "kernel": null
   },
   "gateway": {

@@ -1050,7 +1050,7 @@ def exercise_control_plane(
             )
             assert primary.encode() not in state_db.read_bytes()
         batch = {
-            "schema": "kgateway.usage-batch.v1",
+            "schema": "kfik.usage-batch.v1",
             "gateway_id": first["id"],
             "batch_id": str(uuid4()),
             "records": [
@@ -1313,7 +1313,7 @@ def benchmark_reservations(state_db, replica, token, api, issue):
                     )
                 }
                 event.update(
-                    schema="kgateway.platform-usage.v1",
+                    schema="kfik.platform-usage.v1",
                     kind="request-started",
                     event_id=request_id,
                     request_id=request_id,
@@ -1334,7 +1334,7 @@ def benchmark_reservations(state_db, replica, token, api, issue):
                     }
                 )
             batch = {
-                "schema": "kgateway.usage-batch.v1",
+                "schema": "kfik.usage-batch.v1",
                 "gateway_id": replica["id"],
                 "batch_id": str(uuid4()),
                 "after": position,
@@ -1776,13 +1776,13 @@ def check_additional_inference(base, primary, alias, fetch):
 
 
 def verify_audit_page(page, primary):
-    assert page["schema"] == "kgateway.audit.v1" and page["tenant"] == "tenant-test"
+    assert page["schema"] == "kfik.audit.v1" and page["tenant"] == "tenant-test"
     previous = "0" * 64
     actions = set()
     for sequence, row in enumerate(page["events"], 1):
         assert row["sequence"] == sequence and row["previous"] == previous
         canonical = json.dumps(row["event"], sort_keys=True, separators=(",", ":"))
-        prelude = f"kgateway.audit.v1\0tenant-test\0{sequence}\0{previous}\0"
+        prelude = f"{row['event']['schema']}\0tenant-test\0{sequence}\0{previous}\0"
         assert (
             row["digest"] == hashlib.sha256((prelude + canonical).encode()).hexdigest()
         )

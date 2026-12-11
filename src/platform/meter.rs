@@ -34,7 +34,7 @@ impl Meter {
         debit: &BudgetDebit,
     ) -> Result<Self, UsageSpoolError> {
         let mut started = json!({
-            "schema": "kgateway.platform-usage.v1",
+            "schema": "kfik.platform-usage.v1",
             "kind": "request-started",
             "event_id": invocation.request_id,
             "request_id": invocation.request_id,

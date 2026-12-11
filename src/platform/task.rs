@@ -1,5 +1,6 @@
 use super::{session::Owner, Rejection};
 use crate::platform_identity::valid_identifier;
+use crate::protocol_name;
 use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -73,7 +74,7 @@ fn verify(value: &Value, public_key: &str, owner: &Owner) -> Result<Receipt, Rej
     validation.leeway = 0;
     let token = decode::<Receipt>(token, &key, &validation).map_err(|_| Rejection::ScopeDenied)?;
     let ticket = token.claims;
-    if token.header.typ.as_deref() != Some("kgateway-a2a-task")
+    if !protocol_name::matches(token.header.typ.as_deref(), "kfik-a2a-task")
         || ticket.audience != owner.audience
         || ticket.tenant != owner.tenant
         || ticket.project != owner.project

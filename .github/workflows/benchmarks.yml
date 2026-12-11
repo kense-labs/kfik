@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
-      pages_artifact: github-pages-benchmarks-${{ github.run_attempt }}
+      dataset_artifact: benchmark-datasets-${{ github.run_attempt }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -198,11 +198,45 @@ jobs:
           python3 -m json.tool website/assets/performance-data.json >/dev/null
           python3 website/scripts/check_site.py
 
+      - name: Upload generated benchmark datasets
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-datasets-${{ github.run_attempt }}
+          path: |
+            website/assets/performance-data.json
+            website/assets/performance-comparison.json
+            website/assets/ai-gateway-comparison.json
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy benchmark data
+    needs: benchmark
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out the current website
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Download benchmark datasets
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.benchmark.outputs.dataset_artifact }}
+          path: website/assets
+
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
       - name: Prepare website artifact
         run: |
+          python3 website/scripts/check_site.py
           mkdir _site
           cp -R website/. _site/
           cp install.sh _site/
@@ -213,21 +247,10 @@ jobs:
           name: github-pages-benchmarks-${{ github.run_attempt }}
           path: _site
 
-  deploy:
-    name: Deploy benchmark data
-    needs: benchmark
-    runs-on: ubuntu-latest
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
       - name: Wait for the benchmark website artifact
         env:
           GH_TOKEN: ${{ github.token }}
-          PAGES_ARTIFACT: ${{ needs.benchmark.outputs.pages_artifact }}
+          PAGES_ARTIFACT: github-pages-benchmarks-${{ github.run_attempt }}
         run: |
           set -euo pipefail
           for attempt in $(seq 1 30); do
@@ -243,4 +266,4 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v5
         with:
-          artifact_name: ${{ needs.benchmark.outputs.pages_artifact }}
+          artifact_name: github-pages-benchmarks-${{ github.run_attempt }}

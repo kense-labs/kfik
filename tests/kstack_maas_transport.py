@@ -692,7 +692,7 @@ def exercise_platform_admission(
         return json.loads(decode_segment(payload))
 
     def task_receipt(claims):
-        header = {"alg": "EdDSA", "typ": "kgateway-a2a-task"}
+        header = {"alg": "EdDSA", "typ": "kfik-a2a-task"}
         body = {scope: claims[scope] for scope in ("tenant", "project", "env")}
         body.update(
             audience=claims["aud"],
@@ -958,7 +958,7 @@ def exercise_platform_admission(
                 }
 
             policy = {
-                "schema": "kgateway.platform-policy.v1",
+                "schema": "kfik.platform-policy.v1",
                 "expires_at": expires.isoformat(),
                 "signer": {
                     "issuer": "urn:plat:identity:integration",
@@ -1136,7 +1136,7 @@ def exercise_platform_admission(
             def revocation_update(sequence, changes):
                 now = datetime.now(UTC)
                 return {
-                    "schema": "kgateway.platform-revocations.v1",
+                    "schema": "kfik.platform-revocations.v1",
                     "gateway_id": gateway_id,
                     "sequence": sequence,
                     "issued_at": now.isoformat(),
@@ -1534,7 +1534,7 @@ def main():
         if metal:
             test_binaries["metal-agent"] = metal[0]
         evidence = {
-            "schema": "kgateway.paired-maas-evidence.v1",
+            "schema": "kfik.paired-maas-evidence.v1",
             "binaries": {
                 role: {"path": str(path), "sha256": file_digest(path)}
                 for role, path in test_binaries.items()

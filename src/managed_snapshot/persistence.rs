@@ -1,6 +1,7 @@
 //! Durable write-ahead journal for managed snapshots.
 
 use super::ManagedSnapshot;
+use crate::protocol_name;
 use crate::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
-pub(super) const MANAGED_SNAPSHOT_JOURNAL_SCHEMA: &str = "kgateway.managed-snapshot-journal.v1";
+pub(super) const MANAGED_SNAPSHOT_JOURNAL_SCHEMA: &str = "kfik.managed-snapshot-journal.v1";
 const LEGACY_JOURNAL_SCHEMA: &str = "a3s.gateway.managed-snapshot-journal.v1";
 
 const MAX_JOURNAL_BYTES: u64 = super::MAX_ACL_BYTES as u64 * 6 + 64 * 1024;
@@ -53,10 +54,9 @@ impl ManagedSnapshotJournal {
     }
 
     pub(super) fn validate_shape(&self) -> std::result::Result<(), String> {
-        if !matches!(
-            self.schema.as_str(),
-            MANAGED_SNAPSHOT_JOURNAL_SCHEMA | LEGACY_JOURNAL_SCHEMA
-        ) {
+        if !protocol_name::matches(Some(&self.schema), MANAGED_SNAPSHOT_JOURNAL_SCHEMA)
+            && self.schema != LEGACY_JOURNAL_SCHEMA
+        {
             return Err(format!(
                 "unsupported managed snapshot journal schema {:?}",
                 self.schema

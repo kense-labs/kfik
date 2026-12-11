@@ -19,12 +19,14 @@ use uuid::Uuid;
 ///
 /// Must stay identical to Cloud's `INFERENCE_USAGE_BATCH_SCHEMA_V1`.
 pub(crate) const USAGE_INGEST_BATCH_SCHEMA: &str = "a3s.gateway.usage-batch.v1";
-const PLATFORM_USAGE_BATCH: &str = "kgateway.usage-batch.v1";
+const PLATFORM_USAGE_BATCH: &str = "kfik.usage-batch.v1";
 /// Wire schema for Cloud's batch receipt (highest-contiguous ACK + gaps).
 ///
 /// Must stay identical to Cloud's `INFERENCE_USAGE_RECEIPT_SCHEMA_V1`.
 pub(crate) const USAGE_INGEST_ACK_SCHEMA: &str = "a3s.gateway.usage-batch-receipt.v1";
-const PLATFORM_USAGE_ACK: &str = "kgateway.usage-batch-receipt.v1";
+const PLATFORM_USAGE_ACK: &str = "kfik.usage-batch-receipt.v1";
+const LEGACY_PLATFORM_USAGE_BATCH: &str = "kgateway.usage-batch.v1";
+const LEGACY_PLATFORM_USAGE_ACK: &str = "kgateway.usage-batch-receipt.v1";
 
 /// One durable spool record as carried in an ingest batch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,17 +132,17 @@ impl UsageIngestBatch {
     }
 
     pub(crate) fn receipt_schema(&self) -> &'static str {
-        if self.schema == PLATFORM_USAGE_BATCH {
-            PLATFORM_USAGE_ACK
-        } else {
-            USAGE_INGEST_ACK_SCHEMA
+        match self.schema.as_str() {
+            PLATFORM_USAGE_BATCH => PLATFORM_USAGE_ACK,
+            LEGACY_PLATFORM_USAGE_BATCH => LEGACY_PLATFORM_USAGE_ACK,
+            _ => USAGE_INGEST_ACK_SCHEMA,
         }
     }
 
     pub(crate) fn validate(&self) -> Result<(), UsageIngestError> {
         if !matches!(
             self.schema.as_str(),
-            USAGE_INGEST_BATCH_SCHEMA | PLATFORM_USAGE_BATCH
+            USAGE_INGEST_BATCH_SCHEMA | PLATFORM_USAGE_BATCH | LEGACY_PLATFORM_USAGE_BATCH
         ) {
             return Err(UsageIngestError::Contract {
                 reason: format!("unexpected batch schema '{}'", self.schema),

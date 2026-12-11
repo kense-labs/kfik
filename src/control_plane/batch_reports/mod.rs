@@ -10,11 +10,17 @@ pub use domain::{
 pub use repository::{BatchReportRepository, SqliteBatchReportRepository};
 
 use crate::control_plane::{json::canonical_string, state::State, util::object, Error, Result};
+use crate::protocol_name;
 use serde_json::{json, Value};
 
 pub fn ingest_report(state: &State, event: &Value) -> Result<Value> {
     let checkpoint = BatchCheckpoint::from_json(event)?;
-    let receipt = json!({"schema": RECEIPT, "report_id": checkpoint.report_id});
+    let schema = if protocol_name::is_legacy(event["schema"].as_str()) {
+        "kgateway.maas-batch-report-receipt.v1"
+    } else {
+        RECEIPT
+    };
+    let receipt = json!({"schema": schema, "report_id": checkpoint.report_id});
     let wire = canonical_string(event);
     let raw_payload = object(event)?.clone();
 

@@ -1,6 +1,7 @@
 use super::budget::Lease;
 use crate::config::{GatewayConfig, OperatingMode, Protocol};
 use crate::platform_identity::{valid_identifier, DeploymentRef, MIN_LIFETIME_SECONDS};
+use crate::protocol_name;
 use crate::time::Timestamp;
 use crate::{GatewayError, Result};
 use serde::{Deserialize, Serialize};
@@ -47,7 +48,7 @@ impl fmt::Debug for PlatformPolicy {
     }
 }
 
-pub const POLICY_SCHEMA: &str = "kgateway.platform-policy.v1";
+pub const POLICY_SCHEMA: &str = "kfik.platform-policy.v1";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -245,7 +246,7 @@ pub(crate) fn validate(config: &GatewayConfig) -> Result<()> {
             "managed.platform traffic requires platform_policy",
         ));
     };
-    if policy.schema != POLICY_SCHEMA
+    if !protocol_name::matches(Some(policy.schema.as_str()), POLICY_SCHEMA)
         || config.inference.is_some()
         || config
             .entrypoints

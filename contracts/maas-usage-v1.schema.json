@@ -9,7 +9,7 @@
     "env", "urn", "operation", "status", "outcome", "tokens"
   ],
   "properties": {
-    "schema": { "const": "kgateway.maas-usage.v1" },
+    "schema": { "const": "kfik.maas-usage.v1" },
     "request_id": { "type": "string", "format": "uuid" },
     "reservation_id": { "type": "string", "format": "uuid" },
     "trace_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },

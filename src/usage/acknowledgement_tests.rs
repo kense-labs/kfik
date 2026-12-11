@@ -300,6 +300,42 @@ async fn startup_finishes_retirement_after_the_segment_was_already_removed() {
 }
 
 #[tokio::test]
+async fn spool_replays_records_written_before_the_rename() {
+    let directory = tempfile::tempdir().unwrap();
+    let gateway_id = Uuid::new_v4();
+    let cursor = {
+        let spool = UsageSpool::open(options(directory.path(), gateway_id, 1024 * 1024))
+            .await
+            .unwrap();
+        spool
+            .append(Uuid::new_v4(), b"pending usage")
+            .await
+            .unwrap()
+    };
+    let mut manifest = read_manifest(directory.path()).await;
+    manifest["schema"] = serde_json::json!("kgateway.usage-spool-manifest.v3");
+    for epoch in manifest["epochs"].as_array().unwrap() {
+        let path = spool_directory(directory.path()).join(epoch["file"].as_str().unwrap());
+        let content = tokio::fs::read_to_string(&path).await.unwrap();
+        let old_names = content.replace("kfik.usage-spool-", "kgateway.usage-spool-");
+        tokio::fs::write(path, old_names).await.unwrap();
+    }
+    write_manifest(directory.path(), &manifest).await;
+
+    let spool = UsageSpool::open(options(directory.path(), gateway_id, 1024 * 1024))
+        .await
+        .unwrap();
+    let records = spool.read_batch(None, 10).await.unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].cursor, cursor);
+    assert_eq!(records[0].payload, b"pending usage");
+    assert_eq!(
+        read_manifest(directory.path()).await["schema"],
+        "kfik.usage-spool-manifest.v3"
+    );
+}
+
+#[tokio::test]
 async fn legacy_manifest_migrates_without_losing_retained_records() {
     let directory = tempfile::tempdir().unwrap();
     let gateway_id = Uuid::new_v4();
@@ -333,7 +369,7 @@ async fn legacy_manifest_migrates_without_losing_retained_records() {
     assert_eq!(spool.status().oldest_retained_cursor, Some(cursor));
     assert_eq!(spool.read_batch(None, 10).await.unwrap()[0].cursor, cursor);
     let migrated = read_manifest(directory.path()).await;
-    assert_eq!(migrated["schema"], "kgateway.usage-spool-manifest.v3");
+    assert_eq!(migrated["schema"], "kfik.usage-spool-manifest.v3");
     assert_eq!(
         migrated["acknowledged_through"]["sequence"],
         "ffffffffffffffff"
@@ -381,7 +417,7 @@ async fn v2_manifest_migrates_to_v3_without_losing_acknowledgement() {
         second
     );
     let migrated = read_manifest(directory.path()).await;
-    assert_eq!(migrated["schema"], "kgateway.usage-spool-manifest.v3");
+    assert_eq!(migrated["schema"], "kfik.usage-spool-manifest.v3");
     assert_eq!(migrated["epochs"][0]["first_sequence"], "0000000000000002");
     assert_eq!(
         migrated["epochs"][0]["compacted_last_sequence"],

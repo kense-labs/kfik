@@ -136,12 +136,12 @@ pub(crate) const MAX_USAGE_EVENT_BYTES: usize = 64 * 1024;
 
 const MANIFEST_SCHEMA_V1: &str = "a3s.gateway.usage-spool-manifest.v1";
 const MANIFEST_SCHEMA_V2: &str = "a3s.gateway.usage-spool-manifest.v2";
-const MANIFEST_SCHEMA: &str = "kgateway.usage-spool-manifest.v3";
+const MANIFEST_SCHEMA: &str = "kfik.usage-spool-manifest.v3";
 const LEGACY_MANIFEST_V3: &str = "a3s.gateway.usage-spool-manifest.v3";
 const LEGACY_SEGMENT_SCHEMA: &str = "a3s.gateway.usage-spool-segment.v1";
-const SEGMENT_SCHEMA: &str = "kgateway.usage-spool-segment.v2";
+const SEGMENT_SCHEMA: &str = "kfik.usage-spool-segment.v2";
 const LEGACY_SEGMENT_V2: &str = "a3s.gateway.usage-spool-segment.v2";
-const RECORD_SCHEMA: &str = "kgateway.usage-spool-record.v1";
+const RECORD_SCHEMA: &str = "kfik.usage-spool-record.v1";
 const LEGACY_RECORD_SCHEMA: &str = "a3s.gateway.usage-spool-record.v1";
 const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 const MAX_RECORD_LINE_BYTES: usize = 128 * 1024;

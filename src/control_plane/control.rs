@@ -7,6 +7,7 @@ use crate::control_plane::{
     state::{fenced_file, primary_lock, restore_file, State},
     usage, util, vault, Error, Result,
 };
+use crate::protocol_name;
 use axum::{
     body::{to_bytes, Body, Bytes},
     extract::State as AxumState,
@@ -819,7 +820,10 @@ fn post(
             ));
         }
         let event = read_json(headers, body, MAX_BODY)?;
-        let value = if event.get("schema").and_then(Value::as_str) == Some(batch_reports::SCHEMA) {
+        let value = if protocol_name::matches(
+            event.get("schema").and_then(Value::as_str),
+            batch_reports::SCHEMA,
+        ) {
             batch_reports::ingest_report(&plane.state, &event)?
         } else {
             usage::ingest_maas(&plane.state, &event)?

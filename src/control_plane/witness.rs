@@ -167,7 +167,7 @@ impl Archive {
                 params![tenant, after, now, anchors.len() as i64],
             )?;
             let mut receipt = Map::new();
-            receipt.insert("schema".into(), json!("kgateway.audit-anchor-read.v1"));
+            receipt.insert("schema".into(), json!("kfik.audit-anchor-read.v1"));
             receipt.insert("id".into(), json!(db.last_insert_rowid()));
             receipt.insert("tenant".into(), json!(tenant));
             receipt.insert("after".into(), json!(after));

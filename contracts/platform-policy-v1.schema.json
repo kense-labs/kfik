@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": ["schema", "expires_at", "signer", "credentials", "routes", "leases"],
   "properties": {
-    "schema": { "const": "kgateway.platform-policy.v1" },
+    "schema": { "const": "kfik.platform-policy.v1" },
     "expires_at": { "type": "string", "format": "date-time" },
     "signer": {
       "type": "object",

@@ -1,4 +1,5 @@
 use super::Rejection;
+use crate::protocol_name;
 use crate::response_body::ResponseBody;
 use crate::time::Timestamp;
 use http::{HeaderMap, HeaderName, HeaderValue, Response, StatusCode};
@@ -9,7 +10,7 @@ use std::sync::Arc;
 
 const SESSION_ID: HeaderName = HeaderName::from_static("mcp-session-id");
 const LAST_EVENT_ID: HeaderName = HeaderName::from_static("last-event-id");
-const SESSION_TYPE: &str = "kgateway-mcp-session";
+const SESSION_TYPE: &str = "kfik-mcp-session";
 const MAX_LIFETIME: i64 = 900;
 
 pub(super) struct Codec {
@@ -32,7 +33,8 @@ impl Codec {
         let mut validation = Validation::new(Algorithm::HS256);
         validation.leeway = 0;
         let session = decode::<Receipt>(signed, &self.decoder, &validation).ok()?;
-        (session.header.typ.as_deref() == Some(SESSION_TYPE)).then_some(session.claims)
+        protocol_name::matches(session.header.typ.as_deref(), SESSION_TYPE)
+            .then_some(session.claims)
     }
 
     fn sign(&self, session: Receipt) -> Option<HeaderValue> {

@@ -5,6 +5,7 @@ use super::{
     PersistedRecord, UsageCursor, UsageSpoolError, UsageSpoolRecord, LEGACY_RECORD_SCHEMA,
     MAX_RECORD_LINE_BYTES, MAX_USAGE_EVENT_BYTES, RECORD_SCHEMA,
 };
+use crate::protocol_name;
 use base64::Engine;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
@@ -109,7 +110,9 @@ pub(super) fn decode(
         serde_json::from_slice(&line[..line.len() - 1]).map_err(|error| {
             UsageSpoolError::corrupt(format!("usage record is invalid JSON: {error}"))
         })?;
-    if !matches!(record.schema.as_str(), RECORD_SCHEMA | LEGACY_RECORD_SCHEMA)
+    let valid_schema = protocol_name::matches(Some(&record.schema), RECORD_SCHEMA)
+        || record.schema == LEGACY_RECORD_SCHEMA;
+    if !valid_schema
         || record.gateway_id != gateway_id
         || record.boot_epoch != cursor.boot_epoch
         || record.sequence != cursor.sequence

@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": ["schema", "ciphertext", "key_id"],
   "properties": {
-    "schema": { "const": "kgateway.vault-envelope.v1" },
+    "schema": { "const": "kfik.vault-envelope.v1" },
     "ciphertext": {
       "description": "Canonical padded Base64 for the provider's sealed bytes. The control plane preserves these bytes without decrypting them.",
       "type": "string",

@@ -1,5 +1,6 @@
 use super::budget::BudgetDebit;
 use crate::platform_identity::{ServiceInvocation, VaultBinding};
+use crate::protocol_name;
 use crate::usage::HttpUsageCloudTransport;
 use futures_util::StreamExt;
 use serde::Deserialize;
@@ -34,7 +35,7 @@ impl Client {
         delegation_ticket: Option<Uuid>,
     ) -> Result<Option<VaultBinding>, ()> {
         let mut request = json!({
-            "schema": "kgateway.audit-admission.v1",
+            "schema": "kfik.audit-admission.v1",
             "gateway_id": self.gateway_id,
             "request_id": invocation.request_id,
             "reservation_id": invocation.reservation_id,
@@ -84,7 +85,7 @@ impl Client {
             body.extend_from_slice(&chunk);
         }
         let receipt: Receipt = serde_json::from_slice(&body).map_err(|_| ())?;
-        let valid = receipt.schema == "kgateway.audit-receipt.v1"
+        let valid = protocol_name::matches(Some(&receipt.schema), "kfik.audit-receipt.v1")
             && receipt.gateway_id == self.gateway_id
             && receipt.request_id == invocation.request_id
             && receipt.sequence > 0

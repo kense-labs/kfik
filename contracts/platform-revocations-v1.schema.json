@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": ["schema", "gateway_id", "sequence", "issued_at", "valid_until", "changes"],
   "properties": {
-    "schema": { "const": "kgateway.platform-revocations.v1" },
+    "schema": { "const": "kfik.platform-revocations.v1" },
     "gateway_id": { "type": "string", "format": "uuid" },
     "sequence": { "type": "integer", "minimum": 1 },
     "issued_at": { "type": "string", "format": "date-time" },

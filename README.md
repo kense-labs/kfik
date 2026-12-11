@@ -4,9 +4,9 @@
 
 ## Install on Linux
 
-Releases provide GNU libc and musl archives and a single `kfik` OCI image for Linux AMD64 and ARM64 (serving both gateway proxy mode and built-in platform control-plane subcommands). [Linux installer](https://kense-labs.github.io/kfik/install.sh) · [GitHub Releases](https://github.com/kense-labs/kfik/releases)
+The supported platforms are Linux AMD64 and ARM64. Releases provide glibc and musl archives plus a multi-architecture OCI image. The same `kfik` binary runs the gateway and control-plane subcommands. [Linux installer](https://kense-labs.github.io/kfik/install.sh) · [GitHub Releases](https://github.com/kense-labs/kfik/releases)
 
-Existing releases retain their historical asset names. The Linux installer can verify those archives and install the binary under the new command name.
+The installer verifies historical Linux archives and installs the executable as `kfik`.
 
 ## Build and run
 
@@ -50,7 +50,7 @@ flowchart LR
 
 `kfik` validates Kense Keys against managed policy and issues a short-lived credential for the selected service. `kstack` runs models and selects a replica within the deployment named in that credential. It verifies the credential and the gateway's mTLS identity on its private listener.
 
-The platform control plane (built into `kfik` via `kfik control`, `kfik registry`, `kfik witness`, and `kfik recovery`) creates and revokes Keys, publishes replica snapshots and allowances, and receives idempotent gateway and MaaS usage events. The paired deployment runs the proxy, control plane, and `kstack` as separate services from the matched images. The existing versioned schema and token identifiers support interoperability with deployed components and stored state. [Paired deployment](deploy/kstack/README.md) · [Implementation plan](IMPLEMENTATION_PLAN.md) · [Service-token contract](contracts/service-token-v1.schema.json)
+The platform control plane (built into `kfik` via `kfik control`, `kfik registry`, `kfik witness`, and `kfik recovery`) creates and revokes Keys, publishes replica snapshots and allowances, and receives idempotent gateway and MaaS usage events. The paired deployment runs the proxy, control plane, and `kstack` as separate services from the matched images. New schemas, token types, and Kubernetes metadata use the `kfik` name. The gateway and control plane accept previous identifiers when reading stored data and requests from existing integrations. [Paired deployment](deploy/kstack/README.md) · [Implementation plan](IMPLEMENTATION_PLAN.md) · [Service-token contract](contracts/service-token-v1.schema.json)
 
 ## Testing
 

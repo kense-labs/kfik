@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 pub const SCOPE_FIELDS: &[&str] = &VaultScope::FIELDS;
-pub const RECEIPT_SCHEMA: &str = "kgateway.vault-receipt.v1";
+pub const RECEIPT_SCHEMA: &str = "kfik.vault-receipt.v1";
 
 /// Lifecycle of one sealed upstream credential version inside a `VaultScope`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

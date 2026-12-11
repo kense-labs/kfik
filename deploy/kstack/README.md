@@ -176,7 +176,7 @@ Pass `--openbao` to `tests/kstack_maas_transport.py` to exercise the pinned Open
 
 ## A2A
 
-Register each agent's JSON-RPC methods under one audience and set `resource.policy.task_public_key` to that agent's Ed25519 public key. The agent returns a signed task receipt as the task ID. It signs the receipt with `alg=EdDSA` and `typ=kgateway-a2a-task`. The gateway validates the receipt against the current tenant, project, environment, subject and agent audience before forwarding task operations with the internal task identifier. [Task receipt claims](../../contracts/a2a-task-receipt-v1.schema.json)
+Register each agent's JSON-RPC methods under one audience and set `resource.policy.task_public_key` to that agent's Ed25519 public key. The agent returns a signed task receipt as the task ID. It signs the receipt with `alg=EdDSA` and `typ=kfik-a2a-task`. The gateway validates the receipt against the current tenant, project, environment, subject and agent audience before forwarding task operations with the internal task identifier. [Task receipt claims](../../contracts/a2a-task-receipt-v1.schema.json)
 
 Enable workload delegation with a separate `delegation.signing_key_file` on the control plane and the matching `delegation_verification_key_file` in each gateway's `managed.platform` bootstrap. Map service audiences to separate workload credential variables under `delegation.client_token_env`. Register exact downstream `operation`, `action`, and `urn` grants in the source's `delegate_to` and set `accept_delegation` on destination routes. These routes require audit receipts and the originating Key's scope for the requested capability.
 

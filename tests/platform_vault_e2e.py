@@ -129,7 +129,7 @@ def listener(
                     status != 200
                     or not isinstance(envelope, dict)
                     or envelope.keys() != {"schema", "ciphertext", "key_id"}
-                    or envelope.get("schema") != "kgateway.vault-envelope.v1"
+                    or envelope.get("schema") != "kfik.vault-envelope.v1"
                     or envelope.get("key_id") != key_id
                 ):
                     raise ValueError("credential envelope unavailable")

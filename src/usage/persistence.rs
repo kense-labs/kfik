@@ -3,6 +3,7 @@ use super::{
     UsageSpoolError, UsageSpoolOptions, LEGACY_MANIFEST_V3, MANIFEST_SCHEMA, MANIFEST_SCHEMA_V1,
     MANIFEST_SCHEMA_V2, MAX_MANIFEST_BYTES, SEGMENT_SCHEMA,
 };
+use crate::protocol_name;
 use fs2::FileExt;
 use std::collections::HashMap;
 use std::io::{ErrorKind, Write};
@@ -905,7 +906,7 @@ async fn load_or_create_manifest(
 }
 
 fn validate_manifest(manifest: &SpoolManifest, gateway_id: Uuid) -> Result<(), UsageSpoolError> {
-    if manifest.schema != MANIFEST_SCHEMA
+    if !protocol_name::matches(Some(&manifest.schema), MANIFEST_SCHEMA)
         && manifest.schema != LEGACY_MANIFEST_V3
         && manifest.schema != MANIFEST_SCHEMA_V2
         && manifest.schema != MANIFEST_SCHEMA_V1

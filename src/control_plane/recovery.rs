@@ -16,6 +16,7 @@ use crate::control_plane::{
     util::{self, object, Stop},
     Error, Result,
 };
+use crate::protocol_name;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use ed25519_dalek::Verifier as _;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
@@ -389,7 +390,7 @@ pub fn recover(
         .get("checkpoint")
         .cloned()
         .ok_or_else(|| Error::contract("missing checkpoint"))?;
-    if status.get("schema").and_then(Value::as_str) != Some(STATUS)
+    if !protocol_name::matches(status.get("schema").and_then(Value::as_str), STATUS)
         || status.get("challenge").and_then(Value::as_str) != Some(challenge.as_str())
         || checkpoint.get("audit_heads_sha256") != status.get("audit_heads_sha256")
         || checkpoint.get("policy_sha256").and_then(Value::as_str)

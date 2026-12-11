@@ -235,7 +235,7 @@ def replace_control_plane(
     # The destination persisted its request before the witness reply was lost.
     pending = Path(str(target_db) + ".restore")
     claim = {
-        "schema": "kgateway.control-checkpoint-claim.v1",
+        "schema": "kfik.control-checkpoint-claim.v1",
         "archive_sha256": receipt["archive_sha256"],
         "destination": uuid4().hex,
     }

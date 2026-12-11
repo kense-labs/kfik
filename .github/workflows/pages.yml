@@ -44,7 +44,10 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: main
       - name: Configure Pages
+        id: pages
         uses: actions/configure-pages@v5
       - name: Prepare website artifact
         run: |
@@ -52,16 +55,15 @@ jobs:
           cp -R website/. _site/
           cp install.sh _site/
       - name: Preserve published benchmark datasets
-        if: (vars.KFIK_PAGES_URL || vars.KGATEWAY_PAGES_URL) != ''
         env:
-          PUBLISHED_SITE_URL: ${{ vars.KFIK_PAGES_URL || vars.KGATEWAY_PAGES_URL }}
+          PUBLISHED_SITE_URL: ${{ steps.pages.outputs.base_url }}
         run: |
           mkdir -p _site/assets
           for asset in performance-comparison.json performance-data.json ai-gateway-comparison.json; do
             published=$(mktemp)
             if curl --fail --location --retry 3 \
               --header 'Cache-Control: no-cache' \
-              "${PUBLISHED_SITE_URL}/assets/${asset}?run=${GITHUB_RUN_ID}" \
+              "${PUBLISHED_SITE_URL%/}/assets/${asset}?run=${GITHUB_RUN_ID}" \
               --output "$published"; then
               python3 -m json.tool "$published" >/dev/null
               mv "$published" "_site/assets/${asset}"

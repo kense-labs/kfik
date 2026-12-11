@@ -17,7 +17,11 @@ trap cleanup EXIT
 
 version="9.8.7-test"
 binary_version="kfik ${version} 1234567890abcdef1234567890abcdef12345678"
-platform="linux-x86_64-musl"
+case "$(uname -m)" in
+  x86_64 | amd64) platform="linux-x86_64-musl" ;;
+  aarch64 | arm64) platform="linux-arm64-musl" ;;
+  *) echo "unsupported test architecture" >&2; exit 1 ;;
+esac
 archive="kfik-${version}-${platform}.tar.gz"
 release_dir="$fixture_root/download/v${version}"
 install_dir="$fixture_root/install"
@@ -67,9 +71,8 @@ port=$(<"$port_file")
 releases_url="http://127.0.0.1:${port}/download"
 
 installer_output=$(KFIK_RELEASES_URL="$releases_url" \
-  KFIK_PLATFORM="$platform" \
   KFIK_ALLOW_INSECURE=1 \
-  sh "$repository_root/install.sh" \
+  env -u KFIK_PLATFORM -u KGATEWAY_PLATFORM sh "$repository_root/install.sh" \
     --version "$version" \
     --install-dir "$install_dir" \
     --no-modify-path)
@@ -122,6 +125,16 @@ for unsupported_platform in darwin-arm64 windows-x86_64 plan9-mips; do
   fi
   grep -F "unsupported release platform: $unsupported_platform" <<<"$output" >/dev/null
 done
+
+mkdir "$fixture_root/non-linux"
+printf '#!/bin/sh\nprintf "Darwin\\n"\n' > "$fixture_root/non-linux/uname"
+chmod +x "$fixture_root/non-linux/uname"
+if output=$(PATH="$fixture_root/non-linux:$PATH" KFIK_PLATFORM="$platform" sh "$repository_root/install.sh" \
+  --version "$version" --install-dir "$install_dir" --no-modify-path 2>&1); then
+  echo "installer accepted a non-Linux host" >&2
+  exit 1
+fi
+grep -F "unsupported operating system: Darwin" <<<"$output" >/dev/null
 
 sh "$repository_root/install.sh" --help | grep -F -- "--install-dir" >/dev/null
 

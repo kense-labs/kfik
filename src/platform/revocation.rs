@@ -1,4 +1,5 @@
 use crate::platform_identity::valid_identifier;
+use crate::protocol_name;
 use crate::time::{SignedDuration as Duration, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,7 +10,7 @@ const MAX_FRESHNESS: Duration = Duration::from_mins(2);
 const MAX_CLOCK_SKEW: Duration = Duration::from_secs(5);
 const MAX_CHANGES: usize = 1024;
 
-pub const REVOCATION_SCHEMA: &str = "kgateway.platform-revocations.v1";
+pub const REVOCATION_SCHEMA: &str = "kfik.platform-revocations.v1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,7 +59,7 @@ impl Revocations {
         gateway_id: Uuid,
         update: RevocationUpdate,
     ) -> Result<bool, RevocationError> {
-        if update.schema != REVOCATION_SCHEMA
+        if !protocol_name::matches(Some(update.schema.as_str()), REVOCATION_SCHEMA)
             || update.gateway_id != gateway_id
             || update.sequence == 0
         {

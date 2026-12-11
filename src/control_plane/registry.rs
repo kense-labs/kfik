@@ -405,7 +405,7 @@ impl Registry {
             .map(|(name, content)| (name.clone(), json!(sha256_hex(content))))
             .collect();
         let manifest = pretty_bytes(&json!({
-            "schema": "kgateway.registry-artifacts.v1", "sha256": Value::Object(hashes)
+            "schema": "kfik.registry-artifacts.v1", "sha256": Value::Object(hashes)
         }));
         fs::create_dir_all(output)?;
         for (name, content) in files {

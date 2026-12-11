@@ -7,11 +7,12 @@ use crate::control_plane::{
 use crate::domain::{
     valid_batch_id, valid_trace_id, BatchId, CanonicalUuid, DomainEvent, Identifier, TraceId,
 };
+use crate::protocol_name;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-pub const SCHEMA: &str = "kgateway.maas-batch-report.v1";
-pub const RECEIPT: &str = "kgateway.maas-batch-report-receipt.v1";
+pub const SCHEMA: &str = "kfik.maas-batch-report.v1";
+pub const RECEIPT: &str = "kfik.maas-batch-report-receipt.v1";
 pub const BATCH_CREATE: &str = "maas.batches.create";
 pub const BATCH_URN: &str = "urn:plat:maas:batches";
 
@@ -123,7 +124,7 @@ impl BatchCheckpoint {
 
         let batch_raw = util::string(event, "batch_id")?;
         let trace_raw = util::string(event, "trace_id")?;
-        if event.get("schema").and_then(Value::as_str) != Some(SCHEMA)
+        if !protocol_name::matches(event.get("schema").and_then(Value::as_str), SCHEMA)
             || !valid_batch_id(&batch_raw)
             || !valid_trace_id(&trace_raw)
         {

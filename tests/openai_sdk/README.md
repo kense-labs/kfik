@@ -25,11 +25,8 @@ python -m pip install --requirement tests/openai_sdk/requirements.txt
 python tests/openai_sdk/test_conformance.py
 ```
 
-The same commands work on Windows and automatically select
-`target/debug/kfik.exe`. To exercise a binary at another location, set
-`KFIK_BINARY` first:
+To exercise a binary at another location, set `KFIK_BINARY`.
 
-```powershell
-$env:KFIK_BINARY = (Resolve-Path target/debug/kfik.exe).Path
-python tests/openai_sdk/test_conformance.py
+```bash
+KFIK_BINARY=/path/to/kfik python tests/openai_sdk/test_conformance.py
 ```

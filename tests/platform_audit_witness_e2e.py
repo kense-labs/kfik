@@ -19,7 +19,7 @@ def canonical(value):
 
 
 def event_digest(record):
-    prefix = f"kgateway.audit.v1\0{record['tenant']}\0{record['sequence']}\0{record['previous']}\0".encode()
+    prefix = f"{record['event']['schema']}\0{record['tenant']}\0{record['sequence']}\0{record['previous']}\0".encode()
     return hashlib.sha256(prefix + canonical(record["event"])).hexdigest()
 
 

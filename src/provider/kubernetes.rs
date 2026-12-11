@@ -140,28 +140,28 @@ pub struct IngressServicePort {
 // -----------------------------------------------------------------------
 
 /// Comma-separated list of entrypoint names
-pub(crate) const ANN_ENTRYPOINTS: &str = "kgateway.io/entrypoints";
+pub(crate) const ANN_ENTRYPOINTS: &str = "kfik.io/entrypoints";
 
 /// Comma-separated list of middleware names
-pub(crate) const ANN_MIDDLEWARES: &str = "kgateway.io/middlewares";
+pub(crate) const ANN_MIDDLEWARES: &str = "kfik.io/middlewares";
 
 /// Load balancing strategy override
-pub(crate) const ANN_STRATEGY: &str = "kgateway.io/strategy";
+pub(crate) const ANN_STRATEGY: &str = "kfik.io/strategy";
 
 /// Router priority override
-pub(crate) const ANN_PRIORITY: &str = "kgateway.io/priority";
+pub(crate) const ANN_PRIORITY: &str = "kfik.io/priority";
 
 /// Annotation: protocol override (tcp, udp; default: http)
-pub(crate) const ANN_PROTOCOL: &str = "kgateway.io/protocol";
+pub(crate) const ANN_PROTOCOL: &str = "kfik.io/protocol";
 
 /// Annotation: listen address for TCP/UDP entrypoints
-pub(crate) const ANN_LISTEN: &str = "kgateway.io/listen";
+pub(crate) const ANN_LISTEN: &str = "kfik.io/listen";
 
 /// Annotation: per-route upstream request timeout (humantime, e.g. "600s").
 /// Default "30s". Lets long requests (OCI image-tar uploads, large git/pipeline
 /// bodies, long streams) exceed the 30s default on specific routes without
 /// loosening fail-fast everywhere.
-pub(crate) const ANN_REQUEST_TIMEOUT: &str = "kgateway.io/request-timeout";
+pub(crate) const ANN_REQUEST_TIMEOUT: &str = "kfik.io/request-timeout";
 
 // -----------------------------------------------------------------------
 // Conversion: Ingress → GatewayConfig
@@ -412,8 +412,10 @@ pub(crate) fn build_rule_string(host: &str, path: &str, path_type: &str) -> Stri
 
 fn annotation<'a>(annotations: &'a HashMap<String, String>, key: &str) -> Option<&'a String> {
     annotations.get(key).or_else(|| {
-        let suffix = key.strip_prefix("kgateway.io/")?;
-        annotations.get(&format!("a3s-gateway.io/{suffix}"))
+        let suffix = key.strip_prefix("kfik.io/")?;
+        annotations
+            .get(&format!("kgateway.io/{suffix}"))
+            .or_else(|| annotations.get(&format!("a3s-gateway.io/{suffix}")))
     })
 }
 

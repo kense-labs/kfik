@@ -142,8 +142,8 @@ def marker_status(pattern: re.Pattern[str], text: str) -> str | None:
     return match.group(1).lower() if match else None
 
 
-def enterprise_ga_smoke_covers_linux_and_windows(ci_text: str) -> bool:
-    """Require the enterprise-ga-smoke job matrix to include both runners."""
+def enterprise_ga_smoke_runs_on_linux(ci_text: str) -> bool:
+    """Require the enterprise-ga-smoke job to run on a Linux runner."""
     marker = "enterprise-ga-smoke:"
     idx = ci_text.find(marker)
     if idx < 0:
@@ -152,7 +152,7 @@ def enterprise_ga_smoke_covers_linux_and_windows(ci_text: str) -> bool:
     rest = ci_text[idx + len(marker) :]
     next_job = re.search(r"\n  [a-z0-9-]+:\n", rest)
     section = rest[: next_job.start()] if next_job else rest[:4000]
-    return "ubuntu-latest" in section and "windows-latest" in section
+    return re.search(r"(?m)^    runs-on: ubuntu-(?:latest|[0-9]+\.[0-9]+)\s*$", section) is not None
 
 
 def supply_chain_audit_is_wired(ci_text: str) -> bool:
@@ -534,11 +534,10 @@ def check_status() -> list[str]:
             errors.append(f"Landed fault-injection missing CI workflow: {CI_WORKFLOW}")
         else:
             ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
-            if not enterprise_ga_smoke_covers_linux_and_windows(ci_text):
+            if not enterprise_ga_smoke_runs_on_linux(ci_text):
                 errors.append(
                     "fault-injection Landed but `.github/workflows/ci.yml` "
-                    "enterprise-ga-smoke matrix lacks both ubuntu-latest and "
-                    "windows-latest"
+                    "enterprise-ga-smoke must run on Ubuntu"
                 )
             if "run-managed-runtime-evidence" not in ci_text:
                 errors.append(
@@ -887,8 +886,8 @@ def check_release_manifest() -> tuple[dict[str, str], list[str]]:
     if not AUDIT_TOML.is_file() or audit_ignore_ids(AUDIT_TOML.read_text(encoding="utf-8")):
         errors.append("Release dependency audit must retain an empty advisory ignore list")
     ci = CI_WORKFLOW.read_text(encoding="utf-8") if CI_WORKFLOW.is_file() else ""
-    if not supply_chain_audit_is_wired(ci) or not enterprise_ga_smoke_covers_linux_and_windows(ci):
-        errors.append("Release CI must run dependency audit and both platform smoke jobs")
+    if not supply_chain_audit_is_wired(ci) or not enterprise_ga_smoke_runs_on_linux(ci):
+        errors.append("Release CI must run the dependency audit and Linux smoke job")
     errors.extend(check_soak_wrapper_envelope_pins())
     for result in soak_json_files():
         payload = json.loads(result.read_text(encoding="utf-8"))

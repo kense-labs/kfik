@@ -1,5 +1,6 @@
 use super::{config, Operation, Rejection, Resource, RpcProtocol};
 use crate::platform_identity::valid_identifier;
+use crate::protocol_name;
 use crate::time::Timestamp;
 use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
 use serde::{Deserialize, Serialize};
@@ -108,7 +109,7 @@ pub(super) fn verify(
     let now = now.timestamp();
     let root_deadline = ticket.iat.saturating_add(240);
     let trace = ticket.trace_id.as_bytes();
-    if data.header.typ.as_deref() != Some("kgateway-delegation")
+    if !protocol_name::matches(data.header.typ.as_deref(), "kfik-delegation")
         || data.header.kid.as_deref() != Some(KEY_ID)
         || ticket.v != 1
         || ticket.iss != ISSUER

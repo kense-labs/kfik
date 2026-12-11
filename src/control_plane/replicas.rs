@@ -17,8 +17,8 @@ use time::Duration;
 use url::Url;
 use uuid::Uuid;
 
-const SNAPSHOT_SCHEMA: &str = "kgateway.managed-snapshot.v1";
-const POLICY_SCHEMA: &str = "kgateway.platform-policy.v1";
+const SNAPSHOT_SCHEMA: &str = "kfik.managed-snapshot.v1";
+const POLICY_SCHEMA: &str = "kfik.platform-policy.v1";
 
 #[derive(Clone)]
 pub struct Replica {

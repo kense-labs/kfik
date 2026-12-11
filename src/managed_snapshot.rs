@@ -8,6 +8,7 @@ mod persistence;
 
 use crate::config::{GatewayConfig, OperatingMode};
 use crate::error::{GatewayError, Result};
+use crate::protocol_name;
 use crate::time::{SignedDuration as Duration, Timestamp};
 use persistence::{
     JournalPhase, ManagedSnapshotJournal, ManagedSnapshotPersistence, PersistenceError,
@@ -23,10 +24,10 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 /// Managed snapshot request schema.
-pub const MANAGED_SNAPSHOT_SCHEMA: &str = "kgateway.managed-snapshot.v1";
+pub const MANAGED_SNAPSHOT_SCHEMA: &str = "kfik.managed-snapshot.v1";
 pub(crate) const LEGACY_MANAGED_SNAPSHOT_SCHEMA: &str = "a3s.gateway.managed-snapshot.v1";
 /// Managed snapshot status schema.
-pub const MANAGED_SNAPSHOT_STATUS_SCHEMA: &str = "kgateway.managed-snapshot-status.v1";
+pub const MANAGED_SNAPSHOT_STATUS_SCHEMA: &str = "kfik.managed-snapshot-status.v1";
 pub(crate) const LEGACY_MANAGED_SNAPSHOT_STATUS_SCHEMA: &str =
     "a3s.gateway.managed-snapshot-status.v1";
 
@@ -891,10 +892,9 @@ fn validate_snapshot_envelope(
     snapshot: &ManagedSnapshot,
     now: Timestamp,
 ) -> std::result::Result<(), String> {
-    if !matches!(
-        snapshot.schema.as_str(),
-        MANAGED_SNAPSHOT_SCHEMA | LEGACY_MANAGED_SNAPSHOT_SCHEMA
-    ) {
+    if !protocol_name::matches(Some(&snapshot.schema), MANAGED_SNAPSHOT_SCHEMA)
+        && snapshot.schema != LEGACY_MANAGED_SNAPSHOT_SCHEMA
+    {
         return Err(format!(
             "Unsupported managed snapshot schema {:?}",
             snapshot.schema

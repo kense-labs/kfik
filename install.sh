@@ -128,11 +128,11 @@ sha256_file() {
 }
 
 detect_platform() {
+  os=$(uname -s)
+  [ "$os" = "Linux" ] || fail "unsupported operating system: $os"
   if [ -n "$PLATFORM_OVERRIDE" ]; then
     platform=$PLATFORM_OVERRIDE
   else
-    os=$(uname -s)
-    [ "$os" = "Linux" ] || fail "unsupported operating system: $os"
     arch=$(uname -m)
     case "$arch" in
       x86_64 | amd64) arch=x86_64 ;;

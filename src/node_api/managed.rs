@@ -47,14 +47,19 @@ pub(super) async fn handle_apply(
         }
     };
 
-    let legacy = snapshot.schema == crate::managed_snapshot::LEGACY_MANAGED_SNAPSHOT_SCHEMA;
+    let reply_schema = match snapshot.schema.as_str() {
+        crate::managed_snapshot::LEGACY_MANAGED_SNAPSHOT_SCHEMA => {
+            Some(crate::managed_snapshot::LEGACY_MANAGED_SNAPSHOT_STATUS_SCHEMA)
+        }
+        "kgateway.managed-snapshot.v1" => Some("kgateway.managed-snapshot-status.v1"),
+        _ => None,
+    };
     let mut result = state
         .managed_snapshots
         .apply(snapshot, state.reload_managed_snapshot.as_ref())
         .await;
-    if legacy {
-        result.status.schema =
-            crate::managed_snapshot::LEGACY_MANAGED_SNAPSHOT_STATUS_SCHEMA.to_owned();
+    if let Some(schema) = reply_schema {
+        result.status.schema = schema.to_owned();
     }
     let reason = result
         .status

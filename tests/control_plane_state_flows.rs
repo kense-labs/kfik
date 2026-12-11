@@ -24,7 +24,7 @@ fn identity() -> Map<String, Value> {
 
 fn start_event(request: &str, reservation: &str, subject: &str, lease: &Value, at: &str) -> Value {
     json!({
-        "schema": "kgateway.platform-usage.v1",
+        "schema": "kfik.platform-usage.v1",
         "kind": "request-started",
         "event_id": request,
         "request_id": request,
@@ -53,7 +53,7 @@ fn record(event: &Value, epoch: &str, sequence: i64) -> Value {
 
 fn batch(batch_id: &str, gateway: &str, records: Vec<Value>, after: Option<Value>) -> Value {
     let mut batch = json!({
-        "schema": "kgateway.usage-batch.v1",
+        "schema": "kfik.usage-batch.v1",
         "gateway_id": gateway,
         "batch_id": batch_id,
         "records": records,
@@ -137,7 +137,7 @@ fn key_usage_admission_and_vault_form_one_durable_flow() {
     );
 
     let maas = json!({
-        "schema": "kgateway.maas-usage.v1",
+        "schema": "kfik.maas-usage.v1",
         "request_id": request,
         "reservation_id": reservation,
         "trace_id": start["trace_id"],
@@ -183,7 +183,7 @@ fn key_usage_admission_and_vault_form_one_durable_flow() {
 
     let admission_request = Uuid::new_v4().to_string();
     let admission = json!({
-        "schema": "kgateway.audit-admission.v1",
+        "schema": "kfik.audit-admission.v1",
         "gateway_id": "gateway-a",
         "request_id": admission_request,
         "reservation_id": Uuid::new_v4().to_string(),
@@ -216,7 +216,7 @@ fn key_usage_admission_and_vault_form_one_durable_flow() {
         false,
     )
     .unwrap();
-    assert_eq!(receipt["schema"], "kgateway.audit-receipt.v1");
+    assert_eq!(receipt["schema"], "kfik.audit-receipt.v1");
     assert_eq!(receipt["vault_binding"]["version"], 1);
     assert_eq!(
         audit::confirm_admission(
@@ -371,7 +371,7 @@ fn batch_checkpoints_and_derived_lines_match_the_reservation() {
 
     let report = |revision: i64, status: &str, attempts: Option<i64>| {
         let mut event = json!({
-            "schema": "kgateway.maas-batch-report.v1",
+            "schema": "kfik.maas-batch-report.v1",
             "report_id": Uuid::new_v5(&Uuid::parse_str(&parent).unwrap(),
                 format!("batch-status:{revision}").as_bytes()).to_string(),
             "batch_id": format!("batch_{}", "a".repeat(24)),
@@ -407,7 +407,7 @@ fn batch_checkpoints_and_derived_lines_match_the_reservation() {
     .is_err());
 
     let line = json!({
-        "schema": "kgateway.maas-usage.v1",
+        "schema": "kfik.maas-usage.v1",
         "request_id": Uuid::new_v5(&Uuid::parse_str(&parent).unwrap(), b"1").to_string(),
         "reservation_id": Uuid::new_v5(&Uuid::parse_str(&reservation).unwrap(), b"1").to_string(),
         "trace_id": start["trace_id"], "tenant": "tenant-a", "project": "project-a", "env": "prod",

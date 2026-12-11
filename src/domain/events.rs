@@ -72,7 +72,7 @@ impl DomainEvent {
                 status,
                 at,
             } => json!({
-                "schema": "kgateway.vault-receipt.v1",
+                "schema": "kfik.vault-receipt.v1",
                 "receipt_id": receipt_id,
                 "scope": scope.to_json_value(),
                 "secret_ref": secret_ref.as_str(),

@@ -61,7 +61,7 @@ fn registry_exports_self_contained_openapi_acl_and_clients() {
             .unwrap();
     let spec = std::fs::read(temporary.path().join("openapi.json")).unwrap();
     assert_eq!(manifest["sha256"]["openapi.json"], json!(sha256_hex(&spec)));
-    assert_eq!(manifest["schema"], "kgateway.registry-artifacts.v1");
+    assert_eq!(manifest["schema"], "kfik.registry-artifacts.v1");
 }
 
 #[test]

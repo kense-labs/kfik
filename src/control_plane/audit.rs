@@ -8,6 +8,7 @@ use crate::control_plane::{
     util::{self, field, isoformat, object, timestamp},
     vault, Error, Result,
 };
+use crate::protocol_name;
 use regex::Regex;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
@@ -16,7 +17,7 @@ use std::{
     sync::LazyLock,
 };
 
-pub const SCHEMA: &str = "kgateway.audit.v1";
+pub const SCHEMA: &str = "kfik.audit.v1";
 pub const EMPTY_HEAD: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 static TRACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{32}$").unwrap());
 
@@ -188,7 +189,8 @@ pub fn confirm_admission(
         "scope_lease_ids",
     ];
     util::exact_fields(event, &required, &optional)?;
-    if event.get("schema").and_then(Value::as_str) != Some("kgateway.audit-admission.v1")
+    let schema = event.get("schema").and_then(Value::as_str);
+    if !protocol_name::matches(schema, "kfik.audit-admission.v1")
         || event.get("gateway_id").and_then(Value::as_str) != Some(replica)
         || !event.get("path").is_some_and(Value::is_string)
         || event.get("query").is_some_and(|query| !query.is_string())
@@ -381,7 +383,12 @@ pub fn confirm_admission(
             &Value::Object(audit_event),
         )?;
         let mut receipt = Map::new();
-        receipt.insert("schema".into(), json!("kgateway.audit-receipt.v1"));
+        let receipt_schema = if protocol_name::is_legacy(schema) {
+            "kgateway.audit-receipt.v1"
+        } else {
+            "kfik.audit-receipt.v1"
+        };
+        receipt.insert("schema".into(), json!(receipt_schema));
         receipt.insert("gateway_id".into(), json!(replica));
         receipt.insert("request_id".into(), json!(request));
         receipt.insert("sequence".into(), audit["sequence"].clone());
