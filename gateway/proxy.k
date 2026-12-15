@@ -2279,6 +2279,7 @@ struct EdgeJobConfig {
 }
 
 struct EdgeConnJob {
+    refresh_only: bool = false,
     client_fd: i64,
     tls_ctx: u64,
     tls_ssl: u64 = 0,
@@ -2344,6 +2345,8 @@ struct EdgePendingConn {
 }
 
 struct EdgePendingSnapshot {
+    current: bool = false,
+    unhealthy: u64[64] = [0; 64],
     id: i64,
     references: i64,
     config: EdgeJobConfig,
@@ -2703,6 +2706,20 @@ struct EdgeWorkerStop {
 }
 
 let EDGE_CLIENT_IO_TIMEOUT_MS: i32 = 30000;
+
+fn edge_health_mask(balancer: const BalancerPool&) -> u64[64] {
+    var umask: u64[64] = [0; 64];
+    for si in min(balancer.services.len, 64) {
+        var m: u64 = 0;
+        for bi in 16 {
+            if !balancer.services[si].backends[bi].healthy {
+                m = m | ((1 as u64) << bi);
+            }
+        }
+        umask[si] = m;
+    }
+    return umask;
+}
 
 fn edge_worker_send(inbox: EdgeWorkerInbox, job: const EdgeConnJob&) -> bool {
     var envelope: EdgeConnJob[>..] = [copy(job)];
@@ -3193,6 +3210,27 @@ fn edge_local_step_conn(
     peer_scratch: u8[>..]&,
     ep_scratch: u8[>..]&,
 ) -> bool {
+    // Switch only between requests. Never reinterpret an in-flight relay's
+    // service indices, buffered body or origin socket under another config.
+    if conn.resumed_http1 && !conn.active_relay && !conn.is_tcp && !expired && !conn.close_only {
+        var version: i64 = -1;
+        for s in snapshots {
+            if s.id == conn.snapshot_id { version = s.config.cfg_version; break; }
+        }
+        let old = conn.snapshot_id;
+        for s in snapshots {
+            if !s.current || s.config.cfg_version <= version { continue; }
+            s.references++;
+            conn.snapshot_id = s.id;
+            conn.unhealthy_mask = s.unhealthy;
+            if conn.cursors.len > 0 {
+                free_slice(local_cursors, local_cursors.items[conn.cursors.off..conn.cursors.off + conn.cursors.len]);
+                conn.cursors = Span { .. };
+            }
+            break;
+        }
+        if old != conn.snapshot_id { edge_local_release_snapshot(snapshots, old); }
+    }
     for snapshot in snapshots {
         if snapshot.id != conn.snapshot_id { continue; }
         return edge_local_step_conn_cfg(init, ep, ep_origins, conn, expired, other_conns, sock_ready,
@@ -3625,6 +3663,16 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
                 if !ok { continue; }
                 for job in jobs {
                     let sid = edge_local_acquire_snapshot(snapshots, next_snap_id, job.config);
+                    if job.refresh_only {
+                        // Pin one snapshot for idle keep-alives, even when the
+                        // worker receives no new clients after a reload.
+                        for entry in snapshots {
+                            if entry.current { entry.references--; }
+                            entry.current = entry.id == sid;
+                            if entry.current { entry.unhealthy = job.unhealthy_mask; }
+                        }
+                        continue;
+                    }
                     var cspan = Span { .. };
                     if job.cursors.len > 0 {
                         let s = alloc_slice(local_cursors, job.cursors.len);
@@ -3902,6 +3950,10 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
         if polled < 0 { sleep_ms(1); }
 
         let now = clock_ns();
+        // Darwin has no POLLRDHUP. Check EOF without consuming pipelined
+        // bytes or spinning on a readable socket during an active transfer.
+        let sweep_disconnects = now >= next_sweep;
+        if sweep_disconnects { next_sweep = now + 50000000; }
         for idx in conns.len {
             if !conns[idx].active { continue; }
             let w = watch_start[idx];
@@ -3915,7 +3967,7 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
             let expired = conns[idx].wait_for != HTTP1_WATCH_CLEANUP && (
                 (conns[idx].deadline_ns > 0 && now >= conns[idx].deadline_ns) ||
                 dial_cancel_requested(conns[idx].cancel) ||
-                (conns[idx].wait_for == HTTP1_WATCH_DISCONNECT && sock_ready && !conns[idx].is_tcp && socket_peer_closed(conns[idx].client_fd)));
+                (conns[idx].wait_for == HTTP1_WATCH_DISCONNECT && (sock_ready || sweep_disconnects) && !conns[idx].is_tcp && socket_peer_closed(conns[idx].client_fd)));
             if expired || sock_ready || wake_ready {
                 let keep = edge_local_step_conn(init, ep, ep_origins, conns[idx], expired, active_count > 1 || channel::len(init.inbox.jobs) > 0, sock_ready,
                     worker_stats, worker_recorded, local_bufs, local_cursors, snapshots,
@@ -4520,6 +4572,8 @@ fn run_gateway_server_full(
     var stats = GatewayRuntimeStats { started_at_us: now_unix_us(), .. };
     var rr_seq: i64 = 0;
     var cfg_ver: i64 = 1;
+    var published_ver: i64 = 1;
+    var refresh_index: i64 = 0;
     var last_cfg_sha256: u8[>..] = [];
     var rejected_cfg_sha256: u8[>..] = [];
     if cfg_path.len > 0 {
@@ -4741,6 +4795,30 @@ fn run_gateway_server_full(
             }
         }
 
+        // Queue the committed route snapshot in order. Retry a saturated
+        // worker on the next poll instead of blocking the accept loop.
+        if published_ver != cfg_ver {
+            published_ver = cfg_ver;
+            refresh_index = 0;
+        }
+        while published_ver > 1 && refresh_index < edge_inboxes.len {
+            let update = EdgeConnJob {
+                refresh_only: true, client_fd: 0, tls_ctx: 0, is_tcp: false,
+                tcp_svc_idx: -1, rr_seed: 0, unhealthy_mask: edge_health_mask(balancer), ep_name: [],
+                config: EdgeJobConfig {
+                    cfg_version: cfg_ver,
+                    managed_snapshot_generation: cfg.managed_snapshot_generation,
+                    managed_snapshot_expiry: cfg.managed_snapshot_expiry,
+                    cfg_text: copy(snap.acl_text),
+                    signing_priv: copy(pa.signing_priv_pem),
+                    signing_kid: copy(pa.signing_kid),
+                    issuer: copy(pa.issuer),
+                    usage_dir: copy(spool.dir_path),
+                }, ..
+            };
+            if !edge_worker_send(edge_inboxes[refresh_index], update) { break; }
+            refresh_index++;
+        }
         read_handles.clear();
         for listener in live.listeners {
             read_handles.push(if listener.is_udp { 0 } else { listener.fd });
@@ -4779,16 +4857,7 @@ fn run_gateway_server_full(
                     stats.rejected_requests += 1;
                     continue;
                 }
-                var umask: u64[64] = [0; 64];
-                for si in min(balancer.services.len, 64) {
-                    var m: u64 = 0;
-                    for bi in 16 {
-                        if !balancer.services[si].backends[bi].healthy {
-                            m = m | ((1 as u64) << bi);
-                        }
-                    }
-                    umask[si] = m;
-                }
+                let umask = edge_health_mask(balancer);
                 var ename_bld: u8[>..] = [];
                 ename_bld.append(ename);
                 // Keep a separate descriptor so retiring a listener can interrupt
