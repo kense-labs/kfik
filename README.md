@@ -1,68 +1,107 @@
+<div align="center">
+
 # kfik
+
+**High-performance K-language (`klang`) edge gateway, AI/MaaS proxy, and integrated control plane for Kense OS.**
+
+[![CI](https://github.com/kense-labs/kfik/actions/workflows/ci.yml/badge.svg)](https://github.com/kense-labs/kfik/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/kense-labs/kfik)](https://github.com/kense-labs/kfik/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Linux%20AMD64%20%7C%20ARM64-lightgrey.svg)](https://github.com/kense-labs/kfik/releases)
 
 **English** | [简体中文](README.zh-CN.md)
 
-`kfik` is the high-performance public traffic entry point and integrated control plane for Kense OS, implemented in **K (`klang v0.6.0`)** with Domain-Driven Design (DDD) boundaries and compiled into a single native Linux binary. It supports HTTP/1.1, HTTP/2 (`h2`/`h2c`), gRPC (streaming & trailers), WebSocket, SSE, L4 TCP (including `HostSNI` TLS passthrough), and L4 UDP, alongside an integrated control plane (`control`, `registry`, `witness`, `recovery`, `update`).
+</div>
 
-> **Release status (`v1.2.0`)**: `production-candidate` ([Enterprise GA Checklist](docs/ops/enterprise-ga-checklist.md) · [Capability Matrix](docs/ops/enterprise-capability-matrix.md)). All K-side engineering, formal proof, dual-architecture, and 12/12 performance gates are green; three external operational gates remain explicitly open (`published-long-soak`, `independent-security-review`, `production-adoption`).
+---
 
-## Install on Linux
+`kfik` is a single-binary, pure-K (`klang v0.6.0`) edge data plane and control plane engineered with Domain-Driven Design (DDD) boundaries. It terminates and proxies HTTP/1.1, HTTP/2 (`h2`/`h2c`), gRPC (streaming & trailers), WebSocket, SSE, L4 TCP (with `HostSNI` TLS passthrough), and L4 UDP, while bundling the integrated control plane (`control`, `registry`, `witness`, `recovery`, `update`) in the same native Linux executable.
 
-Supported platforms are **Linux AMD64 (`x86_64`)** and **Linux ARM64 (`aarch64`)**. Releases publish glibc and fully static musl archives with `SHA256SUMS` plus a multi-architecture OCI image on GHCR. The same `kfik` executable runs both the edge data plane and all control-plane subcommands.
+## Table of Contents
 
-- [Linux installer](https://kense-labs.github.io/kfik/install.sh) · [GitHub Releases](https://github.com/kense-labs/kfik/releases)
+- [Key Features](#key-features)
+- [Quick Start](#quick-start)
+- [CLI Subcommands](#cli-subcommands)
+- [Architecture](#architecture)
+- [Performance Benchmarks](#performance-benchmarks)
+- [Kense MaaS & Control Plane](#kense-maas--control-plane)
+- [Build from Source & Containers](#build-from-source--containers)
+- [Testing & Formal Verification](#testing--formal-verification)
+- [Maturity & Open Gates](#maturity--open-gates)
+- [Security](#security)
+- [License](#license)
+
+## Key Features
+
+- **Full-Protocol High-Throughput Data Plane**: Sharded per-worker edge reactor, thread-local-first upstream keep-alive pools, disjoint-core primary tunnel pinning, 64 KiB pipelined `splice` with dynamic 4-core bulk TCP flow migration, RFC 9113 HTTP/2 + HPACK, gRPC streaming & trailers, WebSocket, SSE, L4 TCP (`HostSNI` TLS passthrough), and L4 UDP NAT relay.
+- **Zero-Downtime Operations & Resilience**: OpenSSL 3.5+ TLS/mTLS termination, multi-tenant SNI, ACME HTTP-01 certificates, zero-downtime `SIGHUP` & file-watcher hot reload (routes, balancers, and TLS `SSL_CTX`), passive ejection & active health probing, circuit breakers, retries, service failover, traffic mirroring, sticky sessions, and Redis RESP2 atomic rate limiting.
+- **AI / Kense MaaS Gateway**: OpenAI-compatible request inspection (`/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/models`), JSON & SSE token metering, pre-flight TPM reservation, KV-cache `prompt_cache_key` affinity, worker-pool scheduling, disaggregated 3-phase Prefill-Decode inference orchestration, MCP signed sessions, and A2A Ed25519 task authority.
+- **Integrated Control Plane**: Multi-worker SQLite WAL control plane, Argon2id Kense Key admission with fail-closed revocation freshness, 3-tier budgets, Ed25519 hash-chained audit logs anchored to an independent `witness`, OpenAPI/ACL/Rust/Go `registry` compiler, and `flock`-fenced X25519 `age_v1` `recovery`.
+- **Linux Native Delivery**: Checksum-verified glibc and fully static musl binaries for Linux AMD64 and ARM64, atomic `kfik update` self-updater, Helm chart, and multi-architecture Alpine OCI images on GHCR.
+
+## Quick Start
+
+### 1. Install on Linux (AMD64 / ARM64)
 
 ```sh
 # Install the latest verified Linux release (defaults to static musl)
 curl -fsSL https://kense-labs.github.io/kfik/install.sh | sh
 
-# Or run the multi-architecture Alpine OCI image
+# Verify installation
+kfik --version
+```
+
+Or run via the multi-architecture OCI image:
+
+```sh
 docker run --rm ghcr.io/kense-labs/kfik:1.2.0 --version
 ```
 
-The installer verifies SHA-256 checksums, validates archive layout and `--version` output, and supports historical release archives. An installed `kfik` binary can also self-update atomically via `kfik update`.
+Release archives (`linux-x86_64`, `linux-arm64`, `linux-x86_64-musl`, `linux-arm64-musl`) and `SHA256SUMS` are published on [GitHub Releases](https://github.com/kense-labs/kfik/releases).
 
-## Build and Run
+### 2. Minimal Gateway Configuration
 
-Linux builds and CI pin [K (`klang`) v0.6.0](https://github.com/kense-labs/klang/releases/tag/v0.6.0) at commit `64a24db2dd6fc64986f5205272c460d676706bee` with OpenSSL 3.2+ (for `EVP_KDF` Argon2id; e.g., Debian Trixie or Alpine 3.24), SQLite 3, zlib, and libyaml.
-
-```sh
-# 1. Build the pinned K v0.6.0 compiler locally (or set K=/path/to/k)
-git clone --depth 1 --branch v0.6.0 https://github.com/kense-labs/klang.git .tools/klang-0.6.0
-test "$(git -C .tools/klang-0.6.0 rev-parse HEAD)" = 64a24db2dd6fc64986f5205272c460d676706bee
-cmake -S .tools/klang-0.6.0 -B .tools/klang-0.6.0/build -DCMAKE_BUILD_TYPE=Release
-cmake --build .tools/klang-0.6.0/build --parallel "$(nproc)"
-
-# 2. Build and run kfik
-make build-release             # Portable -O3 binary at build/kfik
-# make build-native            # Optional host-CPU tuned binary at build/kfik-native (-O3 --lto --cpu=native)
-./build/kfik --version
-./build/kfik validate --config deploy/gateway.acl
-./build/kfik --config deploy/gateway.acl
-```
-
-Or build reproducible containers directly with Docker:
-
-```sh
-docker build -f Dockerfile.musl -t kfik:musl .       # Static musl binary on Alpine 3.24 -> scratch
-docker build -f Dockerfile.debian -t kfik:debian .   # Debian Trixie glibc image (OpenSSL 3.5+)
-```
-
-A minimal local ACL requires an entrypoint, a router, and a service:
+Save the following as `gateway.acl` to proxy loopback traffic on port `8080` to an upstream on port `9000`:
 
 ```acl
-entrypoints "web" { address = "127.0.0.1:8080" }
+entrypoints "web" {
+  address = "127.0.0.1:8080"
+}
+
 routers "local" {
   rule = "PathPrefix(`/`)"
   service = "local"
   entrypoints = ["web"]
 }
+
 services "local" {
   load_balancer {
     servers = [{ url = "http://127.0.0.1:9000" }]
   }
 }
 ```
+
+### 3. Validate and Run
+
+```sh
+kfik validate --config gateway.acl
+kfik --config gateway.acl
+```
+
+Send `SIGHUP` to reload configuration and TLS certificates without dropping active connections.
+
+## CLI Subcommands
+
+| Command | Description |
+| --- | --- |
+| `kfik [--config <path>]` | Start the edge data plane and optional Node API |
+| `kfik validate --config <path>` | Validate an `.acl` or `.json` gateway configuration |
+| `kfik config --config <path> [view]` | Inspect configuration (`summary`, `entrypoints`, `routes`, `services`, `middlewares`, `providers`, `json`) |
+| `kfik control --config <path>` | Run the integrated SQLite WAL control-plane server |
+| `kfik registry --config <path> --out <dir>` | Generate OpenAPI 3.1, ACL routers, Rust/Go SDKs, and manifest |
+| `kfik witness --config <path>` | Run the independent Ed25519 audit witness |
+| `kfik recovery handoff \| restore ...` | Create or restore `flock`-fenced X25519 `age_v1` recovery archives |
+| `kfik update` | Atomically download, verify (`SHA256SUMS`), and install the latest Linux release |
 
 ## Architecture
 
@@ -79,17 +118,19 @@ flowchart LR
 
 ### DDD Module Boundaries
 
-- `domain/` — Pure-K domain kernel (zero SQLite, TLS, HTTP, or filesystem side effects): canonical JSON serialization, encoding (hex/Base64/Bech32), URN/digest/UUID validators, and typed audit events.
-- `gateway/` — Sharded per-worker edge reactor with thread-local-first upstream keep-alive pools, disjoint-core primary tunnel pinning, dynamic 4-core bulk TCP migration with 64 KiB pipelined `splice`, RFC 9113 HTTP/2 + HPACK, gRPC streaming/trailers, WebSocket, L4 TCP (`HostSNI` passthrough) & UDP NAT relay, OpenSSL TLS/mTLS + SNI + ACME HTTP-01 + zero-downtime `SIGHUP`/file-watcher hot reload, Knative/Box/Kubernetes autoscaling, Redis RESP2 atomic rate limiting, OpenAI MaaS token metering, disaggregated 3-phase Prefill-Decode inference scheduling, static LRU hosting, MCP signed sessions, and A2A Ed25519 task authority.
-- `control_plane/` — Multi-worker SQLite WAL control plane (`vault`, `releases`, `batch`, `identity`, `budgets`, `delegation`, hash-chained Ed25519 `audit`, live `replicas` sync), OpenAPI/ACL/Rust/Go `registry` compiler, independent `witness`, and `flock`-fenced X25519 `age_v1` `recovery`.
-- `native/` — Minimal C11 bindings for Linux `epoll`/`splice`/signals, OpenSSL, SQLite, and libyaml.
-- `verification/` — Z3 SMT-LIB arithmetic invariant proofs (33 proofs + 33 mutation checks).
+| Module | Responsibility |
+| --- | --- |
+| `domain/` | Pure-K domain kernel (zero SQLite, TLS, HTTP, or filesystem side effects): canonical JSON, hex/Base64/Bech32 codecs, URN/digest/UUID validators, typed audit events |
+| `gateway/` | Concurrent pure-K edge data plane: sharded reactor, HTTP/1.1, HTTP/2 + HPACK, gRPC, WebSocket, SSE, L4 TCP/UDP, TLS/SNI/ACME, middlewares, Knative/Box/K8s scaling, inference scheduling, static LRU hosting |
+| `control_plane/` | Decoupled domain aggregates & SQLite WAL repositories (`vault`, `releases`, `batch`, `identity`, `budgets`, `delegation`, `audit`, `replicas`, `registry`, `witness`, `age_v1`, `recovery`) |
+| `native/` | Minimal C11 bindings for Linux `epoll`/`splice`/signals, OpenSSL 3.5+, SQLite 3, zlib, and libyaml |
+| `verification/` | Z3 SMT-LIB formal arithmetic invariant proofs and mutation detectors |
 
-## Performance Benchmarks (Linux ARM64)
+## Performance Benchmarks
 
-Same-host paired Linux ARM64 comparison ([`reports/linux-20261214/tunnels/matrix105/`](reports/linux-20261214/tunnels/matrix105/paired.txt), proxy pinned to CPU 0–3, upstream CPU 4–5, load generator CPU 6–7, 3 rotated rounds × 12 profiles = 108/108 trials at 100% success; K binary SHA-256 `0e259e34d0f157bd75b8111b2fa3f49f51a3063428967a6221e4e1ceb750d4b1`):
+Same-host paired Linux ARM64 comparison ([`reports/linux-20261214/tunnels/matrix105/`](reports/linux-20261214/tunnels/matrix105/paired.txt)): proxy pinned to CPU 0–3, upstream CPU 4–5, load generator CPU 6–7; 12 profiles × 3 rotated rounds = 108/108 trials at 100% success (K binary SHA-256 `0e259e34d0f157bd75b8111b2fa3f49f51a3063428967a6221e4e1ceb750d4b1`).
 
-`python3 -B scripts/compare-results.py reports/linux-20261214/tunnels/matrix105 --paired --require-lead` exits **`0`** — K-language `kfik` leads **both** the previous Rust `kfik` baseline (**1.29×–2.47×** throughput, **32/36** same-round dual wins) and Traefik 3.8.1 (**1.11×–6.05×** throughput, **32/36** same-round dual wins) across **all 12/12 profiles** on median throughput and median P99 latency:
+Running `python3 -B scripts/compare-results.py reports/linux-20261214/tunnels/matrix105 --paired --require-lead` exits **`0`** — K-language `kfik` leads **both** the previous Rust `kfik` baseline (**1.29×–2.47×** throughput, **32/36** same-round dual wins) and Traefik 3.8.1 (**1.11×–6.05×** throughput, **32/36** same-round dual wins) on **12/12 profiles** for median throughput and median P99 latency:
 
 | Profile | K `kfik` (ops/s) | Rust `kfik` (ops/s) | Traefik 3.8.1 (ops/s) | K P99 (ms) | Rust P99 (ms) | Traefik P99 (ms) | K / Rust | K / Traefik |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -108,20 +149,49 @@ Same-host paired Linux ARM64 comparison ([`reports/linux-20261214/tunnels/matrix
 
 ### Extended Lab Metrics & Soak (Linux ARM64)
 
-Recorded in [`extended-metrics-soak.json`](reports/linux-20261214/tunnels/matrix105/extended-metrics-soak.json) and [`extended-metrics-zero-err.json`](reports/linux-20261214/tunnels/matrix105/extended-metrics-zero-err.json):
+Evidence: [`extended-metrics-soak.json`](reports/linux-20261214/tunnels/matrix105/extended-metrics-soak.json) · [`extended-metrics-zero-err.json`](reports/linux-20261214/tunnels/matrix105/extended-metrics-zero-err.json)
 
-- **Cold start (10 runs)**: **2.88 ms** P50 (min 2.52 ms, max 11.77 ms).
-- **Zero-downtime `SIGHUP` reload (5 reloads under 16 concurrent clients)**: **0.89 ms** P50 (max 1.06 ms), **109,647 / 109,647** requests OK (**0** errors).
-- **Connection capacity**: HTTP/1.1 `64 / 256 / 512 / 1,024` connections at **0.0%** error rate (`VmRSS` 14.1–21.2 MiB); TCP `256 / 512 / 1,024` connections at **100.0%** success (`VmRSS` 24.3–30.6 MiB).
-- **60-second lab soak (`envelope_status = "lab-soak"`)**: **3,280,189** requests, **0 KiB** RSS drift (`31,368 == 31,368 KiB`, `VmHWM 32,140 KiB`), **0** FD leak (`post_idle_fds = 41`).
+| Metric | Measured Result |
+| --- | --- |
+| Cold start (10 runs) | **2.88 ms** P50 (min 2.52 ms, max 11.77 ms) |
+| Zero-downtime `SIGHUP` reload (5 reloads under 16 concurrent clients) | **0.89 ms** P50 (max 1.06 ms), **109,647 / 109,647** OK (**0** errors) |
+| HTTP/1.1 connection capacity (`64 / 256 / 512 / 1,024`) | **0.0%** error rate across all levels (`VmRSS` 14.1–21.2 MiB) |
+| TCP connection capacity (`256 / 512 / 1,024`) | **100.0%** success across all levels (`VmRSS` 24.3–30.6 MiB) |
+| 60 s lab soak (`envelope_status = "lab-soak"`) | **3,280,189** requests, **0 KiB** RSS drift (`31,368 KiB`), **0** FD leak (`post_idle_fds = 41`) |
 
 ## Kense MaaS & Control Plane
 
-`kfik` validates Kense Keys (Argon2id + revocation freshness fail-closed) against managed policy, mints short-lived Ed25519 service credentials, and coordinates with `kstack` over mTLS. The integrated control plane (`kfik control`, `kfik registry`, `kfik witness`, `kfik recovery`) manages keys, snapshots, allowances, durable usage ingestion, hash-chained audit logs, and encrypted recovery handoffs.
+`kfik` validates Kense Keys against managed policy, mints short-lived Ed25519 service credentials, and forwards authenticated requests to `kstack` over mTLS. The integrated control plane handles key lifecycle, snapshot publication, quota allowances, durable usage ingestion, hash-chained audit logs, and encrypted recovery handoffs.
 
-- [Paired deployment](deploy/kstack/README.md) · [Implementation plan](IMPLEMENTATION_PLAN.md) · [Service-token contract](contracts/service-token-v1.schema.json) · [Enterprise Capability Matrix](docs/ops/enterprise-capability-matrix.md)
+- [Paired deployment guide](deploy/kstack/README.md)
+- [Implementation plan](IMPLEMENTATION_PLAN.md)
+- [Service-token contract](contracts/service-token-v1.schema.json)
+- [Enterprise capability matrix](docs/ops/enterprise-capability-matrix.md)
 
-## Testing & Verification
+## Build from Source & Containers
+
+Linux builds and CI pin [K (`klang`) v0.6.0](https://github.com/kense-labs/klang/releases/tag/v0.6.0) at commit `64a24db2dd6fc64986f5205272c460d676706bee` and require OpenSSL 3.2+ (`EVP_KDF` Argon2id; e.g., Debian Trixie or Alpine 3.24), SQLite 3, zlib, and libyaml.
+
+```sh
+# 1. Build the pinned K v0.6.0 compiler (or pass K=/path/to/k)
+git clone --depth 1 --branch v0.6.0 https://github.com/kense-labs/klang.git .tools/klang-0.6.0
+test "$(git -C .tools/klang-0.6.0 rev-parse HEAD)" = 64a24db2dd6fc64986f5205272c460d676706bee
+cmake -S .tools/klang-0.6.0 -B .tools/klang-0.6.0/build -DCMAKE_BUILD_TYPE=Release
+cmake --build .tools/klang-0.6.0/build --parallel "$(nproc)"
+
+# 2. Build kfik
+make build-release   # Portable -O3 binary at build/kfik
+make build-native    # Optional host-CPU tuned binary at build/kfik-native (-O3 --lto --cpu=native)
+```
+
+Reproducible container builds:
+
+```sh
+docker build -f Dockerfile.musl -t kfik:musl .       # Static musl binary on Alpine 3.24 -> scratch
+docker build -f Dockerfile.debian -t kfik:debian .   # Debian Trixie glibc image (OpenSSL 3.5+)
+```
+
+## Testing & Formal Verification
 
 ```sh
 make formal                                         # 31 Z3 proofs + 31 mutation checks
@@ -132,4 +202,18 @@ bash scripts/test-install.sh                        # Linux installer verificati
 python3 -B scripts/check-enterprise-ga-status.py    # Release & maturity gate verifier
 ```
 
-See [LICENSE](LICENSE) for the MIT license and [SECURITY.md](SECURITY.md) for vulnerability reporting.
+## Maturity & Open Gates
+
+Current release `v1.2.0` carries maturity status **`production-candidate`** ([`release.json`](release.json) · [Enterprise GA Checklist](docs/ops/enterprise-ga-checklist.md)). All K-side engineering, formal proof, dual-architecture CI, and 12/12 performance gates are satisfied. Three external operational gates remain explicitly open before declaring Enterprise GA:
+
+1. `published-long-soak` — External 24h+ production-like soak report.
+2. `independent-security-review` — Third-party security audit sign-off.
+3. `production-adoption` — External production deployment track record.
+
+## Security
+
+Please report security vulnerabilities following the process in [SECURITY.md](SECURITY.md).
+
+## License
+
+This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for full details.
