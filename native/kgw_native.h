@@ -81,7 +81,6 @@ uint8_t kgw_platform_budget_available(void);
 void kgw_platform_budget_disable(void);
 uint8_t kgw_ip_rule_valid(kgw_slice rule);
 uint8_t kgw_ip_rule_matches(kgw_slice peer, kgw_slice rule);
-uint8_t kgw_parse_rfc3339(kgw_slice text, int64_t *out_us);
 uint8_t kgw_uuid_v4(k_rref out);
 uint8_t kgw_uuid_v5(kgw_slice namespace_uuid, kgw_slice name, k_rref out);
 uint8_t kgw_chmod_private(kgw_slice path);

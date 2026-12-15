@@ -13,7 +13,6 @@ extern fn reload_requested() -> bool = "kgw_reload_requested";
 extern fn peer_ip(net_handle: i64, out: u8[>..]&) -> bool = "kgw_peer_ip";
 extern fn now_unix_us() -> i64 = "kgw_now_unix_us";
 extern fn format_rfc3339(unix_us: i64, out: u8[>..]&) = "kgw_format_rfc3339";
-extern fn parse_rfc3339(text: const u8[:], out_us: i64&) -> bool = "kgw_parse_rfc3339";
 extern fn uuid_v4(out: u8[>..]&) -> bool = "kgw_uuid_v4";
 extern fn uuid_v5(namespace_uuid: const u8[:], name: const u8[:], out: u8[>..]&) -> bool = "kgw_uuid_v5";
 extern fn chmod_private(path: const u8[:]) -> bool = "kgw_chmod_private";

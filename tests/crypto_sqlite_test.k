@@ -147,7 +147,14 @@ fn test_time_uuid() {
     kgateway::format_rfc3339(1735689600123456, ts);
     var parsed: i64 = 0;
     assert(kgateway::parse_rfc3339(ts, parsed));
-    assert(parsed / 1000000 == 1735689600);
+    assert(parsed == 1735689600123456);
+    assert(kgateway::parse_rfc3339("1970-01-01T08:00:00.123456789+08:00",parsed) && parsed==123456);
+    assert(kgateway::parse_rfc3339("1969-12-31t23:59:59.9z",parsed) && parsed== -100000);
+    assert(kgateway::parse_rfc3339("2000-02-29T00:00:00-01:30",parsed) && parsed==951787800000000);
+    for bad in ["1900-02-29T00:00:00Z","2025-01-01 00:00:00Z","1999-12-31T23:59:60Z",
+                "2025-01-01T00:00:00.Z","2025-01-01T00:00:00+24:00"] {
+        assert(!kgateway::parse_rfc3339(bad,parsed));
+    }
 
     var u1: u8[>..] = [];
     var u2: u8[>..] = [];
