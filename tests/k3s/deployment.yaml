@@ -1,0 +1,18 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: default
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: kfik-release-scale
+  template:
+    metadata:
+      labels:
+        app: kfik-release-scale
+    spec:
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.10

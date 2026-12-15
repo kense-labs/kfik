@@ -1,607 +1,106 @@
 name: CI
 
 on:
-  workflow_call:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: always
-  # Treat all warnings as errors — no silent issues
-  RUSTFLAGS: "-D warnings"
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  installer-linux:
-    name: Installer / Linux
-    runs-on: ubuntu-latest
+  installer-and-site:
+    name: Installer & Website
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: Test Linux installer contract
+      - name: Test Linux installer
         run: bash scripts/test-install.sh
 
+      - name: Validate landing page and datasets
+        run: python3 website/scripts/check_site.py
 
-  check:
-    name: Lint
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Clippy (default features)
-        run: bash scripts/run-cargo-annotated.sh cargo clippy --locked --lib --bins --examples --tests -- -D warnings
-
-      - name: Clippy (all features)
-        run: bash scripts/run-cargo-annotated.sh cargo clippy --locked --all-features --lib --bins --examples --tests -- -D warnings
-
-  test:
-    name: Test
-    runs-on: ubuntu-latest
-    needs: check
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build (default features)
-        run: cargo build --locked --lib --bins
-
-      - name: Build (all features)
-        run: cargo build --locked --all-features --lib --bins
-
-      - name: Test (default features)
-        run: |
-          set -euo pipefail
-          output_file=$(mktemp)
-          trap 'rm -f "$output_file"' EXIT
-          set +e
-          cargo test --locked --lib --bins --examples --tests 2>&1 | tee "$output_file"
-          test_status=${PIPESTATUS[0]}
-          set -e
-
-          if [ "$test_status" -ne 0 ]; then
-            failure_summary=$(awk '/^failures:$/ { capture = 1 } capture { print }' "$output_file" | tail -n 40)
-            if [ -z "$failure_summary" ]; then
-              failure_summary=$(tail -n 40 "$output_file")
-            fi
-            failure_summary=${failure_summary//'%'/'%25'}
-            failure_summary=${failure_summary//$'\r'/'%0D'}
-            failure_summary=${failure_summary//$'\n'/'%0A'}
-            echo "::error title=Default feature test failure::$failure_summary"
-            exit "$test_status"
-          fi
-
-          # Refuse silent zero-test passes
-          if ! grep -q "test result: ok" "$output_file"; then
-            echo "::error::No 'test result: ok' found. Tests may not have run."
-            exit 1
-          fi
-
-          # Verify tests actually executed (not all 0)
-          total_passed=$(grep -oE '[0-9]+ passed' "$output_file" | awk '{s+=$1} END {print s+0}')
-          if [ "$total_passed" -eq 0 ]; then
-            echo "::error::Zero tests passed. Refusing silent success."
-            exit 1
-          fi
-
-          echo "Default feature tests passed ($total_passed tests)."
-
-      - name: Test (all features)
-        run: |
-          set -euo pipefail
-          output_file=$(mktemp)
-          trap 'rm -f "$output_file"' EXIT
-          set +e
-          cargo test --locked --all-features --lib --bins --examples --tests 2>&1 | tee "$output_file"
-          test_status=${PIPESTATUS[0]}
-          set -e
-
-          if [ "$test_status" -ne 0 ]; then
-            failure_summary=$(awk '/^failures:$/ { capture = 1 } capture { print }' "$output_file" | tail -n 40)
-            if [ -z "$failure_summary" ]; then
-              failure_summary=$(tail -n 40 "$output_file")
-            fi
-            failure_summary=${failure_summary//'%'/'%25'}
-            failure_summary=${failure_summary//$'\r'/'%0D'}
-            failure_summary=${failure_summary//$'\n'/'%0A'}
-            echo "::error title=All-feature test failure::$failure_summary"
-            exit "$test_status"
-          fi
-
-          if ! grep -q "test result: ok" "$output_file"; then
-            echo "::error::No 'test result: ok' found. Tests may not have run."
-            exit 1
-          fi
-
-          total_passed=$(grep -oE '[0-9]+ passed' "$output_file" | awk '{s+=$1} END {print s+0}')
-          if [ "$total_passed" -eq 0 ]; then
-            echo "::error::Zero tests passed. Refusing silent success."
-            exit 1
-          fi
-
-          echo "All-features tests passed ($total_passed tests)."
-
-      - name: Verify control-plane OpenAPI contract
-        run: |
-          set -euo pipefail
-          registry_dir=$(mktemp -d)
-          trap 'rm -rf "$registry_dir"' EXIT
-          target/debug/kfik registry --config deploy/kstack/control.json --output "$registry_dir"
-          cmp contracts/openapi.json "$registry_dir/openapi.json"
-
-      - name: Verify distributed rate limiting across a Redis restart
-        run: python3 tests/redis_restart_e2e.py target/debug/kfik
-
-  kubernetes-scale-conformance:
-    name: Kubernetes Scale / Real Cluster
-    runs-on: ubuntu-latest
-    needs: check
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: kubernetes-scale-conformance
-
-      - name: Install checksum-verified kind
-        env:
-          KIND_VERSION: v0.32.0
-          KIND_LINUX_AMD64_SHA256: 50030de23cf40a18505f20426f6a8506bedf13c6e509244bd1fa9463721b0f54
-        run: |
-          set -euo pipefail
-          curl \
-            --fail \
-            --location \
-            --proto '=https' \
-            --retry 5 \
-            --retry-all-errors \
-            --show-error \
-            --silent \
-            --tlsv1.2 \
-            --output "$RUNNER_TEMP/kind" \
-            "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
-          printf '%s  %s\n' "$KIND_LINUX_AMD64_SHA256" "$RUNNER_TEMP/kind" \
-            | sha256sum --check --strict -
-          chmod 0755 "$RUNNER_TEMP/kind"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-
-      - name: Create pinned Kubernetes cluster
-        env:
-          KIND_NODE_IMAGE: kindest/node:v1.32.2@sha256:f226345927d7e348497136874b6d207e0b32cc52154ad8323129352923a3142f
-        run: |
-          kind create cluster \
-            --name kfik-scale \
-            --image "$KIND_NODE_IMAGE" \
-            --wait 120s
-
-      - name: Prove Scale CAS and controller recovery
-        env:
-          KFIK_TEST_KUBERNETES: "1"
-        run: |
-          cargo test --locked --features kube --lib \
-            scaling::kubernetes_conformance_tests::real_cluster_enforces_scale_cas_and_recovers_controller_state \
-            -- --ignored --exact --nocapture --test-threads=1
-
-      - name: Delete Kubernetes cluster
-        if: always()
-        run: |
-          if command -v kind >/dev/null 2>&1; then
-            kind delete cluster --name kfik-scale
-          fi
-
-  box-sandbox-conformance:
-    name: Box Scale / Real Linux Sandbox
+  formal-and-gates:
+    name: Formal Proofs & Enterprise Gates
     runs-on: ubuntu-24.04
-    needs: check
-    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Z3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends z3
+
+      - name: Verify gateway and wire arithmetic invariants
+        run: |
+          make formal
+          python3 -B scripts/prove-wire.py
+
+      - name: Run Python contract and Enterprise GA status gates
+        run: |
+          python3 -B tests/compare_results_test.py
+          python3 -B tests/enterprise_ga_status_test.py
+          python3 -B scripts/check-enterprise-ga-status.py
+
+  build-and-test:
+    name: Build & Test (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
     env:
-      A3S_DEPS_STUB: "1"
-      A3S_BOX_REV: 77e47b240569e3f61b4b2c2b1f78eb3dac287940
-      A3S_OCI_RUNTIME_REV: f896aa99dc615dee38e102467e0adf3395d9741a
-      A3S_HOME: /tmp/kfik-box-sandbox-conformance
-      A3S_BOX_OCI_RUNTIME_PATH: /tmp/kfik-box-sandbox-conformance/bin/a3s-oci
-      A3S_BOX_OCI_AGENT_PATH: /tmp/kfik-box-sandbox-conformance/bin/a3s-oci-agent
-      A3S_BOX_OCI_HOST_ROOT: /tmp/kfik-box-sandbox-oci-host
-      KFIK_BOX_SANDBOX_IMAGE: docker.io/library/busybox@sha256:fc6dddc4c44b1bfe37f41cae8e67d1693828e8f42a91862816d7953e2c9d3f23
+      KLANG_REVISION: 64a24db2dd6fc64986f5205272c460d676706bee
     steps:
       - uses: actions/checkout@v4
 
-      - name: Checkout pinned A3S Box
-        uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build pinned K v0.6.0 Debian Trixie toolchain image
+        uses: docker/build-push-action@v6
         with:
-          repository: A3S-Lab/Box
-          ref: ${{ env.A3S_BOX_REV }}
-          path: box
+          context: .
+          file: Dockerfile.debian
+          target: klang-builder
+          load: true
+          tags: kfik-klang-toolchain:ci
+          build-args: KLANG_REF=${{ env.KLANG_REVISION }}
+          cache-from: type=gha,scope=klang-debian-${{ matrix.platform }}
+          cache-to: type=gha,scope=klang-debian-${{ matrix.platform }},mode=max
 
-      - name: Initialize Box submodules
-        working-directory: box
-        run: git -c http.extraheader= submodule update --init --recursive
-
-      - name: Checkout pinned A3S OCI Runtime
-        uses: actions/checkout@v4
-        with:
-          repository: A3S-Lab/OCI-Runtime
-          ref: ${{ env.A3S_OCI_RUNTIME_REV }}
-          path: oci-runtime
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-linux-musl
-
-      - name: Install build dependencies and stub libkrun
+      - name: Layer test runtime tools onto toolchain image
         run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y build-essential musl-tools protobuf-compiler
-          sed -nE \
-            's/^[[:space:]]*pub fn (krun_[A-Za-z0-9_]+).*/long \1(void) { return -1; }/p' \
-            box/src/deps/libkrun-sys/src/lib.rs \
-            | sort -u > "$RUNNER_TEMP/krun_stub.c"
-          test -s "$RUNNER_TEMP/krun_stub.c"
-          gcc -shared -o "$RUNNER_TEMP/libkrun.so" "$RUNNER_TEMP/krun_stub.c"
-          sudo install -m 755 "$RUNNER_TEMP/libkrun.so" /usr/lib/libkrun.so
-          sudo ldconfig
+          docker build -t kfik-klang-tests:ci - <<'DOCKERFILE'
+          FROM kfik-klang-toolchain:ci
+          RUN apt-get update && apt-get install -y --no-install-recommends \
+              curl openssl python3 sqlite3 \
+              && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+          docker run --rm kfik-klang-tests:ci git -C /opt/klang-src rev-parse HEAD | grep -Fx "$KLANG_REVISION"
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: box-sandbox-conformance
-          workspaces: |
-            .
-            box/src
-            oci-runtime
-
-      - name: Build exact Gateway, Box, and OCI Runtime revisions
+      - name: Run K build, 16 unit suites, and 22 E2E suites
         run: |
-          set -euo pipefail
-          cargo test --locked --test box_sandbox_conformance --no-run
-          (
-            export RUSTFLAGS=""
-            cd box/src
-            cargo build --locked -p a3s-box-cli -p a3s-box-shim
-            cargo build --locked --release -p a3s-box-guest-init \
-              --target x86_64-unknown-linux-musl
-          )
-          (
-            export RUSTFLAGS=""
-            cd oci-runtime
-            cargo build --locked --release -p a3s-oci-cli -p a3s-oci-agent
-          )
-
-      - name: Install real Sandbox runtime artifacts
-        run: |
-          set -euo pipefail
-          sudo install -d -m 755 "$A3S_HOME/bin"
-          sudo install -m 755 box/src/target/debug/a3s-box-shim \
-            "$A3S_HOME/bin/a3s-box-shim"
-          sudo install -m 755 \
-            box/src/target/x86_64-unknown-linux-musl/release/a3s-box-guest-init \
-            "$A3S_HOME/bin/a3s-box-guest-init"
-          sudo install -m 755 oci-runtime/target/release/a3s-oci \
-            "$A3S_BOX_OCI_RUNTIME_PATH"
-          sudo install -m 755 oci-runtime/target/release/a3s-oci-agent \
-            "$A3S_BOX_OCI_AGENT_PATH"
-          test -x box/src/target/debug/a3s-box
-          test -x "$A3S_HOME/bin/a3s-box-shim"
-          test -x "$A3S_HOME/bin/a3s-box-guest-init"
-          test -x "$A3S_BOX_OCI_RUNTIME_PATH"
-          test -x "$A3S_BOX_OCI_AGENT_PATH"
-          grep -q '^root:' /etc/subuid ||
-            echo 'root:100000:65536' | sudo tee -a /etc/subuid
-          grep -q '^root:' /etc/subgid ||
-            echo 'root:100000:65536' | sudo tee -a /etc/subgid
-
-      - name: Mount private Runtime Secret tmpfs
-        run: |
-          sudo install -d -m 700 "$A3S_HOME/runtime-secrets"
-          sudo mount -t tmpfs \
-            -o size=16m,mode=0700,nosuid,nodev,noexec \
-            kfik-runtime-secrets "$A3S_HOME/runtime-secrets"
-          mountpoint -q "$A3S_HOME/runtime-secrets"
-
-      - name: Cache the digest-pinned Sandbox image
-        run: |
-          sudo env \
-              PATH="$PATH" \
-              HOME="$HOME" \
-              A3S_DEPS_STUB=1 \
-              A3S_HOME="$A3S_HOME" \
-              "$GITHUB_WORKSPACE/box/src/target/debug/a3s-box" pull \
-                "$KFIK_BOX_SANDBOX_IMAGE"
-
-      - name: Prove Box-to-Gateway Sandbox endpoint relay
-        run: |
-          set -o pipefail
-          log="$RUNNER_TEMP/kfik-box-sandbox-conformance.log"
-          set +e
-          sudo env \
-              PATH="$PATH" \
-              HOME="$HOME" \
-              RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
-              CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
-              RUSTFLAGS="$RUSTFLAGS" \
-              A3S_DEPS_STUB=1 \
-              A3S_HOME="$A3S_HOME" \
-              A3S_BOX_OCI_MIGRATION=sandbox \
-              A3S_BOX_OCI_HOST_ROOT="$A3S_BOX_OCI_HOST_ROOT" \
-              A3S_BOX_OCI_RUNTIME_PATH="$A3S_BOX_OCI_RUNTIME_PATH" \
-              A3S_BOX_OCI_AGENT_PATH="$A3S_BOX_OCI_AGENT_PATH" \
-              KFIK_TEST_BOX_SANDBOX=1 \
-              KFIK_BOX_BINARY="$GITHUB_WORKSPACE/box/src/target/debug/a3s-box" \
-              KFIK_BOX_SANDBOX_IMAGE="$KFIK_BOX_SANDBOX_IMAGE" \
-              RUST_MIN_STACK=16777216 \
-              cargo test --locked --test box_sandbox_conformance \
-                real_box_sandbox_endpoint_relay_scales_from_zero_and_retires \
-                -- --ignored --exact --nocapture --test-threads=1 \
-              2>&1 | tee "$log"
-          status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ]; then
-            while IFS= read -r owner_log; do
-              {
-                echo
-                echo "===== $owner_log ====="
-                sudo tail -c 3800 "$owner_log"
-              } | tee -a "$log"
-            done < <(sudo find "$A3S_BOX_OCI_HOST_ROOT" -maxdepth 1 -type f -name 'owner.*.log' -print 2>/dev/null)
-            while IFS= read -r worker_log; do
-              {
-                echo
-                echo "===== $worker_log ====="
-                sudo tail -c 3800 "$worker_log"
-              } | tee -a "$log"
-            done < <(sudo find "$A3S_HOME" -type f -path '*/oci-log-projection/worker.log' -print 2>/dev/null)
-            while IFS= read -r console_log; do
-              {
-                echo
-                echo "===== $console_log ====="
-                sudo tail -c 3800 "$console_log"
-              } | tee -a "$log"
-            done < <(sudo find "$A3S_HOME" -type f -path '*/logs/console.log' -print 2>/dev/null)
-            first_failure="$(grep -m 1 -B 8 -A 20 -E \
-              'Scale workload reconciliation failed|A3S OCI (create|start) rejected' \
-              "$log" || true)"
-            diagnostic="$(printf '%s\n\n===== final log tail =====\n%s' \
-              "$first_failure" "$(tail -c 3800 "$log")")"
-            diagnostic="${diagnostic//'%'/'%25'}"
-            diagnostic="${diagnostic//$'\r'/'%0D'}"
-            diagnostic="${diagnostic//$'\n'/'%0A'}"
-            echo "::error title=Real Box Sandbox relay failure::$diagnostic"
-          fi
-          exit "$status"
-
-      - name: Unmount Runtime Secret tmpfs
-        if: always()
-        run: |
-          if mountpoint -q "$A3S_HOME/runtime-secrets"; then
-            sudo umount "$A3S_HOME/runtime-secrets" || true
-          fi
-
-  openai-sdk-conformance:
-    name: OpenAI SDK Conformance
-    runs-on: ubuntu-latest
-    needs: check
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: tests/openai_sdk/requirements.txt
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Install official OpenAI SDK
-        run: python -m pip install --requirement tests/openai_sdk/requirements.txt
-
-      - name: Build Gateway
-        run: cargo build --locked --bin kfik
-
-      - name: Run official SDK conformance
-        run: python tests/openai_sdk/test_conformance.py
-
-  build-release:
-    name: Release Build
-    runs-on: ubuntu-latest
-    needs: test
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build release binary
-        run: cargo build --locked --release --all-features
-
-  msrv:
-    name: MSRV Check
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@1.89
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Check MSRV (1.89)
-        run: bash scripts/run-cargo-annotated.sh cargo check --locked --all-features
-
-  bench-check:
-    name: Benchmark Compile
-    runs-on: ubuntu-latest
-    needs: check
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Install AI comparison baseline
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes nginx
-
-      - name: Compile benchmarks (no run)
-        run: cargo bench --locked --no-run --all-features
-
-      - name: Test AI benchmark components
-        run: |
-          cargo test --locked \
-            --example ai_benchmark_upstream \
-            --example ai_benchmark_load
-          python3 scripts/test-export-ai-gateway-comparison.py
-
-      - name: Build AI benchmark smoke binaries
-        run: |
-          cargo build --locked \
-            --bin kfik \
-            --example ai_benchmark_upstream \
-            --example ai_benchmark_load
-
-      - name: Run token-streaming comparison smoke
-        env:
-          AI_BENCH_BINARY_ROOT: ${{ github.workspace }}/target/debug
-          AI_BENCH_OUTPUT: ${{ github.workspace }}/target/ai-gateway-smoke/raw
-          AI_BENCH_EXPORT: ${{ github.workspace }}/target/ai-gateway-smoke/comparison.json
-          AI_BENCH_PROFILES: stream-paced-c16,prompt-32k,prompt-256k
-          AI_BENCH_TRIALS: "1"
-          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: bash scripts/run-ai-gateway-comparison.sh
-
-      - name: Upload AI comparison smoke evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ai-gateway-smoke-${{ github.run_id }}
-          path: target/ai-gateway-smoke
-          if-no-files-found: warn
-          retention-days: 14
-
-  doc-check:
-    name: Documentation
-    runs-on: ubuntu-latest
-    needs: check
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build docs (fail on warnings)
-        env:
-          RUSTDOCFLAGS: "-D warnings"
-        run: cargo doc --locked --all-features --no-deps
-
-  enterprise-ga-smoke:
-    name: Enterprise GA smoke (Linux)
-    runs-on: ubuntu-latest
-    needs: check
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: enterprise-ga-smoke-linux
-
-      - name: Build Gateway binary
-        run: cargo build --locked --bin kfik
-
-      - name: Fault-injection suite inventory (no silent drift)
-        run: |
-          python scripts/test_fault_suite_inventory.py
-          python scripts/check-fault-suite-inventory.py
-
-      - name: Managed Runtime evidence inventory (no silent drift)
-        run: |
-          python scripts/test_managed_runtime_evidence_inventory.py
-          python scripts/check-managed-runtime-evidence-inventory.py
-
-      - name: Runbook Verify evidence inventory (no silent drift)
-        run: |
-          python scripts/test_runbook_evidence_inventory.py
-          python scripts/check-runbook-evidence-inventory.py
-
-      - name: Fault-injection suite
-        run: bash scripts/run-fault-injection-suite.sh
-
-      - name: Managed Runtime real OS-process evidence
-        run: bash scripts/run-managed-runtime-evidence.sh
-
-      - name: Published envelope status fail-closed unit tests
-        run: python scripts/test_soak_envelope_status.py
-
-      - name: Enterprise GA status fail-closed (no false promotion)
-        run: |
-          python scripts/test_enterprise_ga_status.py
-          python scripts/check-enterprise-ga-status.py
-
-      - name: Capacity/soak smoke
-        env:
-          KFIK_SOAK_DURATION: "15"
-          KFIK_SOAK_CONCURRENCY_HTTP: "8"
-          KFIK_SOAK_CONCURRENCY_SSE: "4"
-        run: bash scripts/run-soak-gateway-smoke.sh ./target/debug/kfik
-
-      - name: Upload soak smoke JSON
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: soak-smoke-linux-${{ github.run_id }}
-          path: benchmarks/soak/results/smoke-*.json
-          if-no-files-found: warn
-          retention-days: 14
-
-  supply-chain-audit:
-    name: Supply chain audit
-    runs-on: ubuntu-latest
-    needs: check
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: supply-chain-audit
-
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --locked --version 0.23.0
-
-      - name: Audit Rust dependencies
-        # Fail on vulnerabilities and unignored warnings.
-        run: cargo audit --deny warnings
+          docker run --rm --volume "$PWD:/workspace" --workdir /workspace \
+            --env K=/opt/klang-src/build/k \
+            --env RUST_REPO=/workspace \
+            kfik-klang-tests:ci \
+            bash -euc '
+              export K_HOME=/tmp/kfik-klang-home
+              make check
+              make test
+              ./build/kfik --version
+              sha256sum build/kfik "$K"
+              make e2e
+            '

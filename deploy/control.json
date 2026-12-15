@@ -1,0 +1,37 @@
+{
+  "bind": "0.0.0.0",
+  "port": 9443,
+  "state_db": "/var/lib/kcontrol/control.sqlite",
+  "replica_sync_interval_ms": 5000,
+  "admin_token_env": "CONTROL_ADMIN_TOKEN",
+  "audit_token_env": "CONTROL_AUDITOR_TOKEN",
+  "maas_usage_token_env": "CONTROL_USAGE_TOKEN",
+  "witness": {
+    "url": "http://witness:9455",
+    "token_env": "WITNESS_TOKEN"
+  },
+  "replicas": [
+    {
+      "id": "kgw-edge-01",
+      "node_api": "http://gateway:9444/api/gateway",
+      "node_token_env": "GATEWAY_NODE_TOKEN"
+    }
+  ],
+  "routes": {
+    "maas-chat": {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "audience": "urn:plat:maas:kstack",
+      "operation": "maas.chat.create",
+      "resource": { "kind": "model", "targets": { "qwen-2.5": {} } },
+      "routing": { "service": "maas-primary", "entrypoints": ["web"] },
+      "contract": {
+        "summary": "OpenAI chat completions inference",
+        "protocol": "openai",
+        "metering_units": ["prompt_tokens", "completion_tokens"],
+        "quota_dimensions": ["tenant", "project", "env"],
+        "slo": { "availability": 0.999, "p99_ms": 2000 }
+      }
+    }
+  }
+}

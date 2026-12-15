@@ -19,11 +19,11 @@ jobs:
 
   release-metadata:
     name: Release Metadata
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: Verify tag and release metadata
+      - name: Verify tag, version constants, Helm chart, and Enterprise GA status
         shell: bash
         run: |
           set -euo pipefail
@@ -34,12 +34,12 @@ jobs:
           fi
 
           version="${GITHUB_REF_NAME#v}"
-          manifest_version=$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)
+          source_version=$(awk -F'"' '/KGW_VERSION/ { print $2; exit }' domain/primitives.k)
           chart_version=$(awk '/^version:/ { print $2; exit }' deploy/helm/kfik/Chart.yaml | tr -d '"')
           app_version=$(awk '/^appVersion:/ { print $2; exit }' deploy/helm/kfik/Chart.yaml | tr -d '"')
 
           for pair in \
-            "Cargo.toml:$manifest_version" \
+            "domain/primitives.k:$source_version" \
             "Chart.yaml version:$chart_version" \
             "Chart.yaml appVersion:$app_version"; do
             name="${pair%%:*}"
@@ -55,115 +55,98 @@ jobs:
             and all(.[]; type == "string" and length > 0))
           ' release.json >/dev/null
 
-      - name: Verify exact-commit performance evidence
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-
-          candidate_runs="$(
-            gh api --method GET \
-              "/repos/${GITHUB_REPOSITORY}/actions/workflows/benchmarks.yml/runs" \
-              -f branch=main \
-              -f head_sha="${GITHUB_SHA}" \
-              --jq '.workflow_runs[].id'
-          )"
-          while IFS= read -r run_id; do
-            [[ "$run_id" =~ ^[0-9]+$ ]] || continue
-            benchmark_job="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?filter=latest" \
-              --jq '.jobs[] | select(.name == "Criterion baseline" and .conclusion == "success") | .id')"
-            if [[ "$benchmark_job" =~ ^[0-9]+$ ]]; then
-              echo "Verified Performance Baseline job $benchmark_job in run $run_id for $GITHUB_SHA"
-              exit 0
-            fi
-          done <<< "$candidate_runs"
-          echo "::error::No successful main Criterion baseline job exists for $GITHUB_SHA"
-          exit 1
+          python3 -B scripts/check-enterprise-ga-status.py
 
   # ───────────────────────────────────────────────
-  # Build Linux binaries
+  # Build native Linux binaries (glibc + static musl on x86_64 & arm64)
   # ───────────────────────────────────────────────
   build:
-    name: Build / ${{ matrix.target }}
+    name: Build / ${{ matrix.platform }}
     needs: [verify, release-metadata]
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu
-            platform: linux-x86_64
-          - target: aarch64-unknown-linux-gnu
-            platform: linux-arm64
-            use_cross: true
-          - target: x86_64-unknown-linux-musl
-            platform: linux-x86_64-musl
-            use_zigbuild: true
-          - target: aarch64-unknown-linux-musl
-            platform: linux-arm64-musl
-            use_zigbuild: true
-
+          - platform: linux-x86_64
+            target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            dockerfile: Dockerfile.debian
+            cache_scope: klang-debian-linux-x86_64
+            is_musl: false
+          - platform: linux-arm64
+            target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            dockerfile: Dockerfile.debian
+            cache_scope: klang-debian-linux-arm64
+            is_musl: false
+          - platform: linux-x86_64-musl
+            target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+            dockerfile: Dockerfile.musl
+            cache_scope: klang-musl-linux-x86_64
+            is_musl: true
+          - platform: linux-arm64-musl
+            target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+            dockerfile: Dockerfile.musl
+            cache_scope: klang-musl-linux-arm64
+            is_musl: true
+    env:
+      KLANG_REVISION: 64a24db2dd6fc64986f5205272c460d676706bee
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Embed exact release commit revision
+        run: printf '%s' "$GITHUB_SHA" > cmd/release-revision.txt
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build release binary inside pinned K v0.6.0 container
+        uses: docker/build-push-action@v6
         with:
-          targets: ${{ matrix.target }}
+          context: .
+          file: ${{ matrix.dockerfile }}
+          target: app-builder
+          load: true
+          tags: kfik-release-builder:${{ matrix.platform }}
+          build-args: KLANG_REF=${{ env.KLANG_REVISION }}
+          cache-from: type=gha,scope=${{ matrix.cache_scope }}
+          cache-to: type=gha,scope=${{ matrix.cache_scope }},mode=max
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
-
-      - name: Install cross
-        if: matrix.use_cross == true
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cross
-
-      - name: Install cargo-zigbuild
-        if: matrix.use_zigbuild == true
-        run: |
-          pip3 install ziglang --quiet
-          cargo install cargo-zigbuild --quiet
-
-      - name: Build
+      - name: Extract, verify, and package Linux archive
         shell: bash
         run: |
-          if [ "${{ matrix.use_cross }}" = "true" ]; then
-            cross build --locked -p kfik --release --target ${{ matrix.target }} --features kube,redis
-          elif [ "${{ matrix.use_zigbuild }}" = "true" ]; then
-            cargo zigbuild --locked -p kfik --release --target ${{ matrix.target }} --features kube,redis
-          else
-            cargo build --locked -p kfik --release --target ${{ matrix.target }} --features kube,redis
-          fi
-
-      - name: Strip (Linux gnu)
-        if: matrix.use_zigbuild != true
-        run: |
-          BIN="target/${{ matrix.target }}/release/kfik"
-          if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ]; then
-            sudo apt-get install -y --no-install-recommends binutils-aarch64-linux-gnu
-            aarch64-linux-gnu-strip "$BIN"
-          else
-            strip "$BIN"
-          fi
-
-      - name: Strip (Linux musl)
-        if: matrix.use_zigbuild == true
-        run: |
-          sudo apt-get install -y --no-install-recommends llvm
-          llvm-strip "target/${{ matrix.target }}/release/kfik"
-
-      - name: Package Linux archive
-        shell: bash
-        run: |
-          BIN="target/${{ matrix.target }}/release/kfik"
+          set -euo pipefail
           VER="${GITHUB_REF_NAME#v}"
+          STAGE="$(mktemp -d)"
+          CID="$(docker create "kfik-release-builder:${{ matrix.platform }}" /bin/true)"
+          trap 'docker rm -f "$CID" >/dev/null 2>&1 || true; rm -rf "$STAGE"' EXIT
+
+          docker cp "${CID}:/tmp/kfik" "${STAGE}/kfik"
+          chmod 755 "${STAGE}/kfik"
+          cp native/kgw_gcp_unicode.LICENSE "${STAGE}/Unicode.LICENSE"
+
+          if [ "${{ matrix.is_musl }}" = "true" ]; then
+            ! readelf -l "${STAGE}/kfik" | grep -q INTERP
+            reported="$("${STAGE}/kfik" --version)"
+            expected="kfik ${VER} ${GITHUB_SHA}"
+            if [ "$reported" != "$expected" ]; then
+              echo "::error::unexpected musl version output: $reported (expected $expected)"
+              exit 1
+            fi
+          fi
+
           ARCHIVE="kfik-${VER}-${{ matrix.platform }}.tar.gz"
-          tar czf "$ARCHIVE" -C "$(dirname "$BIN")" kfik
+          tar --format=ustar -czf "$ARCHIVE" -C "$STAGE" kfik Unicode.LICENSE
           sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
+          cat "${ARCHIVE}.sha256"
+
+          if [ "${{ matrix.is_musl }}" = "true" ]; then
+            python3 tests/self_update.py "${STAGE}/kfik" "$ARCHIVE"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -171,12 +154,12 @@ jobs:
           path: kfik-*
 
   # ───────────────────────────────────────────────
-  # Create GitHub Release with binaries
+  # Create GitHub Release with binaries & SHA256SUMS
   # ───────────────────────────────────────────────
   github-release:
     name: GitHub Release
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -188,7 +171,7 @@ jobs:
           merge-multiple: true
           path: artifacts
 
-      - name: Collect assets
+      - name: Collect assets and verify checksums
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
@@ -205,7 +188,7 @@ jobs:
         run: |
           jq -r '.notes[] | "- \(.)"' release.json > /tmp/notes.md
 
-      - name: Create or update release
+      - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -218,48 +201,12 @@ jobs:
           fi
 
   # ───────────────────────────────────────────────
-  # Publish to crates.io
-  # ───────────────────────────────────────────────
-  publish-crate:
-    name: Publish to crates.io
-    needs: github-release
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check crates.io publishing credentials
-        id: destination
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_TOKEN }}
-        run: |
-          if [ -n "$CARGO_REGISTRY_TOKEN" ]; then
-            echo 'enabled=true' >> "$GITHUB_OUTPUT"
-          else
-            echo '::notice::Crates.io publishing needs a CARGO_TOKEN secret'
-          fi
-
-      - uses: actions/checkout@v4
-        if: steps.destination.outputs.enabled == 'true'
-
-      - name: Install Rust
-        if: steps.destination.outputs.enabled == 'true'
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Publish dry-run
-        if: steps.destination.outputs.enabled == 'true'
-        run: cargo publish --locked --dry-run
-
-      - name: Publish
-        if: steps.destination.outputs.enabled == 'true'
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_TOKEN }}
-        run: cargo publish --locked
-
-  # ───────────────────────────────────────────────
   # Build and push multi-arch OCI images to GHCR
   # ───────────────────────────────────────────────
   publish-oci:
     name: Publish OCI Images
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
@@ -267,7 +214,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download musl binaries
+      - name: Download static musl binaries
         uses: actions/download-artifact@v4
         with:
           pattern: '*-unknown-linux-musl'
@@ -276,6 +223,7 @@ jobs:
       - name: Extract binaries and prepare build contexts
         shell: bash
         run: |
+          set -euo pipefail
           mkdir -p bin/linux-amd64 bin/linux-arm64
 
           tar -xzf bin/x86_64-unknown-linux-musl/*.tar.gz -C bin/linux-amd64
@@ -330,22 +278,20 @@ jobs:
           push: true
           provenance: false
 
-      - name: Create and push multi-arch manifest
+      - name: Create and push multi-arch manifests
         run: |
           REGISTRY="${{ steps.version.outputs.REGISTRY }}"
           VER="${{ steps.version.outputs.VER }}"
 
-          # Create manifest for versioned tag
           docker buildx imagetools create -t "${REGISTRY}:${VER}" \
             "${REGISTRY}:${VER}-amd64" \
             "${REGISTRY}:${VER}-arm64"
 
-          # Create manifest for latest tag
           docker buildx imagetools create -t "${REGISTRY}:latest" \
             "${REGISTRY}:${VER}-amd64" \
             "${REGISTRY}:${VER}-arm64"
 
-      - name: Verify multi-arch manifest
+      - name: Verify multi-arch manifests
         run: |
           REGISTRY="${{ steps.version.outputs.REGISTRY }}"
           VER="${{ steps.version.outputs.VER }}"

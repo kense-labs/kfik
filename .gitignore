@@ -1,8 +1,12 @@
+/build/
 /target
+/.tools/
 /.a3s-test/
 /website/assets/ai-gateway-comparison.json
 __pycache__/
 *.py[cod]
+*.o
+*.out
 *.swp
 *.swo
 .DS_Store

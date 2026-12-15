@@ -1,5 +1,7 @@
+/build
 /target
 /.git
+/.tools
 /.a3s-test
 /.ruff_cache
 /**/__pycache__
@@ -7,4 +9,4 @@
 .DS_Store
 deploy/kstack/runtime
 website
-benchmarks
+reports

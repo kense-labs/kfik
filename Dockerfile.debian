@@ -1,0 +1,34 @@
+# syntax=docker/dockerfile:1.7
+ARG DEBIAN_BASE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM ${DEBIAN_BASE} AS klang-builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential cmake git pkg-config ca-certificates \
+    libssl-dev libsqlite3-dev zlib1g-dev libyaml-dev libzstd-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG KLANG_REPO=https://github.com/kense-labs/klang.git
+ARG KLANG_REF=64a24db2dd6fc64986f5205272c460d676706bee
+RUN git init /opt/klang-src \
+    && cd /opt/klang-src \
+    && git fetch --depth 1 "$KLANG_REPO" "$KLANG_REF" \
+    && git checkout --detach FETCH_HEAD \
+    && test "$(git rev-parse HEAD)" = "$KLANG_REF" \
+    && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build build --parallel "$(nproc)"
+
+FROM klang-builder AS app-builder
+WORKDIR /src
+COPY . .
+RUN /opt/klang-src/build/k build cmd/main.k -O3 -o /tmp/kfik \
+    && strip /tmp/kfik \
+    && /tmp/kfik --version
+
+FROM ${DEBIAN_BASE} AS runtime
+COPY native/kgw_gcp_unicode.LICENSE /usr/share/licenses/kfik/Unicode.txt
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl openssl libsqlite3-0 zlib1g libyaml-0-2 libzstd1 \
+    && rm -rf /var/lib/apt/lists/*
+EXPOSE 80 443 8080 8443 9443 9444 9446
+COPY --from=app-builder /tmp/kfik /usr/local/bin/kfik
+ENTRYPOINT ["/usr/local/bin/kfik"]

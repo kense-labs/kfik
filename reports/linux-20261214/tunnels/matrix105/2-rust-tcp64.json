@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "success_rate": 1.0,
+  "operations": 600853,
+  "operations_per_second": 300426.5,
+  "average_latency_us": 212.4905842194347,
+  "p50_latency_us": 206.0,
+  "p90_latency_us": 292.0,
+  "p99_latency_us": 421.0
+}

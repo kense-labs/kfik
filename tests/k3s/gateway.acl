@@ -1,0 +1,21 @@
+mode { kind = "standalone" }
+
+entrypoints "web" {
+  address = "127.0.0.1:18080"
+}
+
+services "api" {
+  load_balancer {
+    servers = [{ url = "http://127.0.0.1:9" }]
+  }
+  scaling {
+    min_replicas = 1
+    max_replicas = 3
+    container_concurrency = 1
+    target_utilization = 1.0
+    scale_down_delay_secs = 0
+    buffer_enabled = false
+    executor = "k8s"
+  }
+}
+providers { kubernetes { namespace = "default" watch_interval_secs = 2 } }

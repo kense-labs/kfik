@@ -1,0 +1,141 @@
+mode {
+  kind = "standalone"
+}
+
+managed {
+  gateway_id = "kgw-edge-01"
+  state_file = "/var/lib/kgateway/snapshot.json"
+  usage_spool {
+    directory = "/var/lib/kgateway/usage"
+    cloud_ingest_endpoint = "https://control:9443/v1/api/__local/usage/ingest"
+    cloud_ingest_token_env = "CONTROL_USAGE_TOKEN"
+    cloud_ingest_server_ca_file = "/etc/kgateway/pki/ca.crt"
+  }
+  platform {
+    signing_key_file = "/etc/kgateway/pki/svc_sign.pem"
+    signing_kid = "kense-sign-1"
+    issuer = "https://control:9443"
+    budget_state_file = "/var/lib/kgateway/runtime.sqlite"
+    revocation_max_age_sec = 60
+  }
+}
+
+access_log {
+  enabled = true
+  file = "/var/lib/kgateway/access.jsonl"
+}
+
+management {
+  enabled = true
+  address = "0.0.0.0:9444"
+  path_prefix = "/api/gateway"
+  auth_token_env = "GATEWAY_NODE_TOKEN"
+}
+
+entrypoints "web" {
+  address = "0.0.0.0:8080"
+  protocol = "http"
+}
+
+entrypoints "tcp-tunnel" {
+  address = "0.0.0.0:9000"
+  protocol = "tcp"
+  tcp_service = "tcp-backend"
+}
+
+entrypoints "udp-relay" {
+  address = "0.0.0.0:9001"
+  protocol = "udp"
+  udp_service = "udp-backend"
+  udp_max_sessions = 256
+  udp_session_timeout_ms = 30000
+}
+
+middlewares "strip-api" {
+  kind = "strip_prefix"
+  prefix = "/api"
+}
+
+middlewares "compress-default" {
+  kind = "compress"
+  min_size = 512
+  level = 6
+}
+
+middlewares "edge-cb" {
+  kind = "circuit_breaker"
+  failure_threshold = 5
+  recovery_ms = 10000
+}
+
+middlewares "edge-retry" {
+  kind = "retry"
+  attempts = 2
+  backoff_ms = 50
+}
+
+services "maas-fallback" {
+  load_balancer {
+    strategy = "round_robin"
+    health_check_path = "/healthz"
+    health_interval_ms = 3000
+    servers = [
+      { url = "http://127.0.0.1:18082" }
+    ]
+  }
+}
+
+services "maas-primary" {
+  fallback_service = "maas-fallback"
+  max_tpm = 120000
+  allowed_models = ["qwen-*", "llama-*"]
+  scaling {
+    min_replicas = 1
+    max_replicas = 16
+    container_concurrency = 64
+    target_utilization_pct = 70
+    scale_to_zero_grace_sec = 300
+    scale_down_delay_sec = 60
+  }
+  load_balancer {
+    strategy = "consistent_hash"
+    sticky_cookie = "kgw_affinity"
+    health_check_path = "/healthz"
+    health_interval_ms = 2000
+    servers = [
+      { url = "http://127.0.0.1:18081" }
+    ]
+  }
+}
+
+services "tcp-backend" {
+  load_balancer {
+    servers = [
+      { url = "tcp://127.0.0.1:19000" }
+    ]
+  }
+}
+
+services "udp-backend" {
+  load_balancer {
+    servers = [
+      { url = "udp://127.0.0.1:19001" }
+    ]
+  }
+}
+
+routers "maas-chat" {
+  rule = "PathPrefix(`/v1/chat/`)"
+  service = "maas-primary"
+  entrypoints = ["web"]
+  middlewares = ["edge-cb", "compress-default"]
+  priority = 100
+}
+
+routers "api-edge" {
+  rule = "PathPrefix(`/api/`)"
+  service = "maas-fallback"
+  entrypoints = ["web"]
+  middlewares = ["strip-api", "edge-retry"]
+  priority = 50
+}

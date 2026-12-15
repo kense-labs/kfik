@@ -1,0 +1,14 @@
+service "svc-a" {
+    load_balancer {
+        strategy = "round_robin"
+        servers = [
+            { url = "http://127.0.0.1:19001" weight = 1 }
+        ]
+    }
+}
+
+router "r-a" {
+    rule = "PathPrefix(`/a`)"
+    entrypoints = ["http"]
+    service = "svc-a"
+}

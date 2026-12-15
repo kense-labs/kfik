@@ -1,0 +1,11 @@
+entrypoint "http" {
+    address = "127.0.0.1:18080"
+    protocol = "http"
+}
+
+providers {
+    file {
+        directory = "tests/fixtures/providers/conf.d"
+        watch = true
+    }
+}

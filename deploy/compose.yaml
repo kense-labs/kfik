@@ -1,0 +1,64 @@
+services:
+  witness:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    command: ["witness", "--db", "/var/lib/witness/witness.sqlite", "--bind", "0.0.0.0", "--port", "9455", "--token-env", "WITNESS_TOKEN"]
+    environment:
+      WITNESS_TOKEN: ${WITNESS_TOKEN:-change-me-witness-token}
+    volumes:
+      - witness_data:/var/lib/witness
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9455/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  control:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    command: ["control", "--config", "/etc/kcontrol/control.json"]
+    environment:
+      CONTROL_ADMIN_TOKEN: ${CONTROL_ADMIN_TOKEN:-change-me-admin-token}
+      CONTROL_AUDITOR_TOKEN: ${CONTROL_AUDITOR_TOKEN:-change-me-auditor-token}
+      CONTROL_USAGE_TOKEN: ${CONTROL_USAGE_TOKEN:-change-me-usage-token}
+      WITNESS_TOKEN: ${WITNESS_TOKEN:-change-me-witness-token}
+      GATEWAY_NODE_TOKEN: ${GATEWAY_NODE_TOKEN:-change-me-node-token}
+    volumes:
+      - ./control.json:/etc/kcontrol/control.json:ro
+      - control_data:/var/lib/kcontrol
+    ports:
+      - "9443:9443"
+    depends_on:
+      witness:
+        condition: service_healthy
+
+  gateway:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    command: ["--config", "/etc/kgateway/gateway.acl"]
+    environment:
+      CONTROL_USAGE_TOKEN: ${CONTROL_USAGE_TOKEN:-change-me-usage-token}
+      GATEWAY_NODE_TOKEN: ${GATEWAY_NODE_TOKEN:-change-me-node-token}
+    volumes:
+      - ./gateway.acl:/etc/kgateway/gateway.acl:ro
+      - gateway_data:/var/lib/kgateway
+    ports:
+      - "8080:8080"
+      - "9444:9444"
+      - "9000:9000/tcp"
+      - "9001:9001/udp"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      - control
+
+volumes:
+  witness_data:
+  control_data:
+  gateway_data:

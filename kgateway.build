@@ -1,0 +1,2 @@
+cmake_target = "kgw_native";
+exclude = ["cmd", "tests"];

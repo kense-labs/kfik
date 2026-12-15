@@ -1,0 +1,459 @@
+#include "kgw_native.h"
+
+#include <limits.h>
+#include <openssl/crypto.h>
+#include <openssl/err.h>
+#include <openssl/ssl.h>
+#include <openssl/x509v3.h>
+#include <stdlib.h>
+#include <string.h>
+
+// K detached workers publish completion before pthread TLS destructors run.
+// Release OpenSSL thread state before the main thread can begin process cleanup.
+void kgw_tls_thread_stop(void) {
+    OPENSSL_thread_stop();
+}
+
+typedef struct {
+    char *server_name;
+    SSL_CTX *ctx;
+} kgw_sni_entry;
+
+typedef struct {
+    kgw_sni_entry entries[32];
+    int count;
+    uint8_t h2_alpn;
+} kgw_sni_table;
+
+static CRYPTO_ONCE kgw_sni_once = CRYPTO_ONCE_STATIC_INIT;
+static int kgw_sni_ex_idx = -1;
+
+static void kgw_sni_table_free(void *parent, void *ptr, CRYPTO_EX_DATA *ad, int idx, long argl, void *argp) {
+    (void)parent;
+    (void)ad;
+    (void)idx;
+    (void)argl;
+    (void)argp;
+    kgw_sni_table *tbl = (kgw_sni_table *)ptr;
+    if (!tbl) return;
+    for (int i = 0; i < tbl->count; i++) {
+        free(tbl->entries[i].server_name);
+        if (tbl->entries[i].ctx) SSL_CTX_free(tbl->entries[i].ctx);
+    }
+    free(tbl);
+}
+
+static void kgw_init_sni_ex_idx(void) {
+    kgw_sni_ex_idx = SSL_CTX_get_ex_new_index(0, NULL, NULL, NULL, kgw_sni_table_free);
+}
+
+static kgw_sni_table *kgw_ensure_sni_table(SSL_CTX *parent) {
+    CRYPTO_THREAD_run_once(&kgw_sni_once, kgw_init_sni_ex_idx);
+    if (kgw_sni_ex_idx < 0) return NULL;
+    kgw_sni_table *tbl = (kgw_sni_table *)SSL_CTX_get_ex_data(parent, kgw_sni_ex_idx);
+    if (!tbl) {
+        tbl = (kgw_sni_table *)calloc(1, sizeof(kgw_sni_table));
+        if (!tbl) return NULL;
+        if (SSL_CTX_set_ex_data(parent, kgw_sni_ex_idx, tbl) != 1) {
+            free(tbl);
+            return NULL;
+        }
+    }
+    return tbl;
+}
+
+static char kgw_ascii_lower(char c) {
+    return (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
+}
+
+static int kgw_ascii_casecmp(const char *a, const char *b) {
+    while (*a && *b) {
+        char ca = kgw_ascii_lower(*a++);
+        char cb = kgw_ascii_lower(*b++);
+        if (ca != cb) return (int)(unsigned char)ca - (int)(unsigned char)cb;
+    }
+    return (int)(unsigned char)kgw_ascii_lower(*a) - (int)(unsigned char)kgw_ascii_lower(*b);
+}
+
+static int kgw_sni_cb(SSL *ssl, int *ad, void *arg) {
+    (void)ad;
+    kgw_sni_table *tbl = (kgw_sni_table *)arg;
+    if (!tbl) return SSL_TLSEXT_ERR_NOACK;
+    const char *sn = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+    if (!sn || sn[0] == '\0') return SSL_TLSEXT_ERR_NOACK;
+
+    for (int i = 0; i < tbl->count; i++) {
+        const char *pat = tbl->entries[i].server_name;
+        if (pat && kgw_ascii_casecmp(pat, sn) == 0) {
+            SSL_set_SSL_CTX(ssl, tbl->entries[i].ctx);
+            return SSL_TLSEXT_ERR_OK;
+        }
+    }
+    const char *dot = strchr(sn, '.');
+    if (dot && dot > sn) {
+        for (int i = 0; i < tbl->count; i++) {
+            const char *pat = tbl->entries[i].server_name;
+            if (pat && pat[0] == '*' && pat[1] == '.' && kgw_ascii_casecmp(pat + 1, dot) == 0) {
+                SSL_set_SSL_CTX(ssl, tbl->entries[i].ctx);
+                return SSL_TLSEXT_ERR_OK;
+            }
+        }
+    }
+    return SSL_TLSEXT_ERR_OK;
+}
+
+static uint8_t kgw_copy_path(kgw_slice s, char *buf, size_t cap) {
+    if (s.len < 0 || (size_t)s.len >= cap) {
+        kgw_set_error("TLS file path exceeds buffer limit");
+        return 0;
+    }
+    for (int64_t i = 0; i < s.len; i++) {
+        if (s.data[i] == '\0') return 0;
+    }
+    if (s.len > 0) memcpy(buf, s.data, (size_t)s.len);
+    buf[s.len] = '\0';
+    return 1;
+}
+
+static int kgw_alpn_select_cb(SSL *ssl, const unsigned char **out, unsigned char *outlen,
+                              const unsigned char *in, unsigned int inlen, void *arg) {
+    (void)ssl;
+    (void)arg;
+    static const unsigned char srv_protos[] = "\x02h2\x08http/1.1";
+    if (SSL_select_next_proto((unsigned char **)out, outlen,
+                              srv_protos, (unsigned int)(sizeof(srv_protos) - 1),
+                              in, inlen) == OPENSSL_NPN_NEGOTIATED) {
+        return SSL_TLSEXT_ERR_OK;
+    }
+    return SSL_TLSEXT_ERR_NOACK;
+}
+
+static SSL_CTX *kgw_tls_server_ctx_base(kgw_slice client_ca_path) {
+    char ca[4096];
+    if (!kgw_copy_path(client_ca_path, ca, sizeof(ca))) return NULL;
+    SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
+    if (!ctx) return NULL;
+    SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
+    if (ca[0] != '\0') {
+        if (SSL_CTX_load_verify_locations(ctx, ca, NULL) != 1) {
+            kgw_set_error("failed to load TLS client CA");
+            SSL_CTX_free(ctx);
+            return NULL;
+        }
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
+    }
+    return ctx;
+}
+
+uint64_t kgw_tls_server_ctx_new(kgw_slice cert_path, kgw_slice key_path, kgw_slice client_ca_path) {
+    char cert[4096], key[4096];
+    if (!kgw_copy_path(cert_path, cert, sizeof(cert)) || !kgw_copy_path(key_path, key, sizeof(key))) return 0;
+    SSL_CTX *ctx = kgw_tls_server_ctx_base(client_ca_path);
+    if (!ctx) return 0;
+    if (SSL_CTX_use_certificate_chain_file(ctx, cert) != 1 ||
+        SSL_CTX_use_PrivateKey_file(ctx, key, SSL_FILETYPE_PEM) != 1 ||
+        SSL_CTX_check_private_key(ctx) != 1) {
+        kgw_set_error("failed to load TLS server certificate or key");
+        SSL_CTX_free(ctx);
+        return 0;
+    }
+    return (uint64_t)(uintptr_t)ctx;
+}
+
+uint64_t kgw_tls_server_ctx_from_pem(kgw_slice cert_pem, kgw_slice key_pem, kgw_slice client_ca_path) {
+    if (cert_pem.len <= 0 || cert_pem.len > INT_MAX || key_pem.len <= 0 || key_pem.len > INT_MAX) return 0;
+    SSL_CTX *ctx = kgw_tls_server_ctx_base(client_ca_path);
+    if (!ctx) return 0;
+    BIO *cert_bio = BIO_new_mem_buf(cert_pem.data, (int)cert_pem.len);
+    BIO *key_bio = BIO_new_mem_buf(key_pem.data, (int)key_pem.len);
+    STACK_OF(X509_INFO) *certs = cert_bio ? PEM_X509_INFO_read_bio(cert_bio, NULL, NULL, NULL) : NULL;
+    EVP_PKEY *key = key_bio ? PEM_read_bio_PrivateKey(key_bio, NULL, NULL, NULL) : NULL;
+    int ok = key && certs && sk_X509_INFO_num(certs) > 0;
+    for (int i = 0; ok && i < sk_X509_INFO_num(certs); i++) {
+        X509 *cert = sk_X509_INFO_value(certs, i)->x509;
+        ok = cert && (i == 0 ? SSL_CTX_use_certificate(ctx, cert) : SSL_CTX_add1_chain_cert(ctx, cert)) == 1;
+    }
+    ok = ok && SSL_CTX_use_PrivateKey(ctx, key) == 1 && SSL_CTX_check_private_key(ctx) == 1;
+    EVP_PKEY_free(key);
+    sk_X509_INFO_pop_free(certs, X509_INFO_free);
+    BIO_free(cert_bio);
+    BIO_free(key_bio);
+    if (!ok) {
+        kgw_set_error("invalid TLS certificate chain or key");
+        SSL_CTX_free(ctx);
+        return 0;
+    }
+    return (uint64_t)(uintptr_t)ctx;
+}
+
+uint8_t kgw_tls_ctx_require_tls13(uint64_t handle) {
+    if (!handle) return 0;
+    return SSL_CTX_set_min_proto_version((SSL_CTX *)(uintptr_t)handle, TLS1_3_VERSION) == 1;
+}
+
+uint8_t kgw_tls_has_pending(uint64_t handle) {
+    return handle && SSL_pending((SSL *)(uintptr_t)handle) > 0;
+}
+
+uint8_t kgw_tls_server_ctx_add_sni(uint64_t parent_h, kgw_slice server_name, kgw_slice cert_path, kgw_slice key_path) {
+    if (!parent_h || server_name.len <= 0 || server_name.len > 511) return 0;
+    char sname[512], cert[4096], key[4096];
+    if (!kgw_copy_path(server_name, sname, sizeof(sname)) ||
+        !kgw_copy_path(cert_path, cert, sizeof(cert)) ||
+        !kgw_copy_path(key_path, key, sizeof(key))) {
+        return 0;
+    }
+    SSL_CTX *parent = (SSL_CTX *)(uintptr_t)parent_h;
+    kgw_sni_table *tbl = kgw_ensure_sni_table(parent);
+    if (!tbl || tbl->count >= 32) {
+        kgw_set_error("SNI certificate table capacity exceeded");
+        return 0;
+    }
+
+    SSL_CTX *child = SSL_CTX_new(TLS_server_method());
+    if (!child) return 0;
+    SSL_CTX_set_min_proto_version(child, TLS1_2_VERSION);
+    if (SSL_CTX_use_certificate_chain_file(child, cert) != 1 ||
+        SSL_CTX_use_PrivateKey_file(child, key, SSL_FILETYPE_PEM) != 1 ||
+        SSL_CTX_check_private_key(child) != 1) {
+        kgw_set_error("failed to load SNI TLS certificate or key");
+        SSL_CTX_free(child);
+        return 0;
+    }
+    if (tbl->h2_alpn) {
+        SSL_CTX_set_alpn_select_cb(child, kgw_alpn_select_cb, NULL);
+    }
+
+    char *sn_copy = (char *)malloc((size_t)server_name.len + 1);
+    if (!sn_copy) {
+        SSL_CTX_free(child);
+        return 0;
+    }
+    memcpy(sn_copy, sname, (size_t)server_name.len + 1);
+
+    tbl->entries[tbl->count].server_name = sn_copy;
+    tbl->entries[tbl->count].ctx = child;
+    tbl->count++;
+    SSL_CTX_set_tlsext_servername_callback(parent, kgw_sni_cb);
+    SSL_CTX_set_tlsext_servername_arg(parent, tbl);
+    return 1;
+}
+
+void kgw_tls_ctx_enable_h2_alpn(uint64_t ctx_h) {
+    if (!ctx_h) return;
+    SSL_CTX *ctx = (SSL_CTX *)(uintptr_t)ctx_h;
+    SSL_CTX_set_alpn_select_cb(ctx, kgw_alpn_select_cb, NULL);
+    kgw_sni_table *tbl = kgw_ensure_sni_table(ctx);
+    if (tbl) {
+        tbl->h2_alpn = 1;
+        for (int i = 0; i < tbl->count; i++) {
+            if (tbl->entries[i].ctx) {
+                SSL_CTX_set_alpn_select_cb(tbl->entries[i].ctx, kgw_alpn_select_cb, NULL);
+            }
+        }
+    }
+}
+
+uint64_t kgw_tls_client_ctx_for_kube(kgw_slice ca_path, kgw_slice client_cert_path, kgw_slice client_key_path, uint8_t insecure) {
+    char ca[4096], cert[4096], key[4096];
+    if (!kgw_copy_path(ca_path, ca, sizeof(ca)) ||
+        !kgw_copy_path(client_cert_path, cert, sizeof(cert)) ||
+        !kgw_copy_path(client_key_path, key, sizeof(key))) {
+        return 0;
+    }
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    if (!ctx) return 0;
+    SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
+    if (insecure) {
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
+    } else if (ca[0] != '\0') {
+        if (SSL_CTX_load_verify_locations(ctx, ca, NULL) != 1) {
+            kgw_set_error("failed to load TLS CA");
+            SSL_CTX_free(ctx);
+            return 0;
+        }
+    } else {
+        if (SSL_CTX_set_default_verify_paths(ctx) != 1) {
+            kgw_set_error("failed to load system TLS trust store");
+            SSL_CTX_free(ctx);
+            return 0;
+        }
+    }
+    if (!insecure) SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+    if (cert[0] != '\0') {
+        const char *key_p = (key[0] != '\0') ? key : cert;
+        if (SSL_CTX_use_certificate_chain_file(ctx, cert) != 1 ||
+            SSL_CTX_use_PrivateKey_file(ctx, key_p, SSL_FILETYPE_PEM) != 1 ||
+            SSL_CTX_check_private_key(ctx) != 1) {
+            kgw_set_error("failed to load TLS client identity");
+            SSL_CTX_free(ctx);
+            return 0;
+        }
+    }
+    return (uint64_t)(uintptr_t)ctx;
+}
+
+uint64_t kgw_tls_client_ctx_new(kgw_slice ca_path, kgw_slice client_cert_path, kgw_slice client_key_path) {
+    return kgw_tls_client_ctx_for_kube(ca_path, client_cert_path, client_key_path, 0);
+}
+
+uint8_t kgw_tls_ctx_retain(uint64_t ctx_h) {
+    return ctx_h == 0 || SSL_CTX_up_ref((SSL_CTX *)(uintptr_t)ctx_h) == 1;
+}
+
+void kgw_tls_ctx_free(uint64_t ctx_h) {
+    if (ctx_h) {
+        SSL_CTX_free((SSL_CTX *)(uintptr_t)ctx_h);
+    }
+}
+
+uint64_t kgw_tls_server_prepare(uint64_t ctx_h, int64_t net_handle) {
+    if (!ctx_h || net_handle <= 0) return 0;
+    SSL_CTX *ctx = (SSL_CTX *)(uintptr_t)ctx_h;
+    SSL *ssl = SSL_new(ctx);
+    if (!ssl) return 0;
+    if (SSL_set_fd(ssl, (int)(net_handle - 1)) != 1) {
+        SSL_free(ssl);
+        return 0;
+    }
+    return (uint64_t)(uintptr_t)ssl;
+}
+
+uint64_t kgw_tls_accept(uint64_t ctx_h, int64_t net_handle) {
+    uint64_t handle = kgw_tls_server_prepare(ctx_h, net_handle);
+    if (!handle) return 0;
+    if (kgw_tls_server_handshake_step(handle) != 1) {
+        kgw_set_error("TLS handshake failed");
+        SSL_free((SSL *)(uintptr_t)handle);
+        return 0;
+    }
+    return handle;
+}
+
+uint64_t kgw_tls_client_prepare(uint64_t ctx_h, int64_t net_handle, kgw_slice sni_host, uint8_t h2) {
+    if (!ctx_h || net_handle <= 0) return 0;
+    char host[512];
+    if (!kgw_copy_path(sni_host, host, sizeof(host))) return 0;
+    SSL_CTX *ctx = (SSL_CTX *)(uintptr_t)ctx_h;
+    SSL *ssl = SSL_new(ctx);
+    if (!ssl) return 0;
+    if (SSL_set_fd(ssl, (int)(net_handle - 1)) != 1) {
+        SSL_free(ssl);
+        return 0;
+    }
+    const unsigned char h2_protocol[] = {2, 'h', '2'};
+    if (h2 && SSL_set_alpn_protos(ssl, h2_protocol, sizeof(h2_protocol)) != 0) {
+        SSL_free(ssl);
+        return 0;
+    }
+    if (host[0] != '\0') {
+        X509_VERIFY_PARAM *param = SSL_get0_param(ssl);
+        if (X509_VERIFY_PARAM_set1_ip_asc(param, host) != 1 &&
+            (SSL_set_tlsext_host_name(ssl, host) != 1 || X509_VERIFY_PARAM_set1_host(param, host, 0) != 1)) {
+            SSL_free(ssl);
+            return 0;
+        }
+    }
+    return (uint64_t)(uintptr_t)ssl;
+}
+
+static int32_t kgw_tls_result(SSL *ssl, int status) {
+    if (status > 0) return status;
+    int error = SSL_get_error(ssl, status);
+    if (error == SSL_ERROR_ZERO_RETURN) return 0;
+    if (error == SSL_ERROR_WANT_READ) return -2;
+    if (error == SSL_ERROR_WANT_WRITE) return -3;
+    return -1;
+}
+
+int32_t kgw_tls_server_handshake_step(uint64_t ssl_h) {
+    if (!ssl_h) return -1;
+    SSL *ssl = (SSL *)(uintptr_t)ssl_h;
+    ERR_clear_error();
+    int status = SSL_accept(ssl);
+    return kgw_tls_result(ssl, status);
+}
+
+int32_t kgw_tls_client_handshake_step(uint64_t ssl_h) {
+    if (!ssl_h) return -1;
+    SSL *ssl = (SSL *)(uintptr_t)ssl_h;
+    ERR_clear_error();
+    int status = SSL_connect(ssl);
+    return kgw_tls_result(ssl, status);
+}
+
+uint64_t kgw_tls_connect(uint64_t ctx_h, int64_t net_handle, kgw_slice sni_host) {
+    uint64_t handle = kgw_tls_client_prepare(ctx_h, net_handle, sni_host, 0);
+    if (!handle) return 0;
+    if (kgw_tls_client_handshake_step(handle) != 1) {
+        kgw_set_error("TLS client connect failed");
+        SSL_free((SSL *)(uintptr_t)handle);
+        return 0;
+    }
+    return handle;
+}
+
+int64_t kgw_tls_read(uint64_t ssl_h, k_rref out, int64_t max_bytes) {
+    if (!ssl_h || max_bytes <= 0) return -1;
+    SSL *ssl = (SSL *)(uintptr_t)ssl_h;
+    uint8_t buf[16384];
+    int want = (int)(max_bytes > (int64_t)sizeof(buf) ? (int64_t)sizeof(buf) : max_bytes);
+    ERR_clear_error();
+    int n = SSL_read(ssl, buf, want);
+    if (n > 0) {
+        k_bld_append(out, buf, (int64_t)n);
+        return (int64_t)n;
+    }
+    return kgw_tls_result(ssl, n);
+}
+
+void kgw_tls_resume_writes(uint64_t ssl_h) {
+    if (ssl_h) SSL_set_mode((SSL *)(uintptr_t)ssl_h, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
+}
+
+int64_t kgw_tls_write_some(uint64_t ssl_h, kgw_slice data) {
+    if (!ssl_h || data.len <= 0) return -1;
+    SSL *ssl = (SSL *)(uintptr_t)ssl_h;
+    int chunk = (int)(data.len > 65536 ? 65536 : data.len);
+    ERR_clear_error();
+    int n = SSL_write(ssl, data.data, chunk);
+    return kgw_tls_result(ssl, n);
+}
+
+int64_t kgw_tls_write(uint64_t ssl_h, kgw_slice data) {
+    if (!ssl_h || data.len < 0) return -1;
+    if (data.len == 0) return 0;
+    SSL *ssl = (SSL *)(uintptr_t)ssl_h;
+    int64_t total = 0;
+    while (total < data.len) {
+        int chunk = (int)((data.len - total) > 65536 ? 65536 : (data.len - total));
+        int n = SSL_write(ssl, data.data + total, chunk);
+        if (n <= 0) return -1;
+        total += n;
+    }
+    return total;
+}
+
+void kgw_tls_close(uint64_t ssl_h) {
+    if (ssl_h) {
+        SSL *ssl = (SSL *)(uintptr_t)ssl_h;
+        SSL_shutdown(ssl);
+        SSL_free(ssl);
+    }
+}
+
+void kgw_tls_discard(uint64_t ssl_h) {
+    if (ssl_h) SSL_free((SSL *)(uintptr_t)ssl_h);
+}
+
+uint8_t kgw_tls_alpn_proto(uint64_t ssl_h, k_rref out) {
+    if (!ssl_h) return 0;
+    const unsigned char *data = NULL;
+    unsigned int len = 0;
+    SSL_get0_alpn_selected((const SSL *)(uintptr_t)ssl_h, &data, &len);
+    if (data && len > 0) {
+        k_bld_append(out, data, (int64_t)len);
+        return 1;
+    }
+    return 0;
+}

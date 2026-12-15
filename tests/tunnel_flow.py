@@ -1,0 +1,115 @@
+"""End-to-end backpressure, half-close and tunnel cleanup on Linux."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import hashlib
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+from listener_reload import free_port
+
+
+def read_exact(peer, size):
+    data = bytearray()
+    while len(data) < size:
+        part = peer.recv(min(65536, size - len(data)))
+        assert part, (len(data), size)
+        data.extend(part)
+    return bytes(data)
+
+
+def send_body(peer, body):
+    peer.sendall(body)
+    peer.shutdown(socket.SHUT_WR)
+
+
+def verify(src, dst, body):
+    # Cross a request/response boundary before FIN so the origin is connected.
+    src.sendall(b"ping")
+    assert read_exact(dst, 4) == b"ping"
+    dst.sendall(b"pong")
+    assert read_exact(src, 4) == b"pong"
+    with ThreadPoolExecutor(1) as sender:
+        task = sender.submit(send_body, src, body)
+        time.sleep(.12)
+        assert not task.done(), "transfer never encountered backpressure"
+        received = read_exact(dst, len(body))
+        task.result(timeout=10)
+    assert received == body
+    assert dst.recv(1) == b""
+    digest = hashlib.sha256(received).digest()
+    dst.sendall(digest)
+    dst.shutdown(socket.SHUT_WR)
+    assert read_exact(src, len(digest)) == digest
+    assert src.recv(1) == b""
+
+
+def main(binary):
+    with tempfile.TemporaryDirectory() as work, socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        server.settimeout(8)
+        port = free_port(socket.SOCK_STREAM)
+        config = Path(work) / "test.acl"
+        config.write_text(f"""
+entrypoints "stream" {{ address = "127.0.0.1:{port}" protocol = "tcp" tcp_service = "echo" }}
+routers "stream" {{ rule = "PathPrefix(`/`)" service = "echo" entrypoints = ["stream"] }}
+services "echo" {{ load_balancer {{ servers = [{{ url = "tcp://127.0.0.1:{server.getsockname()[1]}" }}] }} }}
+""")
+        process = subprocess.Popen([binary, "--config", str(config)], cwd=work)
+        try:
+            def connect():
+                try:
+                    return socket.create_connection(("127.0.0.1", port), timeout=10)
+                except ConnectionRefusedError:
+                    return None
+
+            deadline = time.monotonic() + 10
+            peer = connect()
+            while peer is None and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(.025)
+                peer = connect()
+            assert peer is not None
+            body = os.urandom(16 * 1024 * 1024)
+            for reverse in (False, True):
+                with closing(peer) as client:
+                    client.sendall(b"start")
+                    with closing(server.accept()[0]) as origin:
+                        origin.settimeout(10)
+                        assert read_exact(origin, 5) == b"start"
+                        if reverse:
+                            verify(origin, client, body)
+                        else:
+                            verify(client, origin, body)
+                peer = connect()
+            with closing(peer):
+                peer.sendall(b"request")
+                peer.shutdown(socket.SHUT_WR)
+                with closing(server.accept()[0]) as origin:
+                    origin.settimeout(5)
+                    assert read_exact(origin, 7) == b"request"
+                    assert origin.recv(1) == b""
+                    origin.sendall(b"response")
+                    assert read_exact(peer, 8) == b"response"
+            with closing(connect()) as peer:
+                peer.sendall(b"last")
+                with closing(server.accept()[0]) as origin:
+                    origin.settimeout(5)
+                    assert read_exact(origin, 4) == b"last"
+                    process.terminate()
+                    assert process.wait(timeout=6) == 0
+                    assert origin.recv(1) == b""
+                    assert peer.recv(1) == b""
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+    print("PASS 16 MiB backpressure and TCP half-close in both directions, active tunnel shutdown")
+
+
+if __name__ == "__main__":
+    main(str(Path(sys.argv[1]).resolve()))

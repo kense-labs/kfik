@@ -1,0 +1,93 @@
+{
+  "linux": [
+    "Linux",
+    "21888c706f0c",
+    "7.2.12-orbstack-00394-gbecdd6130068",
+    "#1 SMP PREEMPT Thu Oct 22 22:17:17 UTC 2026",
+    "aarch64"
+  ],
+  "allowed_cpus": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "process_cpus": {
+    "proxy": "0-3",
+    "upstream": "4-5",
+    "load": "6-7"
+  },
+  "proxy_port": 19081,
+  "upstream_port": 18091,
+  "worker_counts": {
+    "rust": null,
+    "klang": null,
+    "traefik": null
+  },
+  "workloads": {
+    "tcp64": [
+      64,
+      32
+    ],
+    "tcp256": [
+      256,
+      32
+    ],
+    "tcp-large": [
+      8,
+      262144
+    ],
+    "websocket64": [
+      64,
+      32
+    ],
+    "udp64": [
+      64,
+      32
+    ],
+    "http1-small": [
+      64,
+      null
+    ],
+    "https-http1": [
+      64,
+      null
+    ],
+    "https-http2": [
+      64,
+      null
+    ],
+    "sse-finite": [
+      64,
+      null
+    ],
+    "grpc-unary": [
+      64,
+      null
+    ],
+    "openai-json": [
+      64,
+      null
+    ],
+    "openai-stream": [
+      64,
+      null
+    ]
+  },
+  "rounds": 3,
+  "seconds": 2,
+  "warmup": 1,
+  "sha256": {
+    "/baseline/final/kfik": "f11e059dea601d55836676f988f6b019af6b17ccb0edd9c2fe4825b7158c6aed",
+    "/results/kfik-final": "0e259e34d0f157bd75b8111b2fa3f49f51a3063428967a6221e4e1ceb750d4b1",
+    "/tools/traefik": "068636c0bc118417aecc7c5b11b49caf9250874124046a0c686e576611c007c8",
+    "/tools/oha": "72d5bf4575cede9f9277f93f097b904f893b0f0cd4d92f0869439b05e1403731",
+    "/baseline/final/examples/protocol_benchmark_upstream": "d6a6683e5414624fa93f2f9d19d7e1ddd37c1bf81f62b1268840552ecc788533",
+    "/baseline/final/examples/protocol_benchmark_load": "51de9da78afc32be85cfc421cf31bfcc7b9edc43ff9a4e52aa3b9b7dfc7cce47",
+    "/results/compare_linux.py": "92b17c0f6e17ab856f5984ccaec2db31801173e4e9bfca6e1cd1797bbacd32d2"
+  }
+}

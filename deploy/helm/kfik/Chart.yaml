@@ -2,5 +2,5 @@ apiVersion: v2
 name: kfik
 description: kfik — high-performance HTTP/TCP/UDP reverse proxy
 type: application
-version: 1.1.1
-appVersion: "1.1.1"
+version: 1.2.0
+appVersion: "1.2.0"
