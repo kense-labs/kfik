@@ -1,6 +1,5 @@
 # syntax=docker/dockerfile:1.7
 ARG ALPINE_BASE=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
-ARG RUST_WIRE_BASE=rust:1.89.0-alpine3.22@sha256:4b800f2e72e04be908e5f634c504c741bd943b763d1d8ad7b096cc340e1b5b46
 FROM ${ALPINE_BASE} AS klang-builder
 RUN apk add --no-cache build-base linux-headers cmake git pkgconf ca-certificates \
     openssl-dev openssl-libs-static sqlite-dev sqlite-static zlib-dev zlib-static \
@@ -25,28 +24,11 @@ RUN /opt/klang-src/build/k build cmd/main.k -O3 -o /tmp/kfik \
     && ! readelf -l /tmp/kfik | grep -q INTERP \
     && /tmp/kfik --version
 
-FROM ${RUST_WIRE_BASE} AS wire-rust
-
-FROM klang-builder AS wire-builder
-RUN apk add --no-cache bash libgcc libstdc++
-COPY --from=wire-rust /usr/local/cargo /usr/local/cargo
-COPY --from=wire-rust /usr/local/rustup /usr/local/rustup
-ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:$PATH
-WORKDIR /src
-COPY . .
-RUN bash scripts/build-wire.sh /opt/klang-src/build/k /tmp/kfik \
-    && strip /tmp/kfik \
-    && ! readelf -l /tmp/kfik | grep -q INTERP \
-    && /tmp/kfik --version
-
 FROM scratch AS runtime
 COPY native/kgw_gcp_unicode.LICENSE /usr/share/licenses/kfik/Unicode.txt
 COPY --from=klang-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 ENTRYPOINT ["/kfik"]
-
-FROM runtime AS wire
-COPY --from=wire-builder /tmp/kfik /kfik
 
 FROM runtime AS default
 COPY --from=app-builder /tmp/kfik /kfik

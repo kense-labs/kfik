@@ -1,6 +1,6 @@
 K ?= $(or $(wildcard $(abspath .tools/klang-0.6.0/build/k)),$(wildcard $(abspath ../klang/build/k)),k)
 
-.PHONY: formal all build build-release build-native build-wire check test e2e e2e-native bench clean
+.PHONY: formal all build build-release build-native check test e2e e2e-native bench clean
 
 all: build
 
@@ -21,9 +21,6 @@ build-release:
 build-native:
 	@mkdir -p build
 	$(K) build cmd/main.k -O3 --lto --cpu=native -o build/kfik-native
-
-build-wire:
-	bash scripts/build-wire.sh "$(K)" build/kfik-wire
 
 check:
 	$(K) check cmd/main.k
