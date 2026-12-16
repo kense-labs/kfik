@@ -17,7 +17,7 @@ fn reply(resp:kboot_http::Response&,status:i32,headers:const u8[:],body:const u8
         let key=row[..sep];
         let value=trim(row[sep+1..]);
         if kboot_http::eq_fold(key,"content-type") {mime=value;continue;}
-        for name in ["Set-Cookie","Location","Cache-Control","Referrer-Policy","X-Content-Type-Options","Content-Security-Policy","ETag","Retry-After","Vary","Content-Language"] {
+        for name in ["Set-Cookie","Location","Cache-Control","Referrer-Policy","X-Content-Type-Options","Content-Security-Policy","ETag","Retry-After","Vary","Content-Language","X-KAuth-Mode"] {
             if kboot_http::eq_fold(key,name) {kboot_http::resp_set_header(resp,name,value);}
         }
     }
@@ -30,7 +30,7 @@ fn forward(route:const routes::Route&,host:const u8[:],req:const kboot_http::Req
     if req.query.len>0 {format(target,"?",req.query[..]);}
     var extra:u8[>..]=[];
     format(extra,route.header[..],": ",route.value[..],"\r\n");
-    for name in ["Cookie","Origin","Accept","Accept-Language","If-None-Match","Referer","User-Agent"] {
+    for name in ["Cookie","Origin","Accept","Accept-Language","If-None-Match","Referer","User-Agent","X-KHub-Request"] {
         let value=kboot_http::req_header(req,name);
         if value.len>0 {format(extra,name,": ",value,"\r\n");}
     }
