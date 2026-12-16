@@ -8,7 +8,7 @@ path	kboot_auth	../../../kboot/packages/kboot-auth	0.5.0		d2c2b5e51b62b834775846
 path	kboot_ddd	../../../kboot/packages/kboot-ddd	0.5.0		dadcfc59dce70184927b3c97697e24c2df8386591c99207944a263b72cb1d502	
 path	kboot_config	../../../kboot/packages/kboot-config	0.5.0		4b94561a8345060fe26ab3273edbaa93e73be64dd3db5bca7988a3544e8ba8ef	
 path	kboot_validation	../../../kboot/packages/kboot-validation	0.5.0		2cc6742bf632f516757aa64ceee7e7ea18c58ccfaee4552a8e5b2515c4441176	
-path	kboot_orm	../../../kboot/packages/kboot-orm	0.5.0		7d8cbb57bc46bb630bad0c802377af29742950192c5cc272b9d12345df2c8783	
+path	kboot_orm	../../../kboot/packages/kboot-orm	0.5.0		e897abedbd531bcbffd846b95e9344343030928978954fb34973a1390261ae55	
 path	kboot_realtime	../../../kboot/packages/kboot-realtime	0.5.0		942a03c407a4c94d1bc1ad287b7380d9fb20f37456abc84942c26d4d2937a0f3	
 path	kboot_queue	../../../kboot/packages/kboot-queue	0.5.0		41e9b75a352803716973787f5c658d6d3f5579e0333265f611f5ac1a6caf565b	
 path	kboot_workflow	../../../kboot/packages/kboot-workflow	0.5.0		6dd00a72cd0d75bb5868ffacb51376881c8cab4c8a82901065ca06de81829015	
@@ -55,4 +55,4 @@ edge	13	8	run
 edge	14	6	run	
 edge	14	7	run	
 edge	14	9	run	
-checksum	4c7aca89398ee13d22da9541db4142360c7b50ab660691f3b3178041560a737d
+checksum	2d2abca09b77d9a9977bdff6e9bd174cdbc1769a689f02d9e093d84bda80f073
