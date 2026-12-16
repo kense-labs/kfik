@@ -4,7 +4,7 @@ import os;
 import kgateway;
 import kboot_http;
 import src.domain.routes;
-import src.infrastructure.discovery;
+import kboot_mesh;
 import src.infrastructure.http;
 
 root struct State {
@@ -32,7 +32,7 @@ fn handle(cfg:kgateway::GatewayConfig&,state:State&,ns:const u8[:],req:kboot_htt
     var route=routes::Route {};
     var host:u8[>..]=[];
     state.sequence=(state.sequence+1)%2147483647;
-    if !routes::resolve(cfg,i,route) || !discovery::select(route.service[..],route.port,ns,state.sequence,host) {
+    if !routes::resolve(cfg,i,route) || !kboot_mesh::select_endpoint(route.service[..],route.port,ns,state.sequence,host) {
         kboot_http::resp_empty(resp,503);
         return;
     }
