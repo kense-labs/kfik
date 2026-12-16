@@ -1229,6 +1229,13 @@ fn execute_edge_request_ex(
             compress_enabled = true;
             if mw.compress_min_bytes > 0 { compress_min = mw.compress_min_bytes; }
             if mw.compress_level > 0 { compress_lvl = clamp(mw.compress_level, 1, 9); }
+        } else if bytes_eq(kind, "anonymous_upstream") {
+            // Public applications on the console origin receive no client
+            // headers. The gateway adds its own upstream fields separately.
+            while req.h_names.len > 0 {
+                req.h_names.pop();
+                req.h_vals.pop();
+            }
         } else if bytes_eq(kind, "headers") {
             let hn = cfg_str(cfg, mw.header_name);
             let hv = cfg_str(cfg, mw.header_value);

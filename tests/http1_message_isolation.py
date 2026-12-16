@@ -12,6 +12,11 @@ import tempfile
 from listener_reload import free_port, start_server, wait_for, request
 
 
+class EchoServer(ThreadingHTTPServer):
+    # Accept the full concurrent client burst before handler threads run.
+    request_queue_size = 32
+
+
 class Echo(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -19,7 +24,8 @@ class Echo(BaseHTTPRequestHandler):
         payload = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         marker = self.headers.get_all("X-Request-Marker", [])
         cookie = self.headers.get_all("Cookie", [])
-        body = "|".join([self.command, self.path, *marker, *cookie]).encode() + b"\n" + payload
+        auth = self.headers.get_all("Authorization", [])
+        body = "|".join([self.command, self.path, *marker, *cookie, *auth]).encode() + b"\n" + payload
         self.send_response(201 if marker else 200)
         if marker:
             self.send_header("X-Response-Marker", marker[0])
@@ -61,11 +67,14 @@ def check(port, worker):
 
 def run(binary):
     with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
-        upstream = start_server(stack, ThreadingHTTPServer, Echo)
+        upstream = start_server(stack, EchoServer, Echo)
         port = free_port(socket.SOCK_STREAM)
         config = Path(work) / "gateway.acl"
         config.write_text(f'''
 entrypoints "web" {{ address = "127.0.0.1:{port}" }}
+middlewares "public" {{ kind = "anonymous_upstream" }}
+middlewares "marker" {{ kind = "headers" header_name = "X-Request-Marker" header_value = "gateway" }}
+routers "public" {{ rule = "Path(`/public`)" service = "echo" middlewares = ["public", "marker"] }}
 routers "echo" {{ rule = "PathPrefix(`/echo/`)" service = "echo" }}
 services "echo" {{ load_balancer {{ servers = [{{ url = "http://127.0.0.1:{upstream}" }}] }} }}
 ''')
@@ -73,6 +82,13 @@ services "echo" {{ load_balancer {{ servers = [{{ url = "http://127.0.0.1:{upstr
                                                         stdout=subprocess.DEVNULL))
         stack.callback(gateway.kill)
         wait_for(lambda: request(port, "/healthz") == 200, "health check")
+        with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as client:
+            headers = {"Cookie": "sample", "Authorization": "test", "X-Request-Marker": "client"}
+            for path, fields in [("/public", "gateway"), ("/echo/normal", "client|sample|test")]:
+                client.request("POST", path, b"payload", headers)
+                response = client.getresponse()
+                assert response.status == 201
+                assert response.read() == f"POST|{path}|{fields}\npayload".encode()
         with ThreadPoolExecutor(max_workers=12) as pool:
             results = [pool.submit(check, port, worker) for worker in range(12)]
             for result in results:
