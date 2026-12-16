@@ -17,7 +17,7 @@ fn reply(resp:kboot_http::Response&,status:i32,headers:const u8[:],body:const u8
         let key=row[..sep];
         let value=trim(row[sep+1..]);
         if kboot_http::eq_fold(key,"content-type") {mime=value;continue;}
-        for name in ["Set-Cookie","Location","Cache-Control","Referrer-Policy","X-Content-Type-Options","Content-Security-Policy","ETag","Retry-After","Vary","Content-Language","X-KAuth-Mode"] {
+        for name in ["Set-Cookie","Location","Cache-Control","Referrer-Policy","X-Content-Type-Options","Content-Security-Policy","ETag","Retry-After","Vary","Content-Language","Docker-Content-Digest","X-KAuth-Mode"] {
             if kboot_http::eq_fold(key,name) {kboot_http::resp_set_header(resp,name,value);}
         }
     }

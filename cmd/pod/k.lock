@@ -1,6 +1,6 @@
 KLOCK	1
 project	kfik_pod	.	0.1.0	5ab1ce2f510402118db3351cac2ebf663bc74dba65718bad87562baa8a3dee78
-path	kgateway	../../../kfik			60e94d667230244e3fff75b5f5e343b29bd2023c6d7f33c6d9295b7a5475513c	
+path	kgateway	../../../kfik			6354ade627d9d4cfd179bf8d113a6c0a5bb814cda6bd8d25a6bee72479accf0f	
 path	kboot	../../../kboot/packages/kboot	0.6.0		0f465bb23b5aa5ec3501fac343914131a6ec26fb55fef0d93f979c5c2e6b3acf	
 path	kboot_mesh	../../../kboot/packages/kboot-mesh	0.6.0		6e1a2f131da2fe7841d29d3d3a9c6a7ed237d6e675ea82e012e2dc8aa335fe5a	
 path	kboot_http	../../../kboot/packages/kboot-http	0.5.0		7f49f64df909ca08529710392a45db144f4089c096e18cddb88b8b8ade2dfe69	
@@ -55,4 +55,4 @@ edge	13	8	run
 edge	14	6	run	
 edge	14	7	run	
 edge	14	9	run	
-checksum	42ba045829d7d5f1b656dc27d5ad76b734840a3e63e76db23fd84943ac27cf5a
+checksum	4c7aca89398ee13d22da9541db4142360c7b50ab660691f3b3178041560a737d

@@ -1,0 +1,2 @@
+# KLOCK records use tab-separated fields, including empty final columns.
+k.lock whitespace=-blank-at-eol
