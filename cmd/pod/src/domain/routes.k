@@ -58,3 +58,16 @@ fn load(text:const u8[:], cfg:kgateway::GatewayConfig&) -> bool {
     }
     return true;
 }
+
+// Native Git negotiates Basic authentication only with the repository service.
+fn git_transport(route:const Route&,method:const u8[:],path:const u8[:]) -> bool {
+    if route.service[..]!="khub" || route.prefix[..]!="/khub" || !starts_with(path,"/git/") {return false;}
+    let org=find(path[5..],"/");
+    if org<=0 {return false;}
+    let rest=path[6+org..];
+    let repo=find(rest,"/");
+    if repo<=4 || !ends_with(rest[..repo],".git") {return false;}
+    let endpoint=rest[repo..];
+    return (method=="GET" && endpoint=="/info/refs") ||
+           (method=="POST" && (endpoint=="/git-upload-pack" || endpoint=="/git-receive-pack"));
+}
