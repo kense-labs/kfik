@@ -15,7 +15,7 @@
 
 ---
 
-`kfik` 是采用纯 **K 语言（`klang v0.6.0`）** 按领域驱动设计（DDD）边界实现的单二进制边缘数据面与控制面。它原生支持 HTTP/1.1、HTTP/2（`h2`/`h2c`）、gRPC（流式与 Trailers）、WebSocket、SSE、L4 TCP（含 `HostSNI` TLS 透传）与 L4 UDP，并在同一原生 Linux 可执行文件中内置完整控制面子命令（`control`、`registry`、`witness`、`recovery`、`update`）。
+`kfik` 是采用纯 **K 语言（`klang v0.8.3`）** 按领域驱动设计（DDD）边界实现的单二进制边缘数据面与控制面。它原生支持 HTTP/1.1、HTTP/2（`h2`/`h2c`）、gRPC（流式与 Trailers）、WebSocket、SSE、L4 TCP（含 `HostSNI` TLS 透传）与 L4 UDP，并在同一原生 Linux 可执行文件中内置完整控制面子命令（`control`、`registry`、`witness`、`recovery`、`update`）。
 
 ## 目录
 
@@ -170,14 +170,14 @@ flowchart LR
 
 ## 源码编译与容器构建
 
-Linux 编译与 CI 锁定 [K (`klang`) v0.6.0](https://github.com/kense-labs/klang/releases/tag/v0.6.0)（提交 `64a24db2dd6fc64986f5205272c460d676706bee`），依赖 OpenSSL 3.2+（提供 `EVP_KDF` Argon2id，如 Debian Trixie 或 Alpine 3.24）、SQLite 3、zlib 与 libyaml。
+Linux 编译与 CI 锁定 [K (`klang`) v0.8.3](https://github.com/kense-labs/klang/releases/tag/v0.8.3)（提交 `05ef8cc1640684cf011a793d7e840e8e8816d4f9`），依赖 OpenSSL 3.2+（提供 `EVP_KDF` Argon2id，如 Debian Trixie 或 Alpine 3.24）、SQLite 3、zlib 与 libyaml。
 
 ```sh
-# 1. 本地构建锁定的 K v0.6.0 编译器（或通过 K=/path/to/k 指定已有编译器）
-git clone --depth 1 --branch v0.6.0 https://github.com/kense-labs/klang.git .tools/klang-0.6.0
-test "$(git -C .tools/klang-0.6.0 rev-parse HEAD)" = 64a24db2dd6fc64986f5205272c460d676706bee
-cmake -S .tools/klang-0.6.0 -B .tools/klang-0.6.0/build -DCMAKE_BUILD_TYPE=Release
-cmake --build .tools/klang-0.6.0/build --parallel "$(nproc)"
+# 1. 本地构建锁定的 K v0.8.3 编译器（或通过 K=/path/to/k 指定已有编译器）
+git clone --depth 1 --branch v0.8.3 https://github.com/kense-labs/klang.git .tools/klang-0.8.3
+test "$(git -C .tools/klang-0.8.3 rev-parse HEAD)" = 05ef8cc1640684cf011a793d7e840e8e8816d4f9
+cmake -S .tools/klang-0.8.3 -B .tools/klang-0.8.3/build -DCMAKE_BUILD_TYPE=Release
+cmake --build .tools/klang-0.8.3/build --parallel "$(nproc)"
 
 # 2. 编译 kfik
 make build-release   # 生成可移植 -O3 二进制 build/kfik

@@ -15,7 +15,7 @@
 
 ---
 
-`kfik` is a single-binary, pure-K (`klang v0.6.0`) edge data plane and control plane engineered with Domain-Driven Design (DDD) boundaries. It terminates and proxies HTTP/1.1, HTTP/2 (`h2`/`h2c`), gRPC (streaming & trailers), WebSocket, SSE, L4 TCP (with `HostSNI` TLS passthrough), and L4 UDP, while bundling the integrated control plane (`control`, `registry`, `witness`, `recovery`, `update`) in the same native Linux executable.
+`kfik` is a single-binary, pure-K (`klang v0.8.3`) edge data plane and control plane engineered with Domain-Driven Design (DDD) boundaries. It terminates and proxies HTTP/1.1, HTTP/2 (`h2`/`h2c`), gRPC (streaming & trailers), WebSocket, SSE, L4 TCP (with `HostSNI` TLS passthrough), and L4 UDP, while bundling the integrated control plane (`control`, `registry`, `witness`, `recovery`, `update`) in the same native Linux executable.
 
 ## Table of Contents
 
@@ -170,14 +170,14 @@ Evidence: [`extended-metrics-soak.json`](reports/linux-20261214/tunnels/matrix10
 
 ## Build from Source & Containers
 
-Linux builds and CI pin [K (`klang`) v0.6.0](https://github.com/kense-labs/klang/releases/tag/v0.6.0) at commit `64a24db2dd6fc64986f5205272c460d676706bee` and require OpenSSL 3.2+ (`EVP_KDF` Argon2id; e.g., Debian Trixie or Alpine 3.24), SQLite 3, zlib, and libyaml.
+Linux builds and CI pin [K (`klang`) v0.8.3](https://github.com/kense-labs/klang/releases/tag/v0.8.3) at commit `05ef8cc1640684cf011a793d7e840e8e8816d4f9` and require OpenSSL 3.2+ (`EVP_KDF` Argon2id; e.g., Debian Trixie or Alpine 3.24), SQLite 3, zlib, and libyaml.
 
 ```sh
-# 1. Build the pinned K v0.6.0 compiler (or pass K=/path/to/k)
-git clone --depth 1 --branch v0.6.0 https://github.com/kense-labs/klang.git .tools/klang-0.6.0
-test "$(git -C .tools/klang-0.6.0 rev-parse HEAD)" = 64a24db2dd6fc64986f5205272c460d676706bee
-cmake -S .tools/klang-0.6.0 -B .tools/klang-0.6.0/build -DCMAKE_BUILD_TYPE=Release
-cmake --build .tools/klang-0.6.0/build --parallel "$(nproc)"
+# 1. Build the pinned K v0.8.3 compiler (or pass K=/path/to/k)
+git clone --depth 1 --branch v0.8.3 https://github.com/kense-labs/klang.git .tools/klang-0.8.3
+test "$(git -C .tools/klang-0.8.3 rev-parse HEAD)" = 05ef8cc1640684cf011a793d7e840e8e8816d4f9
+cmake -S .tools/klang-0.8.3 -B .tools/klang-0.8.3/build -DCMAKE_BUILD_TYPE=Release
+cmake --build .tools/klang-0.8.3/build --parallel "$(nproc)"
 
 # 2. Build kfik
 make build-release   # Portable -O3 binary at build/kfik

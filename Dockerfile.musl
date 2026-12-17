@@ -4,12 +4,12 @@ FROM ${ALPINE_BASE} AS klang-builder
 RUN apk add --no-cache build-base linux-headers cmake git pkgconf ca-certificates \
     openssl-dev openssl-libs-static sqlite-dev sqlite-static zlib-dev zlib-static \
     yaml-dev yaml-static
-ARG KLANG_REF=64a24db2dd6fc64986f5205272c460d676706bee
+ARG KLANG_REF=05ef8cc1640684cf011a793d7e840e8e8816d4f9
 RUN git init /opt/klang-src \
     && git -C /opt/klang-src fetch --depth 1 https://github.com/kense-labs/klang.git "$KLANG_REF" \
     && git -C /opt/klang-src checkout --detach FETCH_HEAD \
     && test "$(git -C /opt/klang-src rev-parse HEAD)" = "$KLANG_REF" \
-    && cmake -S /opt/klang-src -B /opt/klang-src/build -DCMAKE_BUILD_TYPE=Release \
+    && cmake -S /opt/klang-src -B /opt/klang-src/build -DCMAKE_BUILD_TYPE=Release -DK_VERSION=v0.8.3 \
     && cmake --build /opt/klang-src/build --parallel 4
 RUN mkdir -p /opt/static \
     && printf '%s\n' '#!/bin/sh' 'exec /usr/bin/gcc -static "$@"' > /opt/static/gcc \

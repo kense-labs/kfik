@@ -61,14 +61,14 @@ jobs:
           - platform: linux-arm64
             runner: ubuntu-24.04-arm
     env:
-      KLANG_REVISION: 64a24db2dd6fc64986f5205272c460d676706bee
+      KLANG_REVISION: 05ef8cc1640684cf011a793d7e840e8e8816d4f9
     steps:
       - uses: actions/checkout@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build pinned K v0.6.0 Debian Trixie toolchain image
+      - name: Build pinned K v0.8.3 Debian Trixie toolchain image
         uses: docker/build-push-action@v6
         with:
           context: .

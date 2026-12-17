@@ -1741,8 +1741,9 @@ fn serve_h2_connection_ep(
     var decoder = HpackDynTable { .. };
     var request = HttpMessage { .. };
     var response = HttpMessage { .. };
+    var grpc_origin_decoder = HpackDynTable { .. };
     return h2_serve_with_scratch(client, pre_read, send_initial_settings, cfg, balancer, mw_state, pa,
-        spool, stats, up_pool, ep_name, decoder, request, response, upgraded_req, resume_from, park_state);
+        spool, stats, up_pool, ep_name, decoder, grpc_origin_decoder, request, response, upgraded_req, resume_from, park_state);
 }
 
 // A worker retains the immutable Huffman tree. h2_conn_init resets every
@@ -1751,7 +1752,7 @@ fn h2_serve_with_scratch(
     client: Transport, pre_read: const u8[:], send_initial_settings: bool, cfg: GatewayConfig&,
     balancer: BalancerPool&, mw_state: MiddlewareState&, pa: PlatformAdmission&,
     spool: UsageSpool&, stats: GatewayRuntimeStats&, up_pool: UpstreamPool&, ep_name: const u8[:],
-    decoder: HpackDynTable&, request: HttpMessage&, response: HttpMessage&,
+    decoder: HpackDynTable&, grpc_origin_decoder: HpackDynTable&, request: HttpMessage&, response: HttpMessage&,
     upgraded_req: HttpMessage? = null,
     resume_from: const u8[:] = "",
     park_state: H2Park? = null,
@@ -1781,7 +1782,6 @@ fn h2_serve_with_scratch(
     var request_headers = slot_pool<H2RequestHeader> { .. };
     var state = H2ConnState { request_bytes: request_bytes, request_headers: request_headers, .. };
     h2_conn_init(state, decoder);
-    var grpc_origin_decoder = HpackDynTable { .. };
     var direct_grpc = H2DirectGrpc { decoder: grpc_origin_decoder, .. };
     direct_grpc.enabled = park_state != null && !other_conns && inbox_reader > 0;
     var conn = H2Connection { state: state, decoder: decoder, scheduler: park_state != null,

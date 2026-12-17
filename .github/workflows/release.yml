@@ -94,7 +94,7 @@ jobs:
             cache_scope: klang-musl-linux-arm64
             is_musl: true
     env:
-      KLANG_REVISION: 64a24db2dd6fc64986f5205272c460d676706bee
+      KLANG_REVISION: 05ef8cc1640684cf011a793d7e840e8e8816d4f9
     steps:
       - uses: actions/checkout@v4
 
@@ -104,7 +104,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build release binary inside pinned K v0.6.0 container
+      - name: Build release binary inside pinned K v0.8.3 container
         uses: docker/build-push-action@v6
         with:
           context: .
