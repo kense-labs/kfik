@@ -1,0 +1,3 @@
+workspace { members = ["cmd/pod"] }
+
+toolchain { version = ">=0.8.3" }

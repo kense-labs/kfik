@@ -26,7 +26,7 @@ class Origin(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_GET(self):
-        if self.path == "/plain":
+        if self.path in ("/plain", "/route-probe"):
             self.send_response(200)
             self.send_header("Content-Length", "5")
             self.end_headers()
@@ -194,6 +194,16 @@ services "origin" {{ load_balancer {{ servers = [{{ url = "http://127.0.0.1:{ori
             response.close()
             client.close()
             assert origin.closed_streams.get(timeout=2) == "/stream/19"
+            # Existing streams must finish under their original route even
+            # after this listener has stopped admitting new stream requests.
+            acl.write_text(acl.read_text().replace("PathPrefix(`/`)", "Path(`/plain`)"))
+            gateway.send_signal(signal.SIGHUP)
+            def changed():
+                with closing(http_connection(port, tls)) as client:
+                    client.request("GET", "/route-probe")
+                    with client.getresponse() as pending:
+                        return pending.status == 404
+            wait_for(changed, "new route was not installed")
             origin.release.set()
             assert read_chunk(reader) == LAST and read_chunk(reader) == b""
             assert read_headers(reader)[b"content-length"] == b"5" and reader.read(5) == b"plain"
@@ -203,8 +213,11 @@ services "origin" {{ load_balancer {{ servers = [{{ url = "http://127.0.0.1:{ori
                 same_socket = client.sock
                 next_response = client.getresponse()
                 assert next_response.read() == b"plain" and client.sock is same_socket
-            print(f"PASS {label} cancels a disconnected stream and preserves chunked framing and pipelined requests")
+            print(f"PASS {label} cancels a disconnected stream and preserves transfers across reload, chunked framing and pipelined requests")
 
+            write_acl()
+            gateway.send_signal(signal.SIGHUP)
+            wait_for(lambda: not changed(), "stream route was not restored")
             origin.release.clear()
             start_stream("/stream/retired")
             port = free_port(socket.SOCK_STREAM)

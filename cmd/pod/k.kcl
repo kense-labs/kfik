@@ -1,0 +1,12 @@
+package { name = "kfik_pod" version = "0.1.0" }
+dependencies {
+    kgateway = { path = "../.." }
+    kboot = { path = "../../../kboot/packages/kboot" }
+    kboot_mesh = { path = "../../../kboot/packages/kboot-mesh" }
+    kboot_http = { path = "../../../kboot/packages/kboot-http" }
+    kboot_auth = { path = "../../../kboot/packages/kboot-auth" }
+}
+build { entry = "main.k" output = "build" }
+test { directory = "src/domain" }
+
+toolchain { version = ">=0.8.3" }

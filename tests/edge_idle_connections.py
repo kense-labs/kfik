@@ -62,8 +62,10 @@ def verify(binary):
         web, https, limited, shifted = sorted(ports)
         config = root / "gateway.acl"
 
-        def write_config(web_port):
+        def write_config(web_port,enabled=False):
+            route='routers "added" { rule = "Path(`/added`)" service = "upstream" }' if enabled else ""
             config.write_text(f'''
+{route}
 entrypoints "web" {{ address = "127.0.0.1:{web_port}" }}
 entrypoints "https" {{
   address = "127.0.0.1:{https}"
@@ -142,6 +144,23 @@ services "upstream" {{ load_balancer {{ servers = [{{ url = "http://127.0.0.1:{u
             keep_alive.close()
             wait_for(lambda: health(limited), "a closed keep-alive kept its max_connections slot")
             print("PASS parked sockets and established keep-alives hold and release max_connections slots")
+
+            def status(client):
+                sock=client.sock
+                client.request("GET", "/added")
+                response=client.getresponse()
+                response.read()
+                assert client.sock is sock and sock is not None
+                return response.status
+
+            persistent=held_web+held_tls
+            assert all(status(c)==404 for c in persistent)
+            for enabled,expected in [(True,204),(False,404)]:
+                write_config(web,enabled)
+                gateway.send_signal(signal.SIGHUP)
+                for client in persistent:
+                    wait_for(lambda: status(client)==expected, "stale route on a reused HTTP/1 connection")
+            print("PASS route addition and removal on established HTTP and HTTPS keep-alives")
 
             write_config(shifted)
             gateway.send_signal(signal.SIGHUP)

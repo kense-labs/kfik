@@ -1,6 +1,27 @@
 namespace kgateway;
 
 import std;
+import time;
+
+// Gateway timestamps use Unix microseconds. Keep the strict T separator
+// and seconds 00..59, then truncate fractional digits beyond microseconds.
+fn parse_rfc3339(text: const u8[:], out_us: i64&) -> bool {
+    if text.len < 20 || (text[10] != 'T' && text[10] != 't') || text[17] > '5' { return false; }
+    var seconds: i64 = 0;
+    if !time::parse_rfc3339(text,seconds) { return false; }
+    var micros: i64 = 0;
+    if text[19] == '.' {
+        var scale: i64 = 100000;
+        var i: i64 = 20;
+        while i < text.len && scale > 0 && text[i] >= '0' && text[i] <= '9' {
+            micros += (text[i]-'0') * scale;
+            scale /= 10;
+            i++;
+        }
+    }
+    out_us = seconds*1000000 + micros;
+    return true;
+}
 
 let HEX_LOWER: const u8[:] = "0123456789abcdef";
 let B64_STD: const u8[:] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
