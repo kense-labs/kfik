@@ -15,7 +15,7 @@
 
 ---
 
-`kfik` is a single-binary, pure-K (`klang v0.9.0+8365a60`) edge data plane and control plane engineered with Domain-Driven Design (DDD) boundaries and compiler-native formal verification (`k verify`). It terminates and proxies HTTP/1.1, HTTP/2 (`h2`/`h2c`), gRPC (streaming & trailers), WebSocket, SSE, L4 TCP (with `HostSNI` TLS passthrough), and L4 UDP, while bundling the integrated control plane (`control`, `registry`, `witness`, `recovery`, `update`) in the same native Linux executable.
+`kfik` is a single-binary, pure-K (`klang v0.9.1+708db40`) edge data plane and control plane engineered with Domain-Driven Design (DDD) boundaries and triple-engine formal verification (`k verify --cross-check` + live CBMC 6.6.0 + Z3/mutation proofs). It terminates and proxies HTTP/1.1, HTTP/2 (`h2`/`h2c`), gRPC (streaming & trailers), WebSocket, SSE, L4 TCP (with `HostSNI` TLS passthrough), and L4 UDP, while bundling the integrated control plane (`control`, `registry`, `witness`, `recovery`, `update`) in the same native Linux executable.
 
 ## Table of Contents
 
@@ -54,7 +54,7 @@ kfik --version
 Or run via the multi-architecture OCI image:
 
 ```sh
-docker run --rm ghcr.io/kense-labs/kfik:1.3.0 --version
+docker run --rm ghcr.io/kense-labs/kfik:1.4.0 --version
 ```
 
 Release archives (`linux-x86_64`, `linux-arm64`, `linux-x86_64-musl`, `linux-arm64-musl`) and `SHA256SUMS` are published on [GitHub Releases](https://github.com/kense-labs/kfik/releases).
@@ -162,6 +162,7 @@ Evidence: [`extended-metrics-soak.json`](reports/linux-20261214/tunnels/matrix10
 | 1,200 s (20 min) lab soak (`klang v0.8.5+7befd14` `-O3 --lto`, `c=64`, `envelope_status = "lab-soak"`) | **231,874,303** requests (**193,228 rps**, P99 **2.03 ms**, **0** errors), **-1,832 KiB** RSS drift (`post_idle_rss = 9.5 MiB`), **0** FD leak (`c=1,024` **153,886 rps** / **18.59 ms** P99, +52.6% / -45.1%; **12/12 median throughput & 12/12 median P99 lead** vs Traefik 3.7.19, 32/36 dual wins) |
 | 1,800 s (30 min) lab soak (`klang v0.8.5+7befd14` V21–V24, 106 formal proofs, `c=64`, `envelope_status = "lab-soak"`) | **323,428,493** requests (**179,682 rps**, P99 **1.92 ms**, **0** errors), **0.0 KiB** RSS drift (`post_idle_rss = 11.6 MiB`, 365 samples), **0** FD leak (`post_idle_fds = 607`), cold start P50 **6.14 ms**; **34/36** dual wins vs Traefik 3.7.19 (11/12 3/3 sweeps, 12/12 throughput lead 1.10×–2.38×, 0 errors) |
 | 2,700 s (45 min) lab soak (`klang v0.9.0+8365a60` V24, 156 formal proofs, `c=64`, `envelope_status = "lab-soak"`) | **254,393,121** requests (**94,220 rps**, P99 **4.82 ms**, **0** errors), **-652.0 KiB** RSS drift (`post_idle_rss = 11.7 MiB`, 547 samples), **0** FD leak (`post_idle_fds = 97`), cold start P50 **6.15 ms**, `c=256/512/1024` **168.6k / 158.8k / 120.5k rps** (0 errors); **`all_lead=True`** (**12/12 median throughput 1.54×–2.62× & 12/12 median P99 lead**, 33/36 dual wins vs Traefik 3.7.19, 0 errors) |
+| `v1.4.0` (`klang v0.9.1+708db40`, 204 formal proofs + 218 live CBMC 6.6.0 assertions, 34 live E2E suites) | **60 s soak**: **14,041,593** reqs (**234,025 rps**, P99 **1.81 ms**, **0** errors, **0.0 KiB** RSS drift); `c=64/256/512/1024` **191.2k / 238.9k / 222.0k / 189.7k rps** (0 errors, 14–19.4 MiB RSS); **12-protocol showdown vs Traefik 3.7.19**: **12/12 throughput wins** (1.09×–2.80×: `http1-small` **209.4k** 2.35×, `https-http2` **170.4k** 2.80×, `openai-stream` **181.6k** 2.46×, `websocket64` **678.0k** 1.25×, `tcp256` **670.7k** 1.12×, `udp64` **613.7k** 1.28×), **11/12 3/3 dual-win sweeps** (33/36 rounds, P99 **-21.6% to -43.0%**), **16.6–33.4 MiB RSS** (4×–8× lower than Traefik), 0 errors |
 
 ## Kense MaaS & Control Plane
 
@@ -174,14 +175,14 @@ Evidence: [`extended-metrics-soak.json`](reports/linux-20261214/tunnels/matrix10
 
 ## Build from Source & Containers
 
-Linux builds and CI pin [K (`klang`) v0.9.0](https://github.com/kense-labs/klang) at commit `8365a606736561cb3c177ac435d508b4cc4114f4` (V1–V24 native `k verify` & 188-module stdlib) and require OpenSSL 3.2+ (`EVP_KDF` Argon2id; e.g., Debian Trixie or Alpine 3.24), SQLite 3, zlib, and libyaml.
+Linux builds and CI pin [K (`klang`) v0.9.1](https://github.com/kense-labs/klang) at commit `708db40924734aa23f8a1e3bc5883991fbb9a800` (S-036 symbolic modulo prover + Linux OpenSSL `SIGPIPE` fix) and require OpenSSL 3.2+ (`EVP_KDF` Argon2id; e.g., Debian Trixie or Alpine 3.24), SQLite 3, zlib, and libyaml.
 
 ```sh
 # 1. Build the pinned K compiler (or pass K=/path/to/k)
 git init .tools/klang-latest
-git -C .tools/klang-latest fetch --depth 1 https://github.com/kense-labs/klang.git 8365a606736561cb3c177ac435d508b4cc4114f4
+git -C .tools/klang-latest fetch --depth 1 https://github.com/kense-labs/klang.git 708db40924734aa23f8a1e3bc5883991fbb9a800
 git -C .tools/klang-latest checkout --detach FETCH_HEAD
-cmake -S .tools/klang-latest -B .tools/klang-latest/build -DCMAKE_BUILD_TYPE=Release -DK_VERSION=v0.9.0
+cmake -S .tools/klang-latest -B .tools/klang-latest/build -DCMAKE_BUILD_TYPE=Release -DK_VERSION=v0.9.1
 cmake --build .tools/klang-latest/build --parallel "$(nproc)"
 
 # 2. Build kfik
@@ -199,20 +200,20 @@ docker build -f Dockerfile.debian -t kfik:debian .   # Debian Trixie glibc image
 ## Testing & Formal Verification
 
 ```sh
-make verify-native                                  # 74 native K `k verify --cross-check` contracts / 148 obligations (builtin+Z3 + freeze + offline proof-cert + claims)
-make emit-bmc                                       # Emit & C11 syntax-check 68-fn CBMC harness (verification/kfik_bmc.c)
+make verify-native                                  # 102 native K `k verify --cross-check` contracts / 204 obligations (builtin+Z3 + freeze + offline proof-cert + claims)
+make cbmc-verify                                    # Live CBMC 6.6.0 C11 bounded model checking (0 of 218 assertions failed, --unwind 17 --unwinding-assertions)
 make bce-test                                       # Verify hot-path // bce:elide bounds-check elision annotations (-O3 --lto)
-make formal                                         # 80 Z3 proofs + 80 mutation checks
+make formal                                         # 100 Z3 proofs + 100 mutation checks
 python3 -B scripts/prove-wire.py                    # 2 wire Z3 proofs + 2 mutation checks
 make test                                           # 16 K unit suites + Python & Enterprise GA gates
-make e2e                                            # 29 live E2E suites (incl. 21-stage parity, TLS SNI, H2 coalescing, resilience/RL, control-plane budgets & high-concurrency)
+make e2e                                            # 34 live E2E suites (incl. H2 CVE abuse/GOAWAY, WS framing, OpenAI SSE metering/KV, SIGHUP reload, HTTP/1 security & 21-stage parity)
 bash scripts/test-install.sh                        # Linux installer verification
 python3 -B scripts/check-enterprise-ga-status.py    # Release & maturity gate verifier
 ```
 
 ## Maturity & Open Gates
 
-Current release `v1.3.0` carries maturity status **`production-candidate`** ([`release.json`](release.json) · [Enterprise GA Checklist](docs/ops/enterprise-ga-checklist.md)). All K-side engineering, formal proof, dual-architecture CI, and 12/12 performance gates are satisfied. Three external operational gates remain explicitly open before declaring Enterprise GA:
+Current release `v1.4.0` carries maturity status **`production-candidate`** ([`release.json`](release.json) · [Enterprise GA Checklist](docs/ops/enterprise-ga-checklist.md)). All K-side engineering, formal proof, dual-architecture CI, and 12/12 performance gates are satisfied. Three external operational gates remain explicitly open before declaring Enterprise GA:
 
 1. `published-long-soak` — External 24h+ production-like soak report.
 2. `independent-security-review` — Third-party security audit sign-off.

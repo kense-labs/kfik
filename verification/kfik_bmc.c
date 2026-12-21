@@ -91,6 +91,33 @@ static bool k_bmc_fn_71(int64_t active_socks, int64_t threshold);
 static bool k_bmc_fn_72(int64_t count, int64_t threshold);
 static bool k_bmc_fn_73(int64_t count, int64_t max_hdrs);
 static bool k_bmc_fn_74(int64_t server_count, bool has_custom_health, bool worker_dirty);
+static bool k_bmc_fn_75(int64_t flen);
+static bool k_bmc_fn_76(int64_t cont_count, int64_t max_cont);
+static bool k_bmc_fn_77(int64_t rst_count, int64_t max_rst);
+static bool k_bmc_fn_78(int64_t cur_bytes, int64_t add_bytes, int64_t max_bytes);
+static bool k_bmc_fn_79(int64_t stream_id, int64_t last_stream_id, bool goaway_sent);
+static int64_t k_bmc_fn_80(int64_t prefix_bits);
+static int64_t k_bmc_fn_81(int64_t head, int64_t offset, int64_t cap);
+static bool k_bmc_fn_82(int64_t opcode, int64_t payload_len);
+static bool k_bmc_fn_83(int64_t code);
+static int64_t k_bmc_fn_84(int64_t payload_len, bool masked);
+static int64_t k_bmc_fn_86(int64_t idx);
+static int64_t k_bmc_fn_87(int64_t prompt_toks, int64_t comp_toks);
+static int64_t k_bmc_fn_88(int64_t reserved, int64_t actual);
+static int64_t k_bmc_fn_89(int64_t key_hash, int64_t n_backends);
+static bool k_bmc_fn_90(int64_t cur_bytes, int64_t chunk_len, int64_t max_buf);
+static int64_t k_bmc_fn_91(int64_t wait_sec);
+static bool k_bmc_fn_92(bool healthy, int64_t ok_streak, int64_t fail_streak, int64_t rise, int64_t fall);
+static int64_t k_bmc_fn_93(int64_t cur_gen);
+static int64_t k_bmc_fn_94(int64_t now_ns, int64_t grace_ms);
+static int64_t k_bmc_fn_95(int64_t ticket, int64_t total_weight);
+static int64_t k_bmc_fn_96(int64_t slot, int64_t w0, int64_t w1);
+static bool k_bmc_fn_97(int64_t cur_seq, int64_t next_seq);
+static bool k_bmc_fn_98(int64_t now_us, int64_t last_sync_us, int64_t max_age_us);
+static bool k_bmc_fn_99(int64_t cur_bytes, int64_t add_bytes, int64_t max_bytes);
+static bool k_bmc_fn_100(int64_t uri_len, int64_t max_uri);
+static bool k_bmc_fn_101(int64_t body_len, int64_t max_body);
+static bool k_bmc_fn_102(int64_t served, int64_t max_reqs);
 
 static k_bmc_st_0 k_bmc_fn_0(k_bmc_st_0 w, int64_t n) {
     (void)w;
@@ -799,6 +826,268 @@ static bool k_bmc_fn_74(int64_t server_count, bool has_custom_health, bool worke
     return result;
 }
 
+static bool k_bmc_fn_75(int64_t flen) {
+    (void)flen;
+    bool result = ((flen <= 16384LL) && ((flen % 6LL) == 0LL));
+    return result;
+}
+
+static bool k_bmc_fn_76(int64_t cont_count, int64_t max_cont) {
+    (void)cont_count;
+    (void)max_cont;
+    bool result = ((0LL <= cont_count) && (cont_count < max_cont));
+    return result;
+}
+
+static bool k_bmc_fn_77(int64_t rst_count, int64_t max_rst) {
+    (void)rst_count;
+    (void)max_rst;
+    bool result = ((0LL <= rst_count) && (rst_count < max_rst));
+    return result;
+}
+
+static bool k_bmc_fn_78(int64_t cur_bytes, int64_t add_bytes, int64_t max_bytes) {
+    (void)cur_bytes;
+    (void)add_bytes;
+    (void)max_bytes;
+    bool result = ((cur_bytes + add_bytes) <= max_bytes);
+    return result;
+}
+
+static bool k_bmc_fn_79(int64_t stream_id, int64_t last_stream_id, bool goaway_sent) {
+    (void)stream_id;
+    (void)last_stream_id;
+    (void)goaway_sent;
+    bool result = ((!goaway_sent) || (stream_id <= last_stream_id));
+    return result;
+}
+
+static int64_t k_bmc_fn_80(int64_t prefix_bits) {
+    (void)prefix_bits;
+    if ((bool)((prefix_bits == 1LL))) {
+        int64_t result = 1LL;
+        return result;
+    }
+    if ((bool)((prefix_bits == 2LL))) {
+        int64_t result = 3LL;
+        return result;
+    }
+    if ((bool)((prefix_bits == 3LL))) {
+        int64_t result = 7LL;
+        return result;
+    }
+    if ((bool)((prefix_bits == 4LL))) {
+        int64_t result = 15LL;
+        return result;
+    }
+    if ((bool)((prefix_bits == 5LL))) {
+        int64_t result = 31LL;
+        return result;
+    }
+    if ((bool)((prefix_bits == 6LL))) {
+        int64_t result = 63LL;
+        return result;
+    }
+    if ((bool)((prefix_bits == 7LL))) {
+        int64_t result = 127LL;
+        return result;
+    }
+    int64_t result = 255LL;
+    return result;
+}
+
+static int64_t k_bmc_fn_81(int64_t head, int64_t offset, int64_t cap) {
+    (void)head;
+    (void)offset;
+    (void)cap;
+    int64_t result = ((head + offset) % cap);
+    return result;
+}
+
+static bool k_bmc_fn_82(int64_t opcode, int64_t payload_len) {
+    (void)opcode;
+    (void)payload_len;
+    if ((bool)((payload_len < 0LL))) {
+        bool result = false;
+        return result;
+    }
+    bool result = ((opcode < 8LL) || (payload_len <= 125LL));
+    return result;
+}
+
+static bool k_bmc_fn_83(int64_t code) {
+    (void)code;
+    if ((bool)(((1000LL <= code) && (code <= 1003LL)))) {
+        bool result = true;
+        return result;
+    }
+    if ((bool)(((1007LL <= code) && (code <= 1011LL)))) {
+        bool result = true;
+        return result;
+    }
+    bool result = ((3000LL <= code) && (code <= 4999LL));
+    return result;
+}
+
+static int64_t k_bmc_fn_84(int64_t payload_len, bool masked) {
+    (void)payload_len;
+    (void)masked;
+    int64_t base = ((payload_len <= 125LL) ? 2LL : ((payload_len <= 65535LL) ? 4LL : 10LL));
+    int64_t result = (masked ? (base + 4LL) : base);
+    return result;
+}
+
+static int64_t k_bmc_fn_86(int64_t idx) {
+    (void)idx;
+    int64_t result = (idx % 4LL);
+    return result;
+}
+
+static int64_t k_bmc_fn_87(int64_t prompt_toks, int64_t comp_toks) {
+    (void)prompt_toks;
+    (void)comp_toks;
+    int64_t result = (prompt_toks + comp_toks);
+    return result;
+}
+
+static int64_t k_bmc_fn_88(int64_t reserved, int64_t actual) {
+    (void)reserved;
+    (void)actual;
+    int64_t result = (actual - reserved);
+    return result;
+}
+
+static int64_t k_bmc_fn_89(int64_t key_hash, int64_t n_backends) {
+    (void)key_hash;
+    (void)n_backends;
+    int64_t result = (key_hash % n_backends);
+    return result;
+}
+
+static bool k_bmc_fn_90(int64_t cur_bytes, int64_t chunk_len, int64_t max_buf) {
+    (void)cur_bytes;
+    (void)chunk_len;
+    (void)max_buf;
+    bool result = ((cur_bytes + chunk_len) <= max_buf);
+    return result;
+}
+
+static int64_t k_bmc_fn_91(int64_t wait_sec) {
+    (void)wait_sec;
+    if ((bool)((wait_sec < 1LL))) {
+        int64_t result = 1LL;
+        return result;
+    }
+    if ((bool)((wait_sec > 3600LL))) {
+        int64_t result = 3600LL;
+        return result;
+    }
+    int64_t result = wait_sec;
+    return result;
+}
+
+static bool k_bmc_fn_92(bool healthy, int64_t ok_streak, int64_t fail_streak, int64_t rise, int64_t fall) {
+    (void)healthy;
+    (void)ok_streak;
+    (void)fail_streak;
+    (void)rise;
+    (void)fall;
+    if ((bool)(healthy)) {
+        bool result = (!((fall > 0LL) && (fail_streak >= fall)));
+        return result;
+    }
+    bool result = ((rise > 0LL) && (ok_streak >= rise));
+    return result;
+}
+
+static int64_t k_bmc_fn_93(int64_t cur_gen) {
+    (void)cur_gen;
+    int64_t result = (cur_gen + 1LL);
+    return result;
+}
+
+static int64_t k_bmc_fn_94(int64_t now_ns, int64_t grace_ms) {
+    (void)now_ns;
+    (void)grace_ms;
+    int64_t result = (now_ns + (grace_ms * 1000000LL));
+    return result;
+}
+
+static int64_t k_bmc_fn_95(int64_t ticket, int64_t total_weight) {
+    (void)ticket;
+    (void)total_weight;
+    int64_t result = (ticket % total_weight);
+    return result;
+}
+
+static int64_t k_bmc_fn_96(int64_t slot, int64_t w0, int64_t w1) {
+    (void)slot;
+    (void)w0;
+    (void)w1;
+    if ((bool)((slot < w0))) {
+        int64_t result = 0LL;
+        return result;
+    }
+    int64_t result = 1LL;
+    return result;
+}
+
+static bool k_bmc_fn_97(int64_t cur_seq, int64_t next_seq) {
+    (void)cur_seq;
+    (void)next_seq;
+    bool result = (next_seq == (cur_seq + 1LL));
+    return result;
+}
+
+static bool k_bmc_fn_98(int64_t now_us, int64_t last_sync_us, int64_t max_age_us) {
+    (void)now_us;
+    (void)last_sync_us;
+    (void)max_age_us;
+    if ((bool)((max_age_us == 0LL))) {
+        bool result = true;
+        return result;
+    }
+    bool result = ((now_us >= last_sync_us) && ((now_us - last_sync_us) <= max_age_us));
+    return result;
+}
+
+static bool k_bmc_fn_99(int64_t cur_bytes, int64_t add_bytes, int64_t max_bytes) {
+    (void)cur_bytes;
+    (void)add_bytes;
+    (void)max_bytes;
+    bool result = ((cur_bytes + add_bytes) <= max_bytes);
+    return result;
+}
+
+static bool k_bmc_fn_100(int64_t uri_len, int64_t max_uri) {
+    (void)uri_len;
+    (void)max_uri;
+    bool result = ((1LL <= uri_len) && (uri_len <= max_uri));
+    return result;
+}
+
+static bool k_bmc_fn_101(int64_t body_len, int64_t max_body) {
+    (void)body_len;
+    (void)max_body;
+    if ((bool)((max_body <= 0LL))) {
+        bool result = true;
+        return result;
+    }
+    bool result = ((0LL <= body_len) && (body_len <= max_body));
+    return result;
+}
+
+static bool k_bmc_fn_102(int64_t served, int64_t max_reqs) {
+    (void)served;
+    (void)max_reqs;
+    if ((bool)((max_reqs <= 0LL))) {
+        bool result = true;
+        return result;
+    }
+    bool result = ((0LL <= served) && (served < max_reqs));
+    return result;
+}
+
 static int k_bmc_harness_0(void) { /* fn kgateway::h2_window_consume */
     k_bmc_st_0 w;
     w.avail = nondet_int64_t();
@@ -1494,6 +1783,271 @@ static int k_bmc_harness_67(void) { /* fn kgateway::edge_balancer_fast_skip_safe
     return 0;
 }
 
+static int k_bmc_harness_68(void) { /* fn kgateway::h2_settings_frame_len_valid */
+    int64_t flen = nondet_int64_t();
+    __CPROVER_assume(((0LL <= flen) && (flen <= 16777215LL)));
+    bool result = k_bmc_fn_75(flen);
+    __CPROVER_assert((result == ((flen <= 16384LL) && ((flen % 6LL) == 0LL))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_69(void) { /* fn kgateway::h2_continuation_flood_ok */
+    int64_t cont_count = nondet_int64_t();
+    int64_t max_cont = nondet_int64_t();
+    bool result = k_bmc_fn_76(cont_count, max_cont);
+    __CPROVER_assert((result == ((0LL <= cont_count) && (cont_count < max_cont))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_70(void) { /* fn kgateway::h2_rst_stream_budget_ok */
+    int64_t rst_count = nondet_int64_t();
+    int64_t max_rst = nondet_int64_t();
+    bool result = k_bmc_fn_77(rst_count, max_rst);
+    __CPROVER_assert((result == ((0LL <= rst_count) && (rst_count < max_rst))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_71(void) { /* fn kgateway::h2_header_list_size_ok */
+    int64_t cur_bytes = nondet_int64_t();
+    int64_t add_bytes = nondet_int64_t();
+    int64_t max_bytes = nondet_int64_t();
+    __CPROVER_assume(((((((0LL <= cur_bytes) && (cur_bytes <= 1048576LL)) && (0LL <= add_bytes)) && (add_bytes <= 1048576LL)) && (1LL <= max_bytes)) && (max_bytes <= 1048576LL)));
+    bool result = k_bmc_fn_78(cur_bytes, add_bytes, max_bytes);
+    __CPROVER_assert((result == ((cur_bytes + add_bytes) <= max_bytes)), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_72(void) { /* fn kgateway::h2_goaway_stream_admissible */
+    int64_t stream_id = nondet_int64_t();
+    int64_t last_stream_id = nondet_int64_t();
+    bool goaway_sent = nondet_bool();
+    bool result = k_bmc_fn_79(stream_id, last_stream_id, goaway_sent);
+    __CPROVER_assert((result == ((!goaway_sent) || (stream_id <= last_stream_id))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_73(void) { /* fn kgateway::hpack_int_prefix_mask */
+    int64_t prefix_bits = nondet_int64_t();
+    __CPROVER_assume(((1LL <= prefix_bits) && (prefix_bits <= 8LL)));
+    int64_t result = k_bmc_fn_80(prefix_bits);
+    __CPROVER_assert(((1LL <= result) && (result <= 255LL)), "ensures bounded");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_74(void) { /* fn kgateway::hpack_ring_slot_index */
+    int64_t head = nondet_int64_t();
+    int64_t offset = nondet_int64_t();
+    int64_t cap = nondet_int64_t();
+    __CPROVER_assume(((((((0LL <= head) && (head < cap)) && (0LL <= offset)) && (offset < cap)) && (1LL <= cap)) && (cap <= 4096LL)));
+    int64_t result = k_bmc_fn_81(head, offset, cap);
+    __CPROVER_assert(((0LL <= result) && (result < cap)), "ensures in_bounds");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_75(void) { /* fn kgateway::ws_control_frame_len_valid */
+    int64_t opcode = nondet_int64_t();
+    int64_t payload_len = nondet_int64_t();
+    bool result = k_bmc_fn_82(opcode, payload_len);
+    __CPROVER_assert((result == ((payload_len >= 0LL) && ((opcode < 8LL) || (payload_len <= 125LL)))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_76(void) { /* fn kgateway::ws_close_code_valid */
+    int64_t code = nondet_int64_t();
+    bool result = k_bmc_fn_83(code);
+    __CPROVER_assert((result == ((((1000LL <= code) && (code <= 1003LL)) || ((1007LL <= code) && (code <= 1011LL))) || ((3000LL <= code) && (code <= 4999LL)))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_77(void) { /* fn kgateway::ws_frame_header_bytes */
+    int64_t payload_len = nondet_int64_t();
+    bool masked = nondet_bool();
+    __CPROVER_assume(((0LL <= payload_len) && (payload_len <= 1073741824LL)));
+    int64_t result = k_bmc_fn_84(payload_len, masked);
+    __CPROVER_assert(((2LL <= result) && (result <= 14LL)), "ensures bounded");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_78(void) { /* fn kgateway::ws_mask_key_offset */
+    int64_t idx = nondet_int64_t();
+    __CPROVER_assume(((0LL <= idx) && (idx <= 1073741824LL)));
+    int64_t result = k_bmc_fn_86(idx);
+    __CPROVER_assert(((0LL <= result) && (result < 4LL)), "ensures in_bounds");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_79(void) { /* fn kgateway::openai_total_tokens_checked */
+    int64_t prompt_toks = nondet_int64_t();
+    int64_t comp_toks = nondet_int64_t();
+    __CPROVER_assume(((((0LL <= prompt_toks) && (prompt_toks <= 1000000000LL)) && (0LL <= comp_toks)) && (comp_toks <= 1000000000LL)));
+    int64_t result = k_bmc_fn_87(prompt_toks, comp_toks);
+    __CPROVER_assert((((result == (prompt_toks + comp_toks)) && (result >= prompt_toks)) && (result >= comp_toks)), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_80(void) { /* fn kgateway::openai_tpm_settle_delta */
+    int64_t reserved = nondet_int64_t();
+    int64_t actual = nondet_int64_t();
+    __CPROVER_assume(((((0LL <= reserved) && (reserved <= 1000000000LL)) && (0LL <= actual)) && (actual <= 1000000000LL)));
+    int64_t result = k_bmc_fn_88(reserved, actual);
+    __CPROVER_assert((((result == (actual - reserved)) && ((-1000000000LL) <= result)) && (result <= 1000000000LL)), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_81(void) { /* fn kgateway::openai_kv_affinity_slot */
+    int64_t key_hash = nondet_int64_t();
+    int64_t n_backends = nondet_int64_t();
+    __CPROVER_assume(((((0LL <= key_hash) && (key_hash <= 1000000000000LL)) && (1LL <= n_backends)) && (n_backends <= 1024LL)));
+    int64_t result = k_bmc_fn_89(key_hash, n_backends);
+    __CPROVER_assert(((0LL <= result) && (result < n_backends)), "ensures in_bounds");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_82(void) { /* fn kgateway::openai_sse_chunk_within_cap */
+    int64_t cur_bytes = nondet_int64_t();
+    int64_t chunk_len = nondet_int64_t();
+    int64_t max_buf = nondet_int64_t();
+    __CPROVER_assume(((((((0LL <= cur_bytes) && (cur_bytes <= 16777216LL)) && (0LL <= chunk_len)) && (chunk_len <= 16777216LL)) && (1LL <= max_buf)) && (max_buf <= 16777216LL)));
+    bool result = k_bmc_fn_90(cur_bytes, chunk_len, max_buf);
+    __CPROVER_assert((result == ((cur_bytes + chunk_len) <= max_buf)), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_83(void) { /* fn kgateway::openai_retry_after_clamped */
+    int64_t wait_sec = nondet_int64_t();
+    __CPROVER_assume((((-1000000LL) <= wait_sec) && (wait_sec <= 10000000LL)));
+    int64_t result = k_bmc_fn_91(wait_sec);
+    __CPROVER_assert(((1LL <= result) && (result <= 3600LL)), "ensures bounded");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_84(void) { /* fn kgateway::health_hysteresis_next */
+    bool healthy = nondet_bool();
+    int64_t ok_streak = nondet_int64_t();
+    int64_t fail_streak = nondet_int64_t();
+    int64_t rise = nondet_int64_t();
+    int64_t fall = nondet_int64_t();
+    bool result = k_bmc_fn_92(healthy, ok_streak, fail_streak, rise, fall);
+    __CPROVER_assert((result == ((healthy && (!((fall > 0LL) && (fail_streak >= fall)))) || (((!healthy) && (rise > 0LL)) && (ok_streak >= rise)))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_85(void) { /* fn kgateway::reload_gen_advance */
+    int64_t cur_gen = nondet_int64_t();
+    __CPROVER_assume(((0LL <= cur_gen) && (cur_gen < 9007199254740991LL)));
+    int64_t result = k_bmc_fn_93(cur_gen);
+    __CPROVER_assert((((result == (cur_gen + 1LL)) && (result > cur_gen)) && (result <= 9007199254740991LL)), "ensures monotone");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_86(void) { /* fn kgateway::reload_drain_deadline_checked */
+    int64_t now_ns = nondet_int64_t();
+    int64_t grace_ms = nondet_int64_t();
+    __CPROVER_assume(((((0LL <= now_ns) && (now_ns <= 8000000000000000000LL)) && (0LL <= grace_ms)) && (grace_ms <= 600000LL)));
+    int64_t result = k_bmc_fn_94(now_ns, grace_ms);
+    __CPROVER_assert(((result == (now_ns + (grace_ms * 1000000LL))) && (result >= now_ns)), "ensures future");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_87(void) { /* fn kgateway::weighted_revision_slot */
+    int64_t ticket = nondet_int64_t();
+    int64_t total_weight = nondet_int64_t();
+    __CPROVER_assume(((((0LL <= ticket) && (ticket <= 1000000000000LL)) && (1LL <= total_weight)) && (total_weight <= 1000000LL)));
+    int64_t result = k_bmc_fn_95(ticket, total_weight);
+    __CPROVER_assert(((0LL <= result) && (result < total_weight)), "ensures in_bounds");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_88(void) { /* fn kgateway::weighted_revision_select_two */
+    int64_t slot = nondet_int64_t();
+    int64_t w0 = nondet_int64_t();
+    int64_t w1 = nondet_int64_t();
+    __CPROVER_assume((((((((0LL <= w0) && (w0 <= 1000000LL)) && (0LL <= w1)) && (w1 <= 1000000LL)) && ((w0 + w1) > 0LL)) && (0LL <= slot)) && (slot < (w0 + w1))));
+    int64_t result = k_bmc_fn_96(slot, w0, w1);
+    __CPROVER_assert((((slot < w0) && (result == 0LL)) || ((slot >= w0) && (result == 1LL))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_89(void) { /* fn kgateway::audit_chain_seq_next */
+    int64_t cur_seq = nondet_int64_t();
+    int64_t next_seq = nondet_int64_t();
+    __CPROVER_assume(((((0LL <= cur_seq) && (cur_seq < 9007199254740991LL)) && (0LL <= next_seq)) && (next_seq <= 9007199254740991LL)));
+    bool result = k_bmc_fn_97(cur_seq, next_seq);
+    __CPROVER_assert((result == (next_seq == (cur_seq + 1LL))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_90(void) { /* fn kgateway::revocation_freshness_ok */
+    int64_t now_us = nondet_int64_t();
+    int64_t last_sync_us = nondet_int64_t();
+    int64_t max_age_us = nondet_int64_t();
+    __CPROVER_assume(((((((0LL <= now_us) && (now_us <= 9000000000000000LL)) && (0LL <= last_sync_us)) && (last_sync_us <= 9000000000000000LL)) && (0LL <= max_age_us)) && (max_age_us <= 86400000000LL)));
+    bool result = k_bmc_fn_98(now_us, last_sync_us, max_age_us);
+    __CPROVER_assert((result == ((max_age_us == 0LL) || ((now_us >= last_sync_us) && ((now_us - last_sync_us) <= max_age_us)))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_91(void) { /* fn kgateway::http1_header_bytes_ok */
+    int64_t cur_bytes = nondet_int64_t();
+    int64_t add_bytes = nondet_int64_t();
+    int64_t max_bytes = nondet_int64_t();
+    __CPROVER_assume(((((((0LL <= cur_bytes) && (cur_bytes <= 1048576LL)) && (0LL <= add_bytes)) && (add_bytes <= 1048576LL)) && (1LL <= max_bytes)) && (max_bytes <= 1048576LL)));
+    bool result = k_bmc_fn_99(cur_bytes, add_bytes, max_bytes);
+    __CPROVER_assert((result == ((cur_bytes + add_bytes) <= max_bytes)), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_92(void) { /* fn kgateway::http1_uri_len_valid */
+    int64_t uri_len = nondet_int64_t();
+    int64_t max_uri = nondet_int64_t();
+    bool result = k_bmc_fn_100(uri_len, max_uri);
+    __CPROVER_assert((result == ((1LL <= uri_len) && (uri_len <= max_uri))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_93(void) { /* fn kgateway::http1_body_limit_ok */
+    int64_t body_len = nondet_int64_t();
+    int64_t max_body = nondet_int64_t();
+    bool result = k_bmc_fn_101(body_len, max_body);
+    __CPROVER_assert((result == ((max_body <= 0LL) || ((0LL <= body_len) && (body_len <= max_body)))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_94(void) { /* fn kgateway::http1_keepalive_requests_ok */
+    int64_t served = nondet_int64_t();
+    int64_t max_reqs = nondet_int64_t();
+    bool result = k_bmc_fn_102(served, max_reqs);
+    __CPROVER_assert((result == ((max_reqs <= 0LL) || ((0LL <= served) && (served < max_reqs)))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
 int main(void) {
     k_bmc_harness_0();
     k_bmc_harness_1();
@@ -1563,5 +2117,32 @@ int main(void) {
     k_bmc_harness_65();
     k_bmc_harness_66();
     k_bmc_harness_67();
+    k_bmc_harness_68();
+    k_bmc_harness_69();
+    k_bmc_harness_70();
+    k_bmc_harness_71();
+    k_bmc_harness_72();
+    k_bmc_harness_73();
+    k_bmc_harness_74();
+    k_bmc_harness_75();
+    k_bmc_harness_76();
+    k_bmc_harness_77();
+    k_bmc_harness_78();
+    k_bmc_harness_79();
+    k_bmc_harness_80();
+    k_bmc_harness_81();
+    k_bmc_harness_82();
+    k_bmc_harness_83();
+    k_bmc_harness_84();
+    k_bmc_harness_85();
+    k_bmc_harness_86();
+    k_bmc_harness_87();
+    k_bmc_harness_88();
+    k_bmc_harness_89();
+    k_bmc_harness_90();
+    k_bmc_harness_91();
+    k_bmc_harness_92();
+    k_bmc_harness_93();
+    k_bmc_harness_94();
     return 0;
 }

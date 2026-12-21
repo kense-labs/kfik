@@ -1,19 +1,19 @@
-# Formal Verification (156/156 Proofs, C11 BMC & BCE)
+# Formal Verification (204/204 Proofs, Live CBMC 6.6.0 & BCE)
 
-`kfik` enforces **dual-layer mathematical formal verification** on every CI run and release tag — proving safety, anti-smuggling framing, HTTP/2 flow control, budget conservation, and monotonic delegation narrowing with **zero skipped obligations**.
+`kfik` enforces **triple-engine mathematical formal verification** on every CI run and release tag — proving safety, anti-smuggling framing, HTTP/2 CVE flood guards, WebSocket RFC 6455 bounds, OpenAI metering, budget conservation, and monotonic delegation narrowing with **zero skipped obligations**.
 
 ![Formal Verification Matrix](diagrams/svg/formal-verification-matrix.svg)
 
-## Verification Summary (`klang v0.9.0+8365a60`)
+## Verification Summary (`klang v0.9.1+708db40`)
 
-| Layer | Engine & Scope | Verified Result | Artifacts |
+| Engine | Scope & Command | Verified Result | Artifacts |
 | --- | --- | --- | --- |
-| **Layer 1 · Native K** | `k verify --cross-check --stats` (`builtin` + `Z3`) on `domain/verified_kernel.k` | **74 / 74 functions** (148 obligations), `disagreements=0`, `vacuous=0`, `weak_spec=0`, `assumed_ffi=[]` | `verification/kfik.verify.lock`, `verification/kfik.cert.json`, `verification/kfik.sarif.json`, `verification/smt2/` |
-| **C11 BMC Harness** | `k verify --emit-bmc` + `cc -std=c11 -fsyntax-only` | **68 functions** emitted & C11 syntax-verified for CBMC / ESBMC | `verification/kfik_bmc.c` |
-| **Layer 2 · Gateway Z3** | `verification/prove.py` + `verification/mutations.py` | **80 / 80** invariants proved & **80 / 80** mutants detected | `verification/prove.py`, `verification/mutations.py` |
-| **Layer 2 · Wire Z3** | `scripts/prove-wire.py` | **2 / 2** wire framing proofs & **2 / 2** mutants detected | `scripts/prove-wire.py` |
+| **Engine 1 · Native K** | `k verify --cross-check --stats` (`builtin` + `Z3`) on `domain/verified_kernel.k` | **102 / 102 functions** (204 obligations), `disagreements=0`, `vacuous=0`, `weak_spec=0`, `assumed_ffi=[]` | `verification/kfik.verify.lock`, `verification/kfik.cert.json`, `verification/kfik.sarif.json`, `verification/smt2/` |
+| **Engine 2 · Live CBMC 6.6.0** | `make cbmc-verify` (`cbmc --signed-overflow-check --bounds-check --pointer-check --div-by-zero-check --unwind 17 --unwinding-assertions`) | **0 of 218 assertions failed** (`VERIFICATION SUCCESSFUL`) | `verification/kfik_bmc.c` |
+| **Engine 3 · Gateway Z3** | `verification/prove.py` + `verification/mutations.py` | **100 / 100** invariants proved & **100 / 100** mutants detected | `verification/prove.py`, `verification/mutations.py` |
+| **Engine 3 · Wire Z3** | `scripts/prove-wire.py` | **2 / 2** wire framing proofs & **2 / 2** mutants detected | `scripts/prove-wire.py` |
 | **Compiler BCE Gate** | `k build -O3 --lto --bce-test` | **100% PASS** (`bce-test: all annotations verified`) | `Makefile` (`bce-test`) |
-| **Total Formal Proofs** | Combined Layer 1 + Layer 2 | **156 / 156 PROVED** | Verified on Linux AMD64 & ARM64 CI |
+| **Total Formal Proofs** | Combined Triple-Engine | **204 / 204 PROVED + 218 / 218 CBMC** | Verified on Linux AMD64 & ARM64 CI |
 
 ## What Is Mathematically Proved?
 
@@ -26,10 +26,10 @@
 ## Reproduce Locally
 
 ```sh
-make verify-native                     # 74/74 k verify --cross-check + freeze lock + offline cert + claims
-make emit-bmc                          # Emit 68-fn verification/kfik_bmc.c & C11 syntax check
+make verify-native                     # 102/102 k verify --cross-check + freeze lock + offline cert + claims
+make cbmc-verify                       # Live CBMC 6.6.0 (--unwind 17 --unwinding-assertions -> 0/218 failed)
 make bce-test                          # Verify hot-path // bce:elide annotations under -O3 --lto
-make formal                            # 80 Z3 proofs + 80 mutation checks
+make formal                            # 100 Z3 proofs + 100 mutation checks
 python3 -B scripts/prove-wire.py       # 2 wire Z3 proofs + 2 mutation checks
 ```
 

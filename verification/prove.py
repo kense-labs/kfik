@@ -29,9 +29,9 @@ def cmp(op, x, y):
     return f"({'=' if op == '==' else op} {x} {y})"
 
 
-def prove(name, variables, assumptions, claim):
+def prove(name, variables, assumptions, claim, logic="QF_LIA"):
     decls = "\n".join(f"(declare-const {v} Int)" for v in variables.split())
-    query = f"""(set-logic QF_LIA)
+    query = f"""(set-logic {logic})
 {decls}
 (assert {assumptions})
 (check-sat)
@@ -744,6 +744,167 @@ def prove_phase1_to_4_invariants():
     prove("proxy/balancer-fast-skip-safety", "sc ch wd",
           "(and (<= 0 sc 16) (<= 0 ch 1) (<= 0 wd 1))",
           f"(= {eb_ok} (and (= sc 1) (= ch 0) (= wd 0)))")
+
+    # --- Round 5: 20 Additional Protocol Hardening, RFC 6455, OpenAI MaaS,
+    #     Health Hysteresis, Weighted Revisions & HTTP/1.1 Security Proofs ---
+
+    # 41. HTTP/2 SETTINGS payload length multiple-of-6 & frame cap
+    h2s_op, h2s_mod = extract("../domain/verified_kernel",
+        r"fn h2_settings_frame_len_valid[\s\S]*?return flen ([<>=!]+) 16384 && flen % (\d+) == 0;")
+    h2s_ok = f"(and {cmp(h2s_op, 'fl', 16384)} (= (mod fl {h2s_mod}) 0))"
+    prove("h2/settings-frame-mod6", "fl", "(<= 0 fl 32768)",
+          f"(= {h2s_ok} (and (<= fl 16384) (= (mod fl 6) 0)))")
+
+    # 42. HTTP/2 CONTINUATION flood guard (CVE-2024-27304)
+    h2c_op = extract("../domain/verified_kernel",
+        r"fn h2_continuation_flood_ok[\s\S]*?return 0 <= cont_count && cont_count ([<>=!]+) max_cont;")
+    h2c_ok = f"(and (<= 0 cc) {cmp(h2c_op, 'cc', 'mc')})"
+    prove("h2/continuation-flood-guard", "cc mc", "(and (<= 0 cc 128) (<= 1 mc 64))",
+          f"(= {h2c_ok} (< cc mc))")
+
+    # 43. HTTP/2 Rapid Reset RST_STREAM budget guard (CVE-2023-44487)
+    h2r_op = extract("../domain/verified_kernel",
+        r"fn h2_rst_stream_budget_ok[\s\S]*?return 0 <= rst_count && rst_count ([<>=!]+) max_rst;")
+    h2r_ok = f"(and (<= 0 rc) {cmp(h2r_op, 'rc', 'mr')})"
+    prove("h2/rst-stream-rapid-reset", "rc mr", "(and (<= 0 rc 256) (<= 1 mr 200))",
+          f"(= {h2r_ok} (< rc mr))")
+
+    # 44. HTTP/2 header block size accumulation guard
+    h2hl_op = extract("../domain/verified_kernel",
+        r"fn h2_header_list_size_ok[\s\S]*?return cur_bytes \+ add_bytes ([<>=!]+) max_bytes;")
+    prove("h2/header-list-budget", "cb ab mb",
+          "(and (<= 0 cb 131072) (<= 0 ab 131072) (<= 1 mb 131072))",
+          f"(= {cmp(h2hl_op, '(+ cb ab)', 'mb')} (<= (+ cb ab) mb))")
+
+    # 45. HTTP/2 GOAWAY stream rejection invariant (RFC 9113 §6.8)
+    h2g_op = extract("../domain/verified_kernel",
+        r"fn h2_goaway_stream_admissible[\s\S]*?return !goaway_sent \|\| stream_id ([<>=!]+) last_stream_id;")
+    h2g_ok = f"(or (= ga 0) {cmp(h2g_op, 'sid', 'lsid')})"
+    prove("h2/goaway-stream-reject", "sid lsid ga",
+          "(and (<= 1 sid 1000) (<= 0 lsid 1000) (<= 0 ga 1))",
+          f"(= {h2g_ok} (or (= ga 0) (<= sid lsid)))")
+
+    # 46. HPACK circular dynamic table ring slot modulo bounds
+    hpr_op = extract("../domain/verified_kernel",
+        r"fn hpack_ring_slot_index[\s\S]*?return \(head ([+-]) offset\) % cap;")
+    hpr_idx = f"(mod ({hpr_op} head off) cap)"
+    prove("hpack/ring-slot-mod-bounds", "head off cap",
+          "(and (<= 1 cap 4096) (<= 0 head) (< head cap) (<= 0 off) (< off cap))",
+          f"(and (<= 0 {hpr_idx}) (< {hpr_idx} cap) (= {hpr_idx} (mod (+ head off) cap)))",
+          logic="QF_NIA")
+
+    # 47. WebSocket RFC 6455 §5.5 control frame 125-byte cap
+    wsc_op = extract("../domain/verified_kernel",
+        r"fn ws_control_frame_len_valid[\s\S]*?return opcode < 8 \|\| payload_len ([<>=!]+) 125;")
+    wsc_ok = f"(or (< op 8) {cmp(wsc_op, 'plen', 125)})"
+    prove("ws/control-frame-125-cap", "op plen",
+          "(and (<= 0 op 15) (<= 0 plen 1024))",
+          f"(= {wsc_ok} (or (< op 8) (<= plen 125)))")
+
+    # 48. WebSocket RFC 6455 §7.4 valid close status codes
+    wscl_hi = extract("../domain/verified_kernel",
+        r"fn ws_close_code_valid[\s\S]*?if 1000 <= code && code ([<>=!]+) 1003 \{ return true; \}")
+    wscl_ok = (f"(or (and (<= 1000 code) {cmp(wscl_hi, 'code', 1003)}) "
+               f"(and (<= 1007 code) (<= code 1011)) (and (<= 3000 code) (<= code 4999)))")
+    prove("ws/close-code-rfc6455", "code", "(<= 0 code 6000)",
+          f"(= {wscl_ok} (or (and (<= 1000 code) (<= code 1003)) "
+          f"(and (<= 1007 code) (<= code 1011)) (and (<= 3000 code) (<= code 4999))))")
+
+    # 49. WebSocket fragmented message reassembly cap
+    wsf_op = extract("../domain/verified_kernel",
+        r"fn ws_fragment_accum_ok[\s\S]*?if cur_len \+ add_len ([<>=!]+) max_msg \{ return cur_len, false; \}")
+    wsf_rej = cmp(wsf_op, "(+ cl al)", "mm")
+    prove("ws/fragment-accum-bound", "cl al mm",
+          "(and (<= 0 cl 65536) (<= 0 al 65536) (<= 1 mm 65536))",
+          f"(= (not {wsf_rej}) (<= (+ cl al) mm))")
+
+    # 50. WebSocket RFC 6455 §5.3 masking key offset mod 4
+    wsm_mod = extract("../domain/verified_kernel",
+        r"fn ws_mask_key_offset[\s\S]*?return idx % (\d+);")
+    prove("ws/mask-key-mod4", "idx", "(<= 0 idx 1000000)",
+          f"(and (<= 0 (mod idx {wsm_mod})) (< (mod idx {wsm_mod}) 4) (= (mod idx {wsm_mod}) (mod idx 4)))")
+
+    # 51. OpenAI total tokens exact overflow-free sum
+    oai_op = extract("../domain/verified_kernel",
+        r"fn openai_total_tokens_checked[\s\S]*?return prompt_toks ([+-]) comp_toks;")
+    oai_sum = f"({oai_op} pt ct)"
+    prove("openai/total-tokens-sum", "pt ct",
+          "(and (<= 0 pt 1000000) (<= 0 ct 1000000))",
+          f"(and (= {oai_sum} (+ pt ct)) (>= {oai_sum} pt) (>= {oai_sum} ct))")
+
+    # 52. OpenAI pre-flight TPM settlement delta exactness
+    oait_op = extract("../domain/verified_kernel",
+        r"fn openai_tpm_settle_delta[\s\S]*?return actual ([+-]) reserved;")
+    oait_d = f"({oait_op} act res)"
+    prove("openai/tpm-settle-exact", "res act",
+          "(and (<= 0 res 1000000) (<= 0 act 1000000))",
+          f"(= {oait_d} (- act res))")
+
+    # 53. OpenAI KV-cache consistent affinity slot bounds
+    oaik_op = extract("../domain/verified_kernel",
+        r"fn openai_kv_affinity_slot[\s\S]*?return key_hash (%) n_backends;")
+    oaik_res = f"(mod kh nb)" if oaik_op == "%" else "(- 1)"
+    oaik_guard = extract("../domain/verified_kernel",
+        r"fn openai_kv_affinity_slot[\s\S]*?1 ([<>=!]+) n_backends && n_backends <= 1024")
+    prove("openai/kv-affinity-mod-slot", "kh nb",
+          "(and (<= 0 kh 10000000) (<= 1 nb 1024))",
+          f"(and {cmp(oaik_guard, 1, 'nb')} (<= 0 {oaik_res}) (< {oaik_res} nb))",
+          logic="QF_NIA")
+
+    # 54. OpenAI SSE chunk tail accumulator bound
+    oais_op = extract("../domain/verified_kernel",
+        r"fn openai_sse_chunk_within_cap[\s\S]*?return cur_bytes \+ chunk_len ([<>=!]+) max_buf;")
+    prove("openai/sse-chunk-cap", "cb cl mb",
+          "(and (<= 0 cb 65536) (<= 0 cl 65536) (<= 1 mb 65536))",
+          f"(= {cmp(oais_op, '(+ cb cl)', 'mb')} (<= (+ cb cl) mb))")
+
+    # 55. Active health-check hysteresis rise/fall state transition
+    hh_fall_op, hh_rise_op = extract("../domain/verified_kernel",
+        r"fn health_hysteresis_next[\s\S]*?return !\(fall > 0 && fail_streak ([<>=!]+) fall\);\s*\}\s*return rise > 0 && ok_streak ([<>=!]+) rise;")
+    hh_next = f"(ite (= h 1) (not (and (> fl 0) {cmp(hh_fall_op, 'fs', 'fl')})) (and (> rs 0) {cmp(hh_rise_op, 'os', 'rs')}))"
+    prove("health/hysteresis-rise-fall", "h os fs rs fl",
+          "(and (<= 0 h 1) (<= 0 os 10) (<= 0 fs 10) (<= 0 rs 10) (<= 0 fl 10))",
+          f"(= {hh_next} (or (and (= h 1) (not (and (> fl 0) (>= fs fl)))) (and (= h 0) (> rs 0) (>= os rs))))")
+
+    # 56. Zero-downtime reload generation strict monotonicity
+    rg_op = extract("../domain/verified_kernel",
+        r"fn reload_gen_advance[\s\S]*?return cur_gen ([+-]) 1;")
+    rg_next = f"({rg_op} cg 1)"
+    prove("reload/gen-monotone-step", "cg", "(<= 0 cg 1000000)",
+          f"(and (> {rg_next} cg) (= {rg_next} (+ cg 1)))")
+
+    # 57. Weighted revision binary split selection bounds
+    wr_op = extract("../domain/verified_kernel",
+        r"fn weighted_revision_select_two[\s\S]*?if slot ([<>=!]+) w0 \{ return 0; \}")
+    wr_res = f"(ite {cmp(wr_op, 'slot', 'w0')} 0 1)"
+    prove("revision/weighted-split-bounds", "slot w0 w1",
+          "(and (<= 0 w0 1000) (<= 0 w1 1000) (> (+ w0 w1) 0) (<= 0 slot) (< slot (+ w0 w1)))",
+          f"(= {wr_res} (ite (< slot w0) 0 1))")
+
+    # 58. Audit hash-chain strict contiguous sequence invariant
+    ac_op = extract("../domain/verified_kernel",
+        r"fn audit_chain_seq_next[\s\S]*?return next_seq == cur_seq ([+-]) 1;")
+    prove("audit/chain-seq-contiguous", "cs ns",
+          "(and (<= 0 cs 1000000) (<= 0 ns 1000000))",
+          f"(= (= ns ({ac_op} cs 1)) (= ns (+ cs 1)))")
+
+    # 59. Fail-closed revocation freshness window check
+    rf_op = extract("../domain/verified_kernel",
+        r"fn revocation_freshness_ok[\s\S]*?return now_us >= last_sync_us && now_us - last_sync_us ([<>=!]+) max_age_us;")
+    rf_ok = f"(or (= ma 0) (and (>= nw ls) {cmp(rf_op, '(- nw ls)', 'ma')}))"
+    prove("revocation/freshness-fail-closed", "nw ls ma",
+          "(and (<= 0 nw 1000000) (<= 0 ls 1000000) (<= 0 ma 1000000))",
+          f"(= {rf_ok} (or (= ma 0) (and (>= nw ls) (<= (- nw ls) ma))))")
+
+    # 60. HTTP/1.1 URI length & header section byte budget guards
+    hu_op = extract("../domain/verified_kernel",
+        r"fn http1_uri_len_valid[\s\S]*?return 1 <= uri_len && uri_len ([<>=!]+) max_uri;")
+    hhb_op = extract("../domain/verified_kernel",
+        r"fn http1_header_bytes_ok[\s\S]*?return cur_bytes \+ add_bytes ([<>=!]+) max_bytes;")
+    prove("http1/uri-and-header-limits", "ul mu cb ab mb",
+          "(and (<= 0 ul 32768) (<= 1 mu 16384) (<= 0 cb 65536) (<= 0 ab 65536) (<= 1 mb 65536))",
+          f"(and (= (and (<= 1 ul) {cmp(hu_op, 'ul', 'mu')}) (and (<= 1 ul) (<= ul mu))) "
+          f"(= {cmp(hhb_op, '(+ cb ab)', 'mb')} (<= (+ cb ab) mb)))")
 
 
 def prove_inference_credit():

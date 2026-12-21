@@ -43,6 +43,7 @@ let H2_ERR_FLOW_CONTROL_ERROR: u32 = 0x3;
 let H2_ERR_STREAM_CLOSED: u32 = 0x5;
 let H2_ERR_FRAME_SIZE_ERROR: u32 = 0x6;
 let H2_ERR_COMPRESSION_ERROR: u32 = 0x9;
+let H2_ERR_ENHANCE_YOUR_CALM: u32 = 0xb;
 
 struct HpackHuffNode {
     left: i32 = -1,
@@ -475,6 +476,8 @@ root struct H2Connection {
     header_block: u8[>..] = [],
     header_stream: u64 = 0,
     header_end_stream: bool = false,
+    header_cont_count: i64 = 0,
+    rst_stream_count: i64 = 0,
     last_stream: u64 = 0,
     response_stream: u64 = 0,
     response_window: i64 = 0,
@@ -1479,7 +1482,7 @@ fn h2_parse_window_inc(payload: const u8[:]) -> i64 {
 }
 
 fn h2_apply_settings(conn: H2Connection&, payload: const u8[:]) -> u32 {
-    if payload.len % 6 != 0 { return H2_ERR_FRAME_SIZE_ERROR; }
+    if payload.len > 16777215 || !h2_settings_frame_len_valid(payload.len) { return H2_ERR_FRAME_SIZE_ERROR; }
     var p: i64 = 0;
     while p < payload.len {
         let id = ((payload[p] as i64) << 8) | payload[p + 1];
@@ -1681,8 +1684,15 @@ fn h2_accept_header_frame(
         conn.header_block.clear();
         conn.header_stream = stream_id;
         conn.header_end_stream = (flags & H2_FLAG_END_STREAM) != 0;
+        conn.header_cont_count = 0;
+    } else {
+        if !h2_continuation_flood_ok(conn.header_cont_count, 32) {
+            return h2_fail_connection(t, conn, H2_ERR_ENHANCE_YOUR_CALM);
+        }
+        conn.header_cont_count += 1;
     }
-    if conn.header_block.len + end - begin > 65536 {
+    let add_len = end - begin;
+    if add_len > 1048576 || conn.header_block.len > 1048576 || !h2_header_list_size_ok(conn.header_block.len, add_len, 65536) {
         return h2_fail_connection(t, conn, H2_ERR_COMPRESSION_ERROR);
     }
     conn.header_block.append(payload[begin..end]);
@@ -1805,6 +1815,10 @@ fn h2_process_frame(
     } else if kind == H2_FRAME_RST_STREAM {
         if stream_id == 0 { return h2_fail_connection(t, conn, H2_ERR_PROTOCOL_ERROR); }
         if payload.len != 4 { return h2_fail_connection(t, conn, H2_ERR_FRAME_SIZE_ERROR); }
+        if !h2_rst_stream_budget_ok(conn.rst_stream_count, 100) {
+            return h2_fail_connection(t, conn, H2_ERR_ENHANCE_YOUR_CALM);
+        }
+        conn.rst_stream_count += 1;
         if stream_id == conn.response_stream { conn.response_cancelled = true; }
         let grpc = h2_find_relay_stream(conn, stream_id);
         if grpc >= 0 { h2_cancel_relay_stream(conn.relay_streams[grpc]); }

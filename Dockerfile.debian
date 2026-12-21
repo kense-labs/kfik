@@ -8,13 +8,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 ARG KLANG_REPO=https://github.com/kense-labs/klang.git
-ARG KLANG_REF=8365a606736561cb3c177ac435d508b4cc4114f4
+ARG KLANG_REF=708db40924734aa23f8a1e3bc5883991fbb9a800
 RUN git init /opt/klang-src \
     && cd /opt/klang-src \
     && git fetch --depth 1 "$KLANG_REPO" "$KLANG_REF" \
     && git checkout --detach FETCH_HEAD \
     && test "$(git rev-parse HEAD)" = "$KLANG_REF" \
-    && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DK_VERSION=v0.9.0 \
+    && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DK_VERSION=v0.9.1 \
     && cmake --build build --parallel "$(nproc)"
 
 FROM klang-builder AS app-builder

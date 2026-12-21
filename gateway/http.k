@@ -542,7 +542,7 @@ fn http_read_request_with_prefix(
 fn take_http_request_head(raw: const u8[:], req: HttpMessage&) -> i64 {
     let hdr_end = find_bytes(raw, "\r\n\r\n");
     if hdr_end < 0 { return if raw.len >= 65536 { -1 } else { 0 }; }
-    if hdr_end + 4 > 65536 { return -1; }
+    if hdr_end > 1048576 || !http1_header_bytes_ok(hdr_end, 4, 65536) { return -1; }
     msg_reset(req);
     let head = raw[..hdr_end];
     let first_eol = find_bytes(head, "\r\n");
@@ -555,6 +555,7 @@ fn take_http_request_head(raw: const u8[:], req: HttpMessage&) -> i64 {
     let method = req_line[..sp1];
     let target = req_line[sp1 + 1..sp2];
     let version = req_line[sp2 + 1..];
+    if !http1_uri_len_valid(target.len, 16384) { return -1; }
     req.method = arena_push(req.buf, method);
     req.target = arena_push(req.buf, target);
     req.version = arena_push(req.buf, version);

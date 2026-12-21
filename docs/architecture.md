@@ -1,6 +1,6 @@
 # Architecture & DDD Boundaries
 
-`kfik` is engineered as a **single-binary, pure-K (`klang v0.9.0`)** edge gateway and control plane with strict Domain-Driven Design (DDD) isolation so critical framing, flow-control, and budget invariants stay 100% side-effect-free and mathematically provable.
+`kfik` is engineered as a **single-binary, pure-K (`klang v0.9.1`)** edge gateway and control plane with strict Domain-Driven Design (DDD) isolation so critical framing, flow-control, and budget invariants stay 100% side-effect-free and mathematically provable.
 
 ![kfik Layered Architecture](diagrams/svg/kfik-layered-architecture.svg)
 

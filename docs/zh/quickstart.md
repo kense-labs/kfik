@@ -1,6 +1,6 @@
 # 5 分钟快速上手
 
-在 5 分钟内将 `kfik` v1.3.0 部署到 Linux AMD64 或 ARM64 主机，支持经过 `SHA256SUMS` 校验的全静态 musl 二进制与多架构 OCI 容器。
+在 5 分钟内将 `kfik` v1.4.0 部署到 Linux AMD64 或 ARM64 主机，支持经过 `SHA256SUMS` 校验的全静态 musl 二进制与多架构 OCI 容器。
 
 ## 1. 在 Linux（AMD64 / ARM64）一键安装
 
@@ -15,7 +15,7 @@ kfik --version
 或直接运行 GHCR 多架构镜像（支持 `linux/amd64` 与 `linux/arm64`）：
 
 ```sh
-docker run --rm ghcr.io/kense-labs/kfik:1.3.0 --version
+docker run --rm ghcr.io/kense-labs/kfik:1.4.0 --version
 ```
 
 完整发布归档（`linux-x86_64`、`linux-arm64`、`linux-x86_64-musl`、`linux-arm64-musl`）与 `SHA256SUMS` 托管于 [GitHub Releases](https://github.com/kense-labs/kfik/releases)。
@@ -68,14 +68,14 @@ kfik --config gateway.acl
 | `kfik recovery handoff \| restore ...` | 创建或恢复 `flock` 围栏 X25519 `age_v1` 加密灾备归档 |
 | `kfik update` | 原子下载、校验 `SHA256SUMS` 并自更新至最新 Linux 版本 |
 
-## 5. 从源码构建（`klang v0.9.0`）
+## 5. 从源码构建（`klang v0.9.1`）
 
 ```sh
-# 1. 构建锁定的 K 编译器（v0.9.0, commit 8365a606736561cb3c177ac435d508b4cc4114f4）
+# 1. 构建锁定的 K 编译器（v0.9.1, commit 708db40924734aa23f8a1e3bc5883991fbb9a800）
 git init .tools/klang-latest
-git -C .tools/klang-latest fetch --depth 1 https://github.com/kense-labs/klang.git 8365a606736561cb3c177ac435d508b4cc4114f4
+git -C .tools/klang-latest fetch --depth 1 https://github.com/kense-labs/klang.git 708db40924734aa23f8a1e3bc5883991fbb9a800
 git -C .tools/klang-latest checkout --detach FETCH_HEAD
-cmake -S .tools/klang-latest -B .tools/klang-latest/build -DCMAKE_BUILD_TYPE=Release -DK_VERSION=v0.9.0
+cmake -S .tools/klang-latest -B .tools/klang-latest/build -DCMAKE_BUILD_TYPE=Release -DK_VERSION=v0.9.1
 cmake --build .tools/klang-latest/build --parallel "$(nproc)"
 
 # 2. 构建可移植 -O3 --lto 发布二进制

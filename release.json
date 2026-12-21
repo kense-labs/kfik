@@ -1,7 +1,7 @@
 {
-  "version": "1.3.0",
+  "version": "1.4.0",
   "implementation": "klang",
-  "toolchain": "klang v0.9.0+8365a60",
+  "toolchain": "klang v0.9.1+708db40",
   "maturity": "production-candidate",
   "open_gates": [
     "published-long-soak",
@@ -9,10 +9,10 @@
     "production-adoption"
   ],
   "notes": [
-    "Upgrades kfik to klang v0.9.0+8365a60 with 156/156 dual-layer formal proofs (74 native k verify --cross-check contracts / 148 obligations with builtin+Z3 0 disagreements, 68-fn C11 BMC harness verification/kfik_bmc.c, 82 Z3 & mutation proofs, and --bce-test bounds-check elision).",
-    "Introduces compiled O(1) fast-path + flat RPN boolean router VM, single-pass RFC 9112 anti-smuggling framing guard, HTTP/2 HEADERS+DATA+TRAILERS single-write coalescing, 64-stream direct gRPC, and 4-worker balanced L4 tunnel spill (primary_cap=48) with 128 KiB Linux splice.",
-    "Achieves all_lead=True across all 12 Linux ARM64 protocols against Traefik 3.7.19 (1.54x-2.62x median throughput, -19.9% to -65.4% median P99 latency, 16.8-35.3 MiB RSS) and passes a 45-minute (2,700 s, 254.4M requests) zero-error, zero-leak lab soak alongside 29/29 live E2E suites.",
-    "Ships unified Linux AMD64 and ARM64 binaries (glibc and static musl), multi-arch GHCR OCI images, Helm chart v1.3.0, and the bilingual EN/ZH KUI documentation site on GitHub Pages with 6 interactive internals labs and 6 light/dark SVG architecture diagrams."
+    "Upgrades kfik to klang v0.9.1+708db40 with TRIPLE-ENGINE formal verification: 204/204 formal proofs (102 native k verify --cross-check contracts / 204 obligations with builtin+Z3 0 disagreements, 100 Z3 & mutation pairs, 2 wire proofs), LIVE CBMC 6.6.0 C11 bounded model checking (0 of 218 assertions failed, VERIFICATION SUCCESSFUL with --unwind 17 --unwinding-assertions), and --bce-test bounds-check elision.",
+    "Eliminates L7 per-request usage-spool clock/JSON tax, pre-resolves router->service indices and backend URL hashes, reuses H2 direct-gRPC decode scratch buffers, adds OpenAI SSE usage pre-filtering, adds CVE-2024-27304 CONTINUATION flood and CVE-2023-44487 Rapid Reset H2 guards, fixes zero-downtime SIGHUP config snapshot upgrades for parked idle HTTP/2 connections, and switches large L4 tunnels to direct 128 KiB fwd_buf forwarding with zero-delay WebSocket spin and 1-to-1 saturated core pinning.",
+    "Delivers massive Linux ARM64 performance dominance against Traefik 3.7.19 across all 12 protocols (up to 2.80x throughput, 209k HTTP/1.1, 170k HTTPS/H2, 182k OpenAI SSE, 678k WebSocket, 671k TCP-256, 614k UDP, 16.6-33.4 MiB RSS vs Traefik 123-161 MiB, 33/36 dual-win rounds, 0 errors) and 234k RPS / 0.0 KiB RSS drift in 60s soak alongside 34/34 live E2E suites.",
+    "Ships unified Linux AMD64 and ARM64 binaries (glibc and static musl), multi-arch GHCR OCI images, Helm chart v1.4.0, and the bilingual EN/ZH KUI documentation site on GitHub Pages."
   ],
   "evidence": {
     "formal_proofs": [
@@ -72,6 +72,11 @@
       "tests/h2_coalesced_and_flow_e2e.py",
       "tests/resilience_and_ratelimit_e2e.py",
       "tests/control_plane_budget_delegation_e2e.py",
+      "tests/h2_protocol_abuse_and_goaway_e2e.py",
+      "tests/websocket_fragment_and_ping_e2e.py",
+      "tests/openai_sse_metering_and_kv_e2e.py",
+      "tests/sighup_live_multiplex_reload_e2e.py",
+      "tests/http1_security_limits_e2e.py",
       "tests/e2e_parity.sh"
     ],
     "docs": [

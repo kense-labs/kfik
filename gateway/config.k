@@ -97,6 +97,7 @@ struct RouterCfg {
     rule_ops_off: i64 = 0,
     rule_ops_len: i64 = 0,
     compiled: bool = false,
+    resolved_service_idx: i64 = -1,
 }
 
 struct ServerCfg {

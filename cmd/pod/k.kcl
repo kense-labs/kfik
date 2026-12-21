@@ -9,4 +9,4 @@ dependencies {
 build { entry = "main.k" output = "build" }
 test { directory = "src/domain" }
 
-toolchain { version = ">=0.9.0" }
+toolchain { version = ">=0.9.1" }

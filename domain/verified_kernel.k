@@ -642,3 +642,214 @@ nowrap total fn edge_balancer_fast_skip_safe(server_count: i64, has_custom_healt
 {
     return server_count == 1 && !has_custom_health && !worker_dirty;
 }
+
+// --- Round 5: HTTP/2 Flood Guards, HPACK Prefix/Ring, WebSocket RFC 6455, OpenAI MaaS,
+//     Health Hysteresis, Weighted Revisions, Audit Chain & HTTP/1.1 Security Limits ---
+
+nowrap fn h2_settings_frame_len_valid(flen: i64) -> bool
+    requires 0 <= flen && flen <= 16777215
+    ensures exact: result == (flen <= 16384 && flen % 6 == 0)
+{
+    return flen <= 16384 && flen % 6 == 0;
+}
+
+nowrap total fn h2_continuation_flood_ok(cont_count: i64, max_cont: i64) -> bool
+    ensures exact: result == (0 <= cont_count && cont_count < max_cont)
+{
+    return 0 <= cont_count && cont_count < max_cont;
+}
+
+nowrap total fn h2_rst_stream_budget_ok(rst_count: i64, max_rst: i64) -> bool
+    ensures exact: result == (0 <= rst_count && rst_count < max_rst)
+{
+    return 0 <= rst_count && rst_count < max_rst;
+}
+
+nowrap fn h2_header_list_size_ok(cur_bytes: i64, add_bytes: i64, max_bytes: i64) -> bool
+    requires 0 <= cur_bytes && cur_bytes <= 1048576 && 0 <= add_bytes && add_bytes <= 1048576 && 1 <= max_bytes && max_bytes <= 1048576
+    ensures exact: result == (cur_bytes + add_bytes <= max_bytes)
+{
+    return cur_bytes + add_bytes <= max_bytes;
+}
+
+nowrap total fn h2_goaway_stream_admissible(stream_id: i64, last_stream_id: i64, goaway_sent: bool) -> bool
+    ensures exact: result == (!goaway_sent || stream_id <= last_stream_id)
+{
+    return !goaway_sent || stream_id <= last_stream_id;
+}
+
+nowrap fn hpack_int_prefix_mask(prefix_bits: i64) -> i64
+    requires 1 <= prefix_bits && prefix_bits <= 8
+    ensures bounded: 1 <= result && result <= 255
+{
+    if prefix_bits == 1 { return 1; }
+    if prefix_bits == 2 { return 3; }
+    if prefix_bits == 3 { return 7; }
+    if prefix_bits == 4 { return 15; }
+    if prefix_bits == 5 { return 31; }
+    if prefix_bits == 6 { return 63; }
+    if prefix_bits == 7 { return 127; }
+    return 255;
+}
+
+nowrap fn hpack_ring_slot_index(head: i64, offset: i64, cap: i64) -> i64
+    requires 0 <= head && head < cap && 0 <= offset && offset < cap && 1 <= cap && cap <= 4096
+    ensures in_bounds: 0 <= result && result < cap
+{
+    return (head + offset) % cap;
+}
+
+nowrap total fn ws_control_frame_len_valid(opcode: i64, payload_len: i64) -> bool
+    ensures exact: result == (payload_len >= 0 && (opcode < 8 || payload_len <= 125))
+{
+    if payload_len < 0 { return false; }
+    return opcode < 8 || payload_len <= 125;
+}
+
+nowrap total fn ws_close_code_valid(code: i64) -> bool
+    ensures exact: result == ((1000 <= code && code <= 1003) || (1007 <= code && code <= 1011) || (3000 <= code && code <= 4999))
+{
+    if 1000 <= code && code <= 1003 { return true; }
+    if 1007 <= code && code <= 1011 { return true; }
+    return 3000 <= code && code <= 4999;
+}
+
+nowrap fn ws_frame_header_bytes(payload_len: i64, masked: bool) -> i64
+    requires 0 <= payload_len && payload_len <= 1073741824
+    ensures bounded: 2 <= result && result <= 14
+{
+    let base: i64 = if payload_len <= 125 { 2 } else if payload_len <= 65535 { 4 } else { 10 };
+    return if masked { base + 4 } else { base };
+}
+
+nowrap fn ws_fragment_accum_ok(cur_len: i64, add_len: i64, max_msg: i64) -> i64, bool
+    requires 0 <= cur_len && cur_len <= 67108864 && 0 <= add_len && add_len <= 67108864 && 1 <= max_msg && max_msg <= 67108864
+    ensures bounded: (!result_1 && result_0 == cur_len && cur_len + add_len > max_msg) || (result_1 && result_0 == cur_len + add_len && 0 <= result_0 && result_0 <= max_msg)
+{
+    if cur_len + add_len > max_msg { return cur_len, false; }
+    return cur_len + add_len, true;
+}
+
+nowrap fn ws_mask_key_offset(idx: i64) -> i64
+    requires 0 <= idx && idx <= 1073741824
+    ensures in_bounds: 0 <= result && result < 4
+{
+    return idx % 4;
+}
+
+nowrap fn openai_total_tokens_checked(prompt_toks: i64, comp_toks: i64) -> i64
+    requires 0 <= prompt_toks && prompt_toks <= 1000000000 && 0 <= comp_toks && comp_toks <= 1000000000
+    ensures exact: result == prompt_toks + comp_toks && result >= prompt_toks && result >= comp_toks
+{
+    return prompt_toks + comp_toks;
+}
+
+nowrap fn openai_tpm_settle_delta(reserved: i64, actual: i64) -> i64
+    requires 0 <= reserved && reserved <= 1000000000 && 0 <= actual && actual <= 1000000000
+    ensures exact: result == actual - reserved && -1000000000 <= result && result <= 1000000000
+{
+    return actual - reserved;
+}
+
+nowrap fn openai_kv_affinity_slot(key_hash: i64, n_backends: i64) -> i64
+    requires 0 <= key_hash && key_hash <= 1000000000000 && 1 <= n_backends && n_backends <= 1024
+    ensures in_bounds: 0 <= result && result < n_backends
+{
+    return key_hash % n_backends;
+}
+
+nowrap fn openai_sse_chunk_within_cap(cur_bytes: i64, chunk_len: i64, max_buf: i64) -> bool
+    requires 0 <= cur_bytes && cur_bytes <= 16777216 && 0 <= chunk_len && chunk_len <= 16777216 && 1 <= max_buf && max_buf <= 16777216
+    ensures exact: result == (cur_bytes + chunk_len <= max_buf)
+{
+    return cur_bytes + chunk_len <= max_buf;
+}
+
+nowrap fn openai_retry_after_clamped(wait_sec: i64) -> i64
+    requires -1000000 <= wait_sec && wait_sec <= 10000000
+    ensures bounded: 1 <= result && result <= 3600
+{
+    if wait_sec < 1 { return 1; }
+    if wait_sec > 3600 { return 3600; }
+    return wait_sec;
+}
+
+nowrap total fn health_hysteresis_next(healthy: bool, ok_streak: i64, fail_streak: i64, rise: i64, fall: i64) -> bool
+    ensures exact: result == ((healthy && !(fall > 0 && fail_streak >= fall)) || (!healthy && rise > 0 && ok_streak >= rise))
+{
+    if healthy {
+        return !(fall > 0 && fail_streak >= fall);
+    }
+    return rise > 0 && ok_streak >= rise;
+}
+
+nowrap fn reload_gen_advance(cur_gen: i64) -> i64
+    requires 0 <= cur_gen && cur_gen < 9007199254740991
+    ensures monotone: result == cur_gen + 1 && result > cur_gen && result <= 9007199254740991
+{
+    return cur_gen + 1;
+}
+
+nowrap fn reload_drain_deadline_checked(now_ns: i64, grace_ms: i64) -> i64
+    requires 0 <= now_ns && now_ns <= 8000000000000000000 && 0 <= grace_ms && grace_ms <= 600000
+    ensures future: result == now_ns + grace_ms * 1000000 && result >= now_ns
+{
+    return now_ns + grace_ms * 1000000;
+}
+
+nowrap fn weighted_revision_slot(ticket: i64, total_weight: i64) -> i64
+    requires 0 <= ticket && ticket <= 1000000000000 && 1 <= total_weight && total_weight <= 1000000
+    ensures in_bounds: 0 <= result && result < total_weight
+{
+    return ticket % total_weight;
+}
+
+nowrap fn weighted_revision_select_two(slot: i64, w0: i64, w1: i64) -> i64
+    requires 0 <= w0 && w0 <= 1000000 && 0 <= w1 && w1 <= 1000000 && w0 + w1 > 0 && 0 <= slot && slot < w0 + w1
+    ensures exact: (slot < w0 && result == 0) || (slot >= w0 && result == 1)
+{
+    if slot < w0 { return 0; }
+    return 1;
+}
+
+nowrap fn audit_chain_seq_next(cur_seq: i64, next_seq: i64) -> bool
+    requires 0 <= cur_seq && cur_seq < 9007199254740991 && 0 <= next_seq && next_seq <= 9007199254740991
+    ensures exact: result == (next_seq == cur_seq + 1)
+{
+    return next_seq == cur_seq + 1;
+}
+
+nowrap fn revocation_freshness_ok(now_us: i64, last_sync_us: i64, max_age_us: i64) -> bool
+    requires 0 <= now_us && now_us <= 9000000000000000 && 0 <= last_sync_us && last_sync_us <= 9000000000000000 && 0 <= max_age_us && max_age_us <= 86400000000
+    ensures exact: result == (max_age_us == 0 || (now_us >= last_sync_us && now_us - last_sync_us <= max_age_us))
+{
+    if max_age_us == 0 { return true; }
+    return now_us >= last_sync_us && now_us - last_sync_us <= max_age_us;
+}
+
+nowrap fn http1_header_bytes_ok(cur_bytes: i64, add_bytes: i64, max_bytes: i64) -> bool
+    requires 0 <= cur_bytes && cur_bytes <= 1048576 && 0 <= add_bytes && add_bytes <= 1048576 && 1 <= max_bytes && max_bytes <= 1048576
+    ensures exact: result == (cur_bytes + add_bytes <= max_bytes)
+{
+    return cur_bytes + add_bytes <= max_bytes;
+}
+
+nowrap total fn http1_uri_len_valid(uri_len: i64, max_uri: i64) -> bool
+    ensures exact: result == (1 <= uri_len && uri_len <= max_uri)
+{
+    return 1 <= uri_len && uri_len <= max_uri;
+}
+
+nowrap total fn http1_body_limit_ok(body_len: i64, max_body: i64) -> bool
+    ensures exact: result == (max_body <= 0 || (0 <= body_len && body_len <= max_body))
+{
+    if max_body <= 0 { return true; }
+    return 0 <= body_len && body_len <= max_body;
+}
+
+nowrap total fn http1_keepalive_requests_ok(served: i64, max_reqs: i64) -> bool
+    ensures exact: result == (max_reqs <= 0 || (0 <= served && served < max_reqs))
+{
+    if max_reqs <= 0 { return true; }
+    return 0 <= served && served < max_reqs;
+}

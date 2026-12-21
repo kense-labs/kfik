@@ -164,7 +164,7 @@ def label_pair(en_url, page_titles):
         "docs/control-plane.html": ("Control Plane & Witness", "控制面、见证与灾备"),
         "docs/diagrams.html": ("Architecture Diagrams (6)", "6 张架构图解"),
         "docs/interactive-labs.html": ("Interactive Internals Labs (6)", "交互式原理实验室 (6)"),
-        "docs/formal-verification.html": ("Formal Verification (156/156)", "156/156 双层形式化验证"),
+        "docs/formal-verification.html": ("Formal Verification (204/204 + CBMC)", "204/204 三引擎形式化验证"),
         "docs/benchmarks.html": ("Benchmarks (12/12 All-Lead)", "12 协议性能基准实测"),
         "docs/enterprise-ga.html": ("Enterprise GA & Maturity", "企业 GA 成熟度追踪"),
         "docs/ops/enterprise-ga-checklist.html": ("Enterprise GA Checklist", "企业 GA 准入清单 (EN)"),

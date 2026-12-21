@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="582" viewBox="0 0 1000 582" role="img" aria-labelledby="title description">
   <title id="title">KFIK · 纯 K 单二进制 DDD 分层与模块边界</title>
-  <desc id="description">klang v0.9.0+8365a60 · 纯领域内核零副作用托底，向上编排 L4/L7 数据面与集成控制面</desc>
+  <desc id="description">klang v0.9.1+708db40 · 纯领域内核零副作用托底，向上编排 L4/L7 数据面与集成控制面</desc>
   <rect width="1000" height="582" rx="14" fill="#F8F6F0"/>
   <g font-family="Menlo, SFMono-Regular, Consolas, -apple-system, PingFang SC, sans-serif">
     <rect x="36" y="24" width="928" height="42" rx="8" fill="#141413" stroke="none"/>
     <text x="54" y="51" fill="#FDFCF9" font-size="18.5" text-anchor="start" font-weight="700">KFIK · 纯 K 单二进制 DDD 分层与模块边界</text>
-    <text x="36" y="90" fill="#645F56" font-size="14" text-anchor="start">klang v0.9.0+8365a60 · 纯领域内核零副作用托底，向上编排 L4/L7 数据面与集成控制面</text>
+    <text x="36" y="90" fill="#645F56" font-size="14" text-anchor="start">klang v0.9.1+708db40 · 纯领域内核零副作用托底，向上编排 L4/L7 数据面与集成控制面</text>
     <g>
       <rect x="36" y="114" width="928" height="72" rx="8" fill="#141413" stroke="#141413" stroke-width="1.2"/>
       <text x="500.0" y="145.0" fill="#FDFCF9" font-size="14.5" text-anchor="middle" font-weight="700">cmd/main.k &amp; kgateway.k · 统一单二进制入口</text>
@@ -41,8 +41,8 @@
     <g>
       <rect x="36" y="396" width="610" height="108" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.2"/>
       <text x="341.0" y="425.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">domain/ · 零 I/O 形式化领域内核</text>
-      <text x="341.0" y="446.0" fill="#645F56" font-size="12" text-anchor="middle">verified_kernel.k：74/74 原生 k verify --cross-check 契约（148 证明义务）</text>
-      <text x="341.0" y="467.0" fill="#645F56" font-size="12" text-anchor="middle">规范 JSON · Hex/Base64/Bech32 · URN/UUID/Digest · 帧与流控数学不变量</text>
+      <text x="341.0" y="446.0" fill="#645F56" font-size="12" text-anchor="middle">verified_kernel.k：102/102 原生 k verify --cross-check 契约（204 证明义务）</text>
+      <text x="341.0" y="467.0" fill="#645F56" font-size="12" text-anchor="middle">实测 CBMC 6.6.0（218/218 通过）· 规范 JSON · 帧与流控数学不变量</text>
       <text x="341.0" y="488.0" fill="#645F56" font-size="12" text-anchor="middle">零 SQLite、TLS、Socket 或文件系统副作用</text>
     </g>
     <g>
@@ -53,6 +53,6 @@
       <text x="814.0" y="488.0" fill="#645F56" font-size="12" text-anchor="middle">SQLite 3 · zlib · libyaml</text>
     </g>
     <rect x="36" y="524" width="928" height="38" rx="8" fill="#394DF2" stroke="none"/>
-    <text x="500.0" y="548" fill="#FDFCF9" font-size="13.5" text-anchor="middle" font-weight="600">156/156 双层形式化验证 · 29/29 端到端测试 · 12/12 协议全面领先 Traefik 3.7.19</text>
+    <text x="500.0" y="548" fill="#FDFCF9" font-size="13.5" text-anchor="middle" font-weight="600">204/204 三引擎形式化验证 + CBMC 218/218 · 34/34 端到端测试 · 12/12 吞吐全面领先 Traefik 3.7.19</text>
   </g>
 </svg>

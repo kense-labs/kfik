@@ -111,9 +111,9 @@ def render_lab_k_verify_gate(zh=False):
     lang = "zh" if zh else "en"
     return f"""<figure class="k-bbb-fig k-lab-fig" data-kfik-lab="k_verify_gate" data-lang="{lang}">
   <div class="k-bbb-fig-bar">
-    <span class="k-bbb-fig-label">{_t(zh, 'k verify --cross-check 双求解器三阶段证明门禁 · domain/verified_kernel.k (74/74)', 'k verify --cross-check Dual-Solver 3-Phase Proof Gate · domain/verified_kernel.k (74/74)')}</span>
+    <span class="k-bbb-fig-label">{_t(zh, 'k verify --cross-check 双求解器三阶段证明门禁 · domain/verified_kernel.k (102/102)', 'k verify --cross-check Dual-Solver 3-Phase Proof Gate · domain/verified_kernel.k (102/102)')}</span>
     <div class="k-bbb-fig-actions">
-      <button type="button" class="k-bbb-ctrl is-primary" data-kv-case="valid">{_t(zh, '合法内核 (74/74 PASS)', 'Valid Kernel (PASS)')}</button>
+      <button type="button" class="k-bbb-ctrl is-primary" data-kv-case="valid">{_t(zh, '合法内核 (102/102 PASS)', 'Valid Kernel (PASS)')}</button>
       <button type="button" class="k-bbb-ctrl" data-kv-case="vacuous">{_t(zh, '空真前提 (Vacuous)', 'Vacuous Precond')}</button>
       <button type="button" class="k-bbb-ctrl" data-kv-case="weak">{_t(zh, '弱规约 (Weak-Spec)', 'Weak-Spec')}</button>
       <button type="button" class="k-bbb-ctrl" data-kv-case="overflow">{_t(zh, '窗口溢出反例 (i64)', 'Window Overflow')}</button>
@@ -126,7 +126,7 @@ def render_lab_k_verify_gate(zh=False):
     <div class="k-lab-log" data-kv-log></div>
   </div>
   <figcaption class="k-bbb-figcap">
-    <span data-kv-cap>{_t(zh, '演示 <code>klang v0.9.0</code> 内置证明器与 Z3 交叉复核（<code>disagreements=0</code>）：阶段 1 见证可达性、阶段 2 变异体杀伤、阶段 3 全域证明并签发离线 <code>kfik.cert.json</code> 与 C11 BMC。', 'Demonstrates <code>klang v0.9.0</code> builtin + Z3 cross-checking (<code>disagreements=0</code>): Witness reachability, Planted Mutant rejection, Universal Proof & offline <code>kfik.cert.json</code> + C11 BMC.')}</span>
+    <span data-kv-cap>{_t(zh, '演示 <code>klang v0.9.1</code> 内置证明器与 Z3 交叉复核（<code>disagreements=0</code>）：阶段 1 见证可达性、阶段 2 变异体杀伤、阶段 3 全域证明并签发离线 <code>kfik.cert.json</code> 与实测 CBMC 6.6.0（218/218）。', 'Demonstrates <code>klang v0.9.1</code> builtin + Z3 cross-checking (<code>disagreements=0</code>): Witness reachability, Planted Mutant rejection, Universal Proof & offline <code>kfik.cert.json</code> + live CBMC 6.6.0 (218/218).')}</span>
     <span class="k-bbb-fig-stat" data-kv-stat>Ready · builtin + Z3</span>
   </figcaption>
 </figure>"""

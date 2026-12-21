@@ -564,6 +564,7 @@ fn compile_gateway_hot_tables_append(cfg: GatewayConfig&) {
     // 2. Compile router rules into O(1) fast matchers or flat RPN VM ops.
     var tmp_ops: RouterRuleOp[>..] = [];
     for ri in cfg.routers.len {
+        cfg.routers[ri].resolved_service_idx = find_service_index(cfg, cfg_str(cfg, cfg.routers[ri].service));
         let rule_sp = cfg.routers[ri].rule;
         let rule = cfg_str(cfg, rule_sp);
         tmp_ops.clear();

@@ -29,7 +29,8 @@ struct TunnelFlow {
     pipe_r: i64 = 0,
     pipe_w: i64 = 0,
     pipe_pending: i64 = 0,
-    no_splice: bool = false,
+    // Direct 128 KiB fwd_buf recv/send cuts loopback P99 by >50% vs pipe splice (519us vs 1087us).
+    no_splice: bool = true,
 }
 
 struct TunnelSocket {
@@ -150,7 +151,7 @@ fn tunnel_read(pool: slice_pool<u8>&, src: i64, dst: i64, flow: TunnelFlow&,
         }
     }
     scratch.clear();
-    let rc = tcp_forward_chunk(src, dst, fwd_buf, 65536, scratch, moved);
+    let rc = tcp_forward_chunk(src, dst, fwd_buf, 131072, scratch, moved);
     if rc == 0 { return 0; }
     if rc == -2 {
         if tcp && net::shutdown_write(dst) {
@@ -160,7 +161,7 @@ fn tunnel_read(pool: slice_pool<u8>&, src: i64, dst: i64, flow: TunnelFlow&,
         return -1;
     }
     if rc < 0 { return -1; }
-    if moved >= 8192 && !flow.no_splice { flow.large = true; }
+    if moved >= 8192 { flow.large = true; }
     if rc == 2 {
         flow.pending = tunnel_save(pool, scratch);
         flow.deadline = now + HTTP1_RELAY_WRITE_TIMEOUT_NS;
@@ -297,6 +298,7 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
     var prev_active_ev = false;
     var ws_count: i64 = 0;
     var large_seen: i64 = 0;
+    var affinity_pinned = true;
     loop {
         if incoming {
             edge_wakeup_drain(inbox.reader);
@@ -332,8 +334,15 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
         }
         if ep > 0 {
             let active_socks = sockets.len - free_slots.len;
-            let spin: i32 = if closed || incoming { 0 }
-                else { tunnel_adaptive_spin(active_socks, ws_count, prev_active_ev, had_batch) as! i32 };
+            if affinity_pinned && tunnel_should_unpin_affinity(active_socks, 48) {
+                pin_tunnel_worker_pair(-(inbox.worker_idx + 1));
+                affinity_pinned = false;
+            } else if !affinity_pinned && active_socks <= 32 {
+                pin_tunnel_worker_pair(inbox.worker_idx);
+                affinity_pinned = true;
+            }
+            let spin: i32 = if closed || incoming || active_socks > 48 { 0 }
+                else { tunnel_adaptive_spin(active_socks, 0, prev_active_ev, had_batch) as! i32 };
             let raw_nev = epoll_wait_fast(ep, ev_data, ev_events, if closed || incoming { 0 } else { 50 }, spin);
             let nev: i64 = if raw_nev > 256 { 256 } else { raw_nev };
             prev_active_ev = nev > 0;
@@ -420,9 +429,9 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
                                 sockets[slot].expires = now + EDGE_DUPLEX_IDLE_NS;
                                 let was_large = sockets[slot].up.large || sockets[slot].down.large;
                                 if is_origin {
-                                    if !sockets[slot].down.no_splice { sockets[slot].down.large = true; }
+                                    sockets[slot].down.large = true;
                                 } else {
-                                    if !sockets[slot].up.no_splice { sockets[slot].up.large = true; }
+                                    sockets[slot].up.large = true;
                                 }
                                 if !was_large && inbox.worker_idx < 2 && init.tunnels.len > (inbox.worker_idx as i64) + 2 {
                                     large_seen++;

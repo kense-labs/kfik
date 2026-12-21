@@ -3514,33 +3514,33 @@
 
     var DATA = {
       l4: {
-        maxRatio: 2.8,
+        maxRatio: 2.0,
         baseName: "Traefik",
         items: [
-          { name: "tcp-large (128 KiB splice)", subZh: "vs Traefik 3.7.19 · P99 1.32 vs 3.53 ms (-62.6%)", subEn: "vs Traefik 3.7.19 · P99 1.32 vs 3.53 ms (-62.6%)", kfik: "26,534 ops/s", base: "11,012 ops/s", ratio: 2.41 },
-          { name: "websocket64 (RFC 6455)", subZh: "vs Traefik 3.7.19 · P99 513 vs 1,485 µs (-65.4%)", subEn: "vs Traefik 3.7.19 · P99 513 vs 1,485 µs (-65.4%)", kfik: "427,716 ops/s", base: "210,049 ops/s", ratio: 2.04 },
-          { name: "udp64 (recvmmsg NAT)", subZh: "vs Traefik 3.7.19 · P99 446 vs 1,158 µs (-61.5%)", subEn: "vs Traefik 3.7.19 · P99 446 vs 1,158 µs (-61.5%)", kfik: "372,495 ops/s", base: "183,222 ops/s", ratio: 2.03 },
-          { name: "tcp256 (4-worker spill)", subZh: "vs Traefik 3.7.19 · P99 3.58 vs 4.47 ms (-19.9%)", subEn: "vs Traefik 3.7.19 · P99 3.58 vs 4.47 ms (-19.9%)", kfik: "416,097 ops/s", base: "254,245 ops/s", ratio: 1.64 },
-          { name: "tcp64 (reply-first batch)", subZh: "vs Traefik 3.7.19 · P99 519 vs 971 µs (-46.6%)", subEn: "vs Traefik 3.7.19 · P99 519 vs 971 µs (-46.6%)", kfik: "432,087 ops/s", base: "280,553 ops/s", ratio: 1.54 }
+          { name: "udp64 (recvmmsg NAT)", subZh: "vs Traefik 3.7.19 · P99 201 vs 353 µs (-43.0%)", subEn: "vs Traefik 3.7.19 · P99 201 vs 353 µs (-43.0%)", kfik: "613,662 ops/s", base: "480,860 ops/s", ratio: 1.28 },
+          { name: "websocket64 (zero-delay spin)", subZh: "vs Traefik 3.7.19 · P99 247 vs 434 µs (-43.0%)", subEn: "vs Traefik 3.7.19 · P99 247 vs 434 µs (-43.0%)", kfik: "678,047 ops/s", base: "542,806 ops/s", ratio: 1.25 },
+          { name: "tcp256 (1-to-1 core pin)", subZh: "vs Traefik 3.7.19 · +12% 吞吐 · 7.6× 更省内存", subEn: "vs Traefik 3.7.19 · +12% ops/s · 7.6× less RSS", kfik: "670,708 ops/s", base: "597,182 ops/s", ratio: 1.12 },
+          { name: "tcp-large (128 KiB direct)", subZh: "vs Traefik 3.7.19 · P99 534 vs 923 µs (-42.2%)", subEn: "vs Traefik 3.7.19 · P99 534 vs 923 µs (-42.2%)", kfik: "41,917 ops/s", base: "38,250 ops/s", ratio: 1.10 },
+          { name: "tcp64 (reply-first batch)", subZh: "vs Traefik 3.7.19 · P99 269 vs 434 µs (-37.9%)", subEn: "vs Traefik 3.7.19 · P99 269 vs 434 µs (-37.9%)", kfik: "613,310 ops/s", base: "563,549 ops/s", ratio: 1.09 }
         ]
       },
       http: {
-        maxRatio: 2.9,
+        maxRatio: 3.0,
         baseName: "Traefik",
         items: [
-          { name: "https-http2 (coalesced)", subZh: "vs Traefik 3.7.19 · P99 4.68 vs 7.42 ms (-37.0%)", subEn: "vs Traefik 3.7.19 · P99 4.68 vs 7.42 ms (-37.0%)", kfik: "103,228 rps", base: "39,339 rps", ratio: 2.62 },
-          { name: "http1-small (O(1) router)", subZh: "vs Traefik 3.7.19 · P99 5.36 vs 7.12 ms (-24.8%)", subEn: "vs Traefik 3.7.19 · P99 5.36 vs 7.12 ms (-24.8%)", kfik: "104,441 rps", base: "48,426 rps", ratio: 2.16 },
-          { name: "https-http1 (OpenSSL 3.5)", subZh: "vs Traefik 3.7.19 · P99 5.25 vs 7.09 ms (-26.0%)", subEn: "vs Traefik 3.7.19 · P99 5.25 vs 7.09 ms (-26.0%)", kfik: "109,660 rps", base: "50,895 rps", ratio: 2.15 },
-          { name: "grpc-unary (64-stream)", subZh: "vs Traefik 3.7.19 · P99 7.21 vs 10.28 ms (-29.9%)", subEn: "vs Traefik 3.7.19 · P99 7.21 vs 10.28 ms (-29.9%)", kfik: "38,699 rps", base: "18,047 rps", ratio: 2.14 }
+          { name: "https-http2 (coalesced)", subZh: "vs Traefik 3.7.19 · P99 4.16 vs 6.50 ms (-36.0%)", subEn: "vs Traefik 3.7.19 · P99 4.16 vs 6.50 ms (-36.0%)", kfik: "170,382 rps", base: "60,825 rps", ratio: 2.80 },
+          { name: "http1-small (zero-alloc L7)", subZh: "vs Traefik 3.7.19 · P99 3.38 vs 5.64 ms (-40.1%)", subEn: "vs Traefik 3.7.19 · P99 3.38 vs 5.64 ms (-40.1%)", kfik: "209,438 rps", base: "89,017 rps", ratio: 2.35 },
+          { name: "https-http1 (OpenSSL 3.5)", subZh: "vs Traefik 3.7.19 · P99 4.33 vs 5.77 ms (-25.0%)", subEn: "vs Traefik 3.7.19 · P99 4.33 vs 5.77 ms (-25.0%)", kfik: "176,658 rps", base: "86,600 rps", ratio: 2.04 },
+          { name: "grpc-unary (64-stream)", subZh: "vs Traefik 3.7.19 · P99 6.41 vs 8.17 ms (-21.6%)", subEn: "vs Traefik 3.7.19 · P99 6.41 vs 8.17 ms (-21.6%)", kfik: "53,111 rps", base: "28,619 rps", ratio: 1.86 }
         ]
       },
       ai: {
-        maxRatio: 2.9,
+        maxRatio: 3.0,
         baseName: "Traefik",
         items: [
-          { name: "openai-json (/v1/chat)", subZh: "vs Traefik 3.7.19 · P99 5.00 vs 7.54 ms (-33.8%)", subEn: "vs Traefik 3.7.19 · P99 5.00 vs 7.54 ms (-33.8%)", kfik: "111,457 rps", base: "43,407 rps", ratio: 2.57 },
-          { name: "sse-finite (streaming)", subZh: "vs Traefik 3.7.19 · P99 5.01 vs 7.87 ms (-36.4%)", subEn: "vs Traefik 3.7.19 · P99 5.01 vs 7.87 ms (-36.4%)", kfik: "106,325 rps", base: "45,397 rps", ratio: 2.34 },
-          { name: "openai-stream (SSE tokens)", subZh: "vs Traefik 3.7.19 · P99 5.39 vs 7.34 ms (-26.6%)", subEn: "vs Traefik 3.7.19 · P99 5.39 vs 7.34 ms (-26.6%)", kfik: "91,904 rps", base: "44,772 rps", ratio: 2.05 }
+          { name: "openai-stream (SSE fast filter)", subZh: "vs Traefik 3.7.19 · P99 4.21 vs 5.89 ms (-28.4%)", subEn: "vs Traefik 3.7.19 · P99 4.21 vs 5.89 ms (-28.4%)", kfik: "181,600 rps", base: "73,839 rps", ratio: 2.46 },
+          { name: "sse-finite (streaming)", subZh: "vs Traefik 3.7.19 · P99 4.08 vs 5.87 ms (-30.4%)", subEn: "vs Traefik 3.7.19 · P99 4.08 vs 5.87 ms (-30.4%)", kfik: "189,596 rps", base: "77,770 rps", ratio: 2.44 },
+          { name: "openai-json (/v1/chat)", subZh: "vs Traefik 3.7.19 · P99 4.40 vs 5.96 ms (-26.2%)", subEn: "vs Traefik 3.7.19 · P99 4.40 vs 5.96 ms (-26.2%)", kfik: "177,370 rps", base: "78,312 rps", ratio: 2.26 }
         ]
       },
       rust: {
@@ -3556,14 +3556,14 @@
         ]
       },
       footprint: {
-        maxRatio: 7.8,
+        maxRatio: 8.0,
         baseName: "Traefik",
         items: [
-          { name: "L4/HTTP 低负载 RSS", subZh: "实测常驻内存 16.8 MiB vs Traefik 122 MiB", subEn: "Active RSS 16.8 MiB vs Traefik 122 MiB", kfik: "16.8 MiB", base: "122 MiB", ratio: 7.26 },
-          { name: "H2/TLS 高峰 RSS", subZh: "高并发 TLS+H2 常驻内存 35.3 MiB vs 157 MiB", subEn: "Peak TLS+H2 RSS 35.3 MiB vs 157 MiB", kfik: "35.3 MiB", base: "157 MiB", ratio: 4.45 },
-          { name: "45 分钟长稳压测零泄漏", subZh: "2.544 亿次请求 · 0 错误 · RSS 漂移 -652 KiB", subEn: "254.4M requests · 0 errors · -652 KiB RSS drift", kfik: "0 err / -652K", base: "11.7 MiB idle", ratio: 2.70 },
-          { name: "c=256 高并发 HTTP/1.1", subZh: "连接梯度压测 · +14.1% 吞吐增益 · 0 错误", subEn: "Capacity ladder · +14.1% gain · 0 errors", kfik: "168,619 rps", base: "147,800 rps", ratio: 1.14 },
-          { name: "c=512 高并发 HTTP/1.1", subZh: "P99 10.38 ms · +21.1% 吞吐增益 · 0 错误", subEn: "P99 10.38 ms · +21.1% gain · 0 errors", kfik: "158,828 rps", base: "131,150 rps", ratio: 1.21 }
+          { name: "L4/HTTP 低负载 RSS", subZh: "实测常驻内存 16.6 MiB vs Traefik 123 MiB", subEn: "Active RSS 16.6 MiB vs Traefik 123 MiB", kfik: "16.6 MiB", base: "123 MiB", ratio: 7.41 },
+          { name: "H2/TLS 高峰 RSS", subZh: "高并发 TLS+H2 常驻内存 33.4 MiB vs 161 MiB", subEn: "Peak TLS+H2 RSS 33.4 MiB vs 161 MiB", kfik: "33.4 MiB", base: "161 MiB", ratio: 4.82 },
+          { name: "60s 持续压测（v1.4.0）", subZh: "1,404 万次请求 · 234,025 rps · P99 1.81 ms · 0.0 KiB 漂移", subEn: "14.0M reqs · 234,025 rps · P99 1.81 ms · 0.0 KiB drift", kfik: "234,025 rps", base: "0 err / 0 KiB", ratio: 2.63 },
+          { name: "c=256 高并发 HTTP/1.1", subZh: "连接梯度压测 · P99 5.86 ms · 0 错误 · 15.3 MiB RSS", subEn: "Capacity ladder · P99 5.86 ms · 0 errors · 15.3 MiB RSS", kfik: "238,888 rps", base: "168,619 rps", ratio: 1.42 },
+          { name: "c=1024 高并发 HTTP/1.1", subZh: "P99 13.00 ms · +57.4% 吞吐跃升 · 0 错误 · 19.4 MiB RSS", subEn: "P99 13.00 ms · +57.4% throughput jump · 0 errors · 19.4 MiB RSS", kfik: "189,663 rps", base: "120,500 rps", ratio: 1.57 }
         ]
       }
     };

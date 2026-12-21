@@ -1,6 +1,6 @@
 # 架构设计与 DDD 边界
 
-`kfik` 采用**纯 K 单二进制（`klang v0.9.0`）**与严格的领域驱动设计（DDD）分层，确保帧边界、HTTP/2 流控与三层预算等关键不变量完全脱离 I/O 副作用，支持编译器原生数学证明。
+`kfik` 采用**纯 K 单二进制（`klang v0.9.1`）**与严格的领域驱动设计（DDD）分层，确保帧边界、HTTP/2 流控与三层预算等关键不变量完全脱离 I/O 副作用，支持编译器原生数学证明。
 
 ![kfik 纯 K 分层架构](../diagrams/svg/zh/kfik-layered-architecture.svg)
 

@@ -22,6 +22,6 @@ Click any diagram (or its **Inspect** button) to open the full-resolution lightb
 
 ![AI MaaS and Control Plane](diagrams/svg/maas-control-plane.svg)
 
-## 6. 156/156 Dual-Layer Formal Verification & C11 BMC Matrix
+## 6. 204/204 Triple-Engine Formal Verification & Live CBMC 6.6.0 Matrix
 
 ![Formal Verification Matrix](diagrams/svg/formal-verification-matrix.svg)

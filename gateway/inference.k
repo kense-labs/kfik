@@ -122,7 +122,7 @@ fn openai_extract_usage_tokens(resp_body: const u8[:], out_prompt: i64&, out_com
     out_prompt = 0;
     out_completion = 0;
     let trimmed = trim_ascii(resp_body);
-    if trimmed.len == 0 { return false; }
+    if trimmed.len == 0 || find_bytes(trimmed, "\"usage\"") < 0 { return false; }
 
     if trimmed[0] == '{' {
         var doc: json::Node[>..] = [];
@@ -142,7 +142,7 @@ fn openai_extract_usage_tokens(resp_body: const u8[:], out_prompt: i64&, out_com
         pos = nl + 1;
         if !starts_with(line, "data:") { continue; }
         let payload = trim_ascii(line[5..]);
-        if payload.len == 0 || bytes_eq(payload, "[DONE]") { continue; }
+        if payload.len == 0 || bytes_eq(payload, "[DONE]") || find_bytes(payload, "\"usage\"") < 0 { continue; }
         var cdoc: json::Node[>..] = [];
         var cdec: u8[>..] = [];
         let croot, _ = json::parse(payload, cdoc, cdec);

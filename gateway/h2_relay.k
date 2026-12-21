@@ -409,6 +409,9 @@ root struct H2DirectGrpc {
     scratch_target: u8[>..] = [],
     scratch_authority: u8[>..] = [],
     scratch_req_hblock: u8[>..] = [],
+    scratch_d_names: Span[>..] = [],
+    scratch_d_vals: Span[>..] = [],
+    scratch_d_buf: u8[>..] = [],
 }
 
 struct H2RelayStream {
@@ -1060,6 +1063,9 @@ fn h2_direct_grpc_reset_scratch(dg: H2DirectGrpc&) {
     dg.scratch_target.clear();
     dg.scratch_authority.clear();
     dg.scratch_req_hblock.clear();
+    dg.scratch_d_names.clear();
+    dg.scratch_d_vals.clear();
+    dg.scratch_d_buf.clear();
 }
 
 fn h2_direct_grpc_append_wu(tx: u8[>..]&, sid: u64, inc: i64) {
@@ -1530,9 +1536,9 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
         var any_ended = false;
         var proto_err = false;
         var frame_now: i64 = 0;
-        var d_names: Span[>..] = [];
-        var d_vals: Span[>..] = [];
-        var d_buf: u8[>..] = [];
+        let d_names .= dg.scratch_d_names;
+        let d_vals .= dg.scratch_d_vals;
+        let d_buf .= dg.scratch_d_buf;
         var c_hblock: u8[>..] = [];
         while dg.rx.len - dg.rx_off >= 9 {
             let off = dg.rx_off;
@@ -2622,10 +2628,14 @@ fn h2_relay_store_account(state: H2ConnState&, service: i64, route: i64, started
 fn http_upstream_backend_current(cfg: GatewayConfig&, balancer: BalancerPool&, upstream: HttpUpstreamLease) -> bool {
     let service = upstream.service;
     let backend = upstream.backend;
-    return service >= 0 && service < cfg.services.len && service < balancer.services.len &&
+    if !(service >= 0 && service < cfg.services.len && service < balancer.services.len &&
         backend >= 0 && backend < cfg.services[service].server_count &&
-        balancer.services[service].backends[backend].generation == upstream.generation &&
-        fnv1a_64(cfg_str(cfg, cfg.services[service].servers[backend].url)) == upstream.url_hash;
+        balancer.services[service].backends[backend].generation == upstream.generation) {
+        return false;
+    }
+    let srv = cfg.services[service].servers[backend];
+    let h = if srv.parsed_ok { srv.url_hash } else { fnv1a_64(cfg_str(cfg, srv.url)) };
+    return h == upstream.url_hash;
 }
 
 fn finish_http_upstream(cfg: GatewayConfig&, balancer: BalancerPool&, pool: UpstreamPool&,
@@ -2636,7 +2646,7 @@ fn finish_http_upstream(cfg: GatewayConfig&, balancer: BalancerPool&, pool: Upst
     let current = http_upstream_backend_current(cfg, balancer, upstream);
     if current {
         if cancelled_dial { h2_abandon_backend_lease(balancer, service, backend); }
-        else { balancer_release_ex(balancer, service, backend, ok, cfg.services[service].passive_eject_ms, now_unix_us()); }
+        else { balancer_release_ex(balancer, service, backend, ok, cfg.services[service].passive_eject_ms, 0); }
     }
     if current && ok && keep_alive && upstream.transport.net_fd > 0 {
         upstream.transport.ep_registered = false;

@@ -1,25 +1,25 @@
 # Performance Benchmarks (12/12 All-Lead vs Traefik & Rust)
 
-`kfik` v1.3.0 (`klang v0.9.0+8365a60`, `-O3 --lto`) leads **Traefik 3.7.19** on **12/12 protocols** in both median throughput (`1.54×–2.62×`) and median P99 latency (`-19.9%` to `-65.4%`), while using **4.4×–7.3× less memory** and zero errors across a 45-minute (254.4M-request) lab soak.
+`kfik` v1.4.0 (`klang v0.9.1+708db40`, `-O3 --lto --bce-test`) leads **Traefik 3.7.19** on **12/12 protocols** in median throughput (`1.09×–2.80×`), sweeps **11/12 protocols 3/3** on both throughput and P99 latency (`-21.6%` to `-43.0%` P99, **33/36** dual wins), and uses **4.4×–7.6× less memory** (**16.6–33.4 MiB** RSS vs **123–161 MiB**) with zero errors.
 
-## 1. 12-Protocol × 3-Round Showdown vs Traefik 3.7.19 (`all_lead=True`)
+## 1. 12-Protocol × 3-Round Showdown vs Traefik 3.7.19 (`v1.4.0`)
 
-Same-host Linux ARM64 CPU-pinned paired benchmark (`12 profiles × 3 rotated rounds = 72/72 trials, 0 errors`, **33/36** same-round dual wins, `kfik` RSS **16.8–35.3 MiB** vs Traefik **122–157 MiB**):
+Same-host Linux ARM64 CPU-pinned paired benchmark (`12 profiles × 3 rotated rounds = 72/72 trials, 0 errors`, **12/12** throughput wins, **33/36** same-round dual wins, `kfik` RSS **16.6–33.4 MiB** vs Traefik **123–161 MiB**):
 
-| Profile | `kfik` (ops/s) | Traefik 3.7.19 (ops/s) | Throughput | `kfik` P99 | Traefik P99 | P99 Delta | Rounds Won |
+| Profile | `kfik` v1.4.0 (ops/s) | Traefik 3.7.19 (ops/s) | Throughput | `kfik` P99 | Traefik P99 | P99 Delta | Rounds Won |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| `tcp64` | **432,087** | 280,553 | **1.54×** | **518.7 µs** | 971.0 µs | **-46.6%** | 3/3 |
-| `tcp256` | **416,097** | 254,245 | **1.64×** | **3.58 ms** | 4.47 ms | **-19.9%** | 2/3 |
-| `tcp-large` | **26,534** | 11,012 | **2.41×** | **1.32 ms** | 3.53 ms | **-62.6%** | 2/3 |
-| `websocket64` | **427,716** | 210,049 | **2.04×** | **513.1 µs** | 1,484.7 µs | **-65.4%** | 2/3 |
-| `udp64` | **372,495** | 183,222 | **2.03×** | **446.3 µs** | 1,158.2 µs | **-61.5%** | 3/3 |
-| `http1-small` | **104,441** | 48,426 | **2.16×** | **5.36 ms** | 7.12 ms | **-24.8%** | 3/3 |
-| `https-http1` | **109,660** | 50,895 | **2.15×** | **5.25 ms** | 7.09 ms | **-26.0%** | 3/3 |
-| `https-http2` | **103,228** | 39,339 | **2.62×** | **4.68 ms** | 7.42 ms | **-37.0%** | 3/3 |
-| `sse-finite` | **106,325** | 45,397 | **2.34×** | **5.01 ms** | 7.87 ms | **-36.4%** | 3/3 |
-| `grpc-unary` | **38,699** | 18,047 | **2.14×** | **7.21 ms** | 10.28 ms | **-29.9%** | 3/3 |
-| `openai-json` | **111,457** | 43,407 | **2.57×** | **5.00 ms** | 7.54 ms | **-33.8%** | 3/3 |
-| `openai-stream` | **91,904** | 44,772 | **2.05×** | **5.39 ms** | 7.34 ms | **-26.6%** | 3/3 |
+| `tcp64` | **613,310** | 563,549 | **1.09×** | **269.4 µs** | 433.5 µs | **-37.9%** | 3/3 |
+| `tcp256` | **670,708** | 597,182 | **1.12×** | 2.48 ms | 2.36 ms | +4.9% | 0/3 |
+| `tcp-large` | **41,917** | 38,250 | **1.10×** | **533.9 µs** | 923.4 µs | **-42.2%** | 3/3 |
+| `websocket64` | **678,047** | 542,806 | **1.25×** | **247.4 µs** | 434.0 µs | **-43.0%** | 3/3 |
+| `udp64` | **613,662** | 480,860 | **1.28×** | **201.2 µs** | 353.2 µs | **-43.0%** | 3/3 |
+| `http1-small` | **209,438** | 89,017 | **2.35×** | **3.38 ms** | 5.64 ms | **-40.1%** | 3/3 |
+| `https-http1` | **176,658** | 86,600 | **2.04×** | **4.33 ms** | 5.77 ms | **-25.0%** | 3/3 |
+| `https-http2` | **170,382** | 60,825 | **2.80×** | **4.16 ms** | 6.50 ms | **-36.0%** | 3/3 |
+| `sse-finite` | **189,596** | 77,770 | **2.44×** | **4.08 ms** | 5.87 ms | **-30.4%** | 3/3 |
+| `grpc-unary` | **53,111** | 28,619 | **1.86×** | **6.41 ms** | 8.17 ms | **-21.6%** | 3/3 |
+| `openai-json` | **177,370** | 78,312 | **2.26×** | **4.40 ms** | 5.96 ms | **-26.2%** | 3/3 |
+| `openai-stream` | **181,600** | 73,839 | **2.46×** | **4.21 ms** | 5.89 ms | **-28.4%** | 3/3 |
 
 ## 2. Paired Baseline Comparison vs Previous Rust `kfik` & Traefik 3.8.1
 
@@ -46,8 +46,9 @@ Repository evidence: [`reports/linux-20261214/tunnels/matrix105/paired.txt`](../
 | --- | --- |
 | Cold Start (P50 / min) | **6.15 ms** P50 (min **5.57 ms**) |
 | Zero-Downtime `SIGHUP` Reload | **0.89 ms** P50, **109,647 / 109,647** OK (**0 errors**) |
-| HTTP/1.1 Concurrency `c = 64` | **126,389 rps**, 0 errors |
-| HTTP/1.1 Concurrency `c = 256` | **168,619 rps** (+14.1%), 0 errors |
-| HTTP/1.1 Concurrency `c = 512` | **158,828 rps** (+21.1%), P99 **10.38 ms**, 0 errors |
-| HTTP/1.1 Concurrency `c = 1,024` | **120,545 rps**, P99 **20.87 ms**, 0 errors |
+| HTTP/1.1 Concurrency `c = 64` | **191,227 rps**, P99 **3.62 ms**, 14.0 MiB RSS, 0 errors |
+| HTTP/1.1 Concurrency `c = 256` | **238,888 rps**, P99 **5.86 ms**, 15.3 MiB RSS, 0 errors |
+| HTTP/1.1 Concurrency `c = 512` | **221,970 rps**, P99 **8.99 ms**, 17.1 MiB RSS, 0 errors |
+| HTTP/1.1 Concurrency `c = 1,024` | **189,663 rps**, P99 **13.00 ms**, 19.4 MiB RSS, 0 errors |
+| **60 s Lab Soak (`v1.4.0`, `c = 64`)** | **14,041,593** requests (**234,025 rps**, P99 **1.81 ms**, **0 errors**), RSS drift **0.0 KiB** |
 | **45-Min (2,700 s) Lab Soak** (`c = 64`) | **254,393,121** requests (**0 errors**), RSS drift **-652.0 KiB** (`post_idle_rss = 11.7 MiB`), **0** FD leaks (`post_idle_fds = 97`) |

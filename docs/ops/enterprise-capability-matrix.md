@@ -1,6 +1,6 @@
 # Enterprise Capability Evidence Matrix: K (`kfik`) vs Rust (`kfik`) vs Traefik
 
-This matrix maps every enterprise gateway, AI gateway, and control-plane capability across the K-language (`klang v0.9.0+8365a60`) implementation, the prior Rust `kfik` baseline, and upstream Traefik, with concrete source paths and executable verification suites.
+This matrix maps every enterprise gateway, AI gateway, and control-plane capability across the K-language (`klang v0.9.1+708db40`) implementation, the prior Rust `kfik` baseline, and upstream Traefik, with concrete source paths and executable verification suites.
 
 > **Maturity Status**: `production-candidate` (verified by `scripts/check-enterprise-ga-status.py`).
 > External gates remaining Open: `published-long-soak`, `independent-security-review`, `production-adoption`.
@@ -50,4 +50,4 @@ This matrix maps every enterprise gateway, AI gateway, and control-plane capabil
 | Integrated `kfik witness` (Ed25519 Signed Audit Chain & Restart Continuity) | `control_plane/witness.k` | `control-plane/src/witness.rs` | Not built-in | `tests/witness_shutdown.py` (10 TLS restarts, 100 health checks), `tests/e2e_parity.sh` `[4/21],[19/21],[20/21]` |
 | Integrated `kfik recovery` (Fenced X25519 `age_v1` + Ed25519 Handoff & Restore) | `control_plane/recovery.k`, `control_plane/age_v1.k`, `native/kgw_sys.c` | `control-plane/src/recovery.rs` | Not built-in | `tests/control_plane_test.k`, `tests/e2e_parity.sh` `[21/21]` |
 | Self-Update & Checksum Verification | `cmd/main.k`, `gateway/self_update.k` | `src/self_update.rs` | Not built-in | `tests/self_update.py`, `scripts/test-install.sh` |
-| Formal Verification (Native K `k verify --cross-check` + C11 BMC + Z3 SMT Invariants & Mutation Detection) | `domain/verified_kernel.k` (74 native contracts / 148 obligations + `verification/kfik.verify.lock` + `verification/kfik.cert.json` + `verification/kfik_bmc.c`), `verification/prove.py` (80 proofs), `verification/mutations.py` (80 detections), `scripts/prove-wire.py` (2 proofs) | N/A | N/A | `make verify-native`, `make emit-bmc`, `make formal`, `python3 -B scripts/prove-wire.py`, `make bce-test` |
+| Formal Verification (Triple-Engine: Native K `k verify --cross-check` + Live CBMC 6.6.0 C11 BMC + Z3 SMT Invariants & Mutation Detection) | `domain/verified_kernel.k` (102 native contracts / 204 obligations + `verification/kfik.verify.lock` + `verification/kfik.cert.json` + `verification/kfik_bmc.c` 218/218 CBMC assertions), `verification/prove.py` (100 proofs), `verification/mutations.py` (100 detections), `scripts/prove-wire.py` (2 proofs) | N/A | N/A | `make verify-native`, `make cbmc-verify`, `make formal`, `python3 -B scripts/prove-wire.py`, `make bce-test` |

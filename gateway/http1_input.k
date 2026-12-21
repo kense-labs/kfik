@@ -30,7 +30,7 @@ fn http1_read_edge_request(relay: Http1Relay&, client: Transport, raw: u8[>..]&,
     }
     var parsed = false;
     for iter in 24 {
-        if iter > 0 { now = clock_ns(); }
+        if iter > 0 && worker_now == 0 { now = clock_ns(); }
         if now >= input.deadline { return -1; }
         if relay.request.len == 0 {
             let offset = take_http_request_head(raw, req);
@@ -103,7 +103,8 @@ fn http1_read_edge_request(relay: Http1Relay&, client: Transport, raw: u8[>..]&,
             return HTTP1_INPUT_PENDING;
         }
         if count <= 0 { return -1; }
-        input.deadline = clock_ns() + HTTP1_IDLE_TIMEOUT_NS;
+        if worker_now == 0 { now = clock_ns(); }
+        input.deadline = now + HTTP1_IDLE_TIMEOUT_NS;
     }
     relay.state.client_events = 1;
     relay.state.wake_at = clock_ns();

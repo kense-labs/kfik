@@ -222,5 +222,42 @@ fn main() {
     assert(kgateway::http1_header_count_valid(63, 64) && !kgateway::http1_header_count_valid(64, 64));
     assert(kgateway::edge_balancer_fast_skip_safe(1, false, false) && !kgateway::edge_balancer_fast_skip_safe(2, false, false));
 
+    assert(kgateway::h2_settings_frame_len_valid(18) && !kgateway::h2_settings_frame_len_valid(7));
+    assert(kgateway::h2_continuation_flood_ok(31, 32) && !kgateway::h2_continuation_flood_ok(32, 32));
+    assert(kgateway::h2_rst_stream_budget_ok(99, 100) && !kgateway::h2_rst_stream_budget_ok(100, 100));
+    assert(kgateway::h2_header_list_size_ok(60000, 5536, 65536) && !kgateway::h2_header_list_size_ok(60000, 5537, 65536));
+    assert(kgateway::h2_goaway_stream_admissible(5, 5, true) && !kgateway::h2_goaway_stream_admissible(7, 5, true));
+    assert(kgateway::hpack_int_prefix_mask(5) == 31 && kgateway::hpack_int_prefix_mask(8) == 255);
+    assert(kgateway::hpack_ring_slot_index(14, 5, 16) == 3);
+
+    assert(kgateway::ws_control_frame_len_valid(0x9, 125) && !kgateway::ws_control_frame_len_valid(0x9, 126));
+    assert(kgateway::ws_close_code_valid(1000) && !kgateway::ws_close_code_valid(1005));
+    assert(kgateway::ws_frame_header_bytes(100, true) == 6 && kgateway::ws_frame_header_bytes(70000, false) == 10);
+    let wsf_n, wsf_ok = kgateway::ws_fragment_accum_ok(1000, 500, 2000);
+    assert(wsf_ok && wsf_n == 1500);
+    let _, wsf_bad = kgateway::ws_fragment_accum_ok(1500, 501, 2000);
+    assert(!wsf_bad);
+    assert(kgateway::ws_mask_key_offset(7) == 3);
+
+    assert(kgateway::openai_total_tokens_checked(120, 45) == 165);
+    assert(kgateway::openai_tpm_settle_delta(100, 60) == -40);
+    assert(kgateway::openai_kv_affinity_slot(12345, 4) == 1);
+    assert(kgateway::openai_sse_chunk_within_cap(1024, 512, 4096) && !kgateway::openai_sse_chunk_within_cap(4000, 100, 4096));
+    assert(kgateway::openai_retry_after_clamped(0) == 1 && kgateway::openai_retry_after_clamped(9999) == 3600);
+
+    assert(kgateway::health_hysteresis_next(true, 0, 2, 2, 3) && !kgateway::health_hysteresis_next(true, 0, 3, 2, 3));
+    assert(kgateway::health_hysteresis_next(false, 2, 0, 2, 3) && !kgateway::health_hysteresis_next(false, 1, 0, 2, 3));
+    assert(kgateway::reload_gen_advance(41) == 42);
+    assert(kgateway::reload_drain_deadline_checked(1000, 50) == 50001000);
+    assert(kgateway::weighted_revision_slot(105, 100) == 5);
+    assert(kgateway::weighted_revision_select_two(19, 20, 80) == 0 && kgateway::weighted_revision_select_two(20, 20, 80) == 1);
+
+    assert(kgateway::audit_chain_seq_next(10, 11) && !kgateway::audit_chain_seq_next(10, 12));
+    assert(kgateway::revocation_freshness_ok(5000, 4000, 1000) && !kgateway::revocation_freshness_ok(5001, 4000, 1000));
+    assert(kgateway::http1_header_bytes_ok(65532, 4, 65536) && !kgateway::http1_header_bytes_ok(65533, 4, 65536));
+    assert(kgateway::http1_uri_len_valid(1024, 16384) && !kgateway::http1_uri_len_valid(0, 16384));
+    assert(kgateway::http1_body_limit_ok(100, 100) && !kgateway::http1_body_limit_ok(101, 100));
+    assert(kgateway::http1_keepalive_requests_ok(999, 1000) && !kgateway::http1_keepalive_requests_ok(1000, 1000));
+
     print("PASS: domain_test");
 }

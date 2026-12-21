@@ -160,12 +160,13 @@ fn balancer_release_ex(
     } else {
         b.consecutive_failures++;
         if balancer_should_eject(b.consecutive_failures, 3) {
+            let ts = if now_us > 0 { now_us } else { now_unix_us() };
             b.healthy = false;
-            b.ejected_until_us = now_us + max(100, eject_ms) * 1000;
+            b.ejected_until_us = ts + max(100, eject_ms) * 1000;
         }
     }
 }
 
 fn balancer_release(pool: BalancerPool&, svc_idx: i64, backend_idx: i64, success: bool) {
-    balancer_release_ex(pool, svc_idx, backend_idx, success, 10000, now_unix_us());
+    balancer_release_ex(pool, svc_idx, backend_idx, success, 10000, 0);
 }

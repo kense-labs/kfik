@@ -1067,8 +1067,12 @@ fn execute_edge_request_ex(
     stats.total_requests += 1;
     let method = msg_str(req, req.method);
     let path = msg_str(req, req.path);
-    let host_h, has_host = msg_header(req, "Host");
-    let host = if has_host { host_h } else { "" };
+    let host = if req.host_hdr_idx >= 0 && req.host_hdr_idx < req.h_vals.len {
+        msg_str(req, req.h_vals[req.host_hdr_idx])
+    } else {
+        let host_h, has_host = msg_header(req, "Host");
+        if has_host { host_h } else { "" }
+    };
     var tmp_status: i32 = 200;
 
     if cfg.acme_runtime > 0 && starts_with(path, ACME_CHALLENGE_PATH) {
@@ -1121,14 +1125,18 @@ fn execute_edge_request_ex(
             stats, out_resp, out_extra_resp_hdrs, h2_stream_id, out_streamed, up_pool, start_us, h2_conn, "", http1_relay);
     }
     let svc_name = cfg_str(cfg, rt.service);
-    let svc_idx = find_service_index(cfg, svc_name);
+    let svc_idx = if rt.resolved_service_idx >= 0 && rt.resolved_service_idx < cfg.services.len {
+        rt.resolved_service_idx
+    } else {
+        find_service_index(cfg, svc_name)
+    };
     if svc_idx < 0 {
         stats.upstream_errors += 1;
         return respond_edge_json_metric(client, capture_only, req.keep_alive, 502, "{\"error\":{\"code\":\"unknown_service\",\"message\":\"router targets unknown service\"}}", out_resp, tmp_status, stats, start_us);
     }
 
-    var eff_path: u8[>..] = [];
-    eff_path.append(path);
+    var eff_path_buf: u8[>..] = [];
+    if rt.middleware_count > 0 { eff_path_buf.append(path); }
     var extra_req_hdrs: u8[>..] = [];
     if cfg.tracing_enabled {
         prepare_trace_and_req_id(req, extra_req_hdrs, out_extra_resp_hdrs);
@@ -1151,7 +1159,7 @@ fn execute_edge_request_ex(
         if mw_idx < 0 { continue; }
         let mw = cfg.middlewares[mw_idx];
         let kind = cfg_str(cfg, mw.kind);
-        if rewrite_edge_path(cfg, mw, eff_path) { continue; }
+        if rewrite_edge_path(cfg, mw, eff_path_buf) { continue; }
         if bytes_eq(kind, "cors") {
             append_cors_headers(mw, cfg, out_extra_resp_hdrs);
             if ascii_eq_ignore_case(method, "OPTIONS") { cors_preflight = true; }
@@ -1272,6 +1280,7 @@ fn execute_edge_request_ex(
         return transport_write_all(client, pre) && req.keep_alive;
     }
 
+    let eff_path = if rt.middleware_count > 0 { eff_path_buf[..] } else { path };
     var op: u8[>..] = [];
     var maas_model: u8[>..] = [];
     var maas_cache_key: u8[>..] = [];
@@ -1292,15 +1301,22 @@ fn execute_edge_request_ex(
             return respond_edge_json_metric(client, capture_only, req.keep_alive, 403, "{\"error\":{\"code\":\"model_not_allowed\",\"message\":\"requested model is not permitted on this service\"}}", out_resp, tmp_status, stats, start_us);
         }
     }
+    let del_tick, has_del = msg_header(req, "X-Kense-Delegation-Ticket");
+    let has_del_val = has_del && trim_ascii(del_tick).len > 0;
+    let need_policy_meta = spool.spool_file.len > 0 || pa.keys.len > 0 || pa.policy_reader != 0 ||
+        pa.max_revocation_age_us > 0 || pa.signing_priv_pem.len > 0 || rt.accept_delegation ||
+        has_del_val || (req.body.len > 0 && bytes_eq(method, "POST"));
     var target_urn: u8[>..] = [];
     if maas_rc == 200 && maas_model.len > 0 {
-        target_urn.append("urn:plat:maas:model:");
-        target_urn.append(maas_model);
-    } else {
+        if need_policy_meta {
+            target_urn.append("urn:plat:maas:model:");
+            target_urn.append(maas_model);
+        }
+    } else if need_policy_meta {
         target_urn.append(svc_name);
     }
-    if maas_rc == 0 {
-        if !inspect_rpc_operation(path, msg_str(req, req.body), op) {
+    if maas_rc == 0 && need_policy_meta {
+        if !(req.body.len > 0 && inspect_rpc_operation(path, msg_str(req, req.body), op)) {
             op.append(svc_name);
             op.push('.');
             op.append(method);
@@ -1310,8 +1326,7 @@ fn execute_edge_request_ex(
     var del_verified = false;
     var del_tenant: u8[>..] = [];
     var del_sub: u8[>..] = [];
-    let del_tick, has_del = msg_header(req, "X-Kense-Delegation-Ticket");
-    if has_del && trim_ascii(del_tick).len > 0 {
+    if has_del_val {
         var del_claims: u8[>..] = [];
         var del_err: u8[>..] = [];
         let now_sec = now_unix_us() / 1000000;
@@ -1354,57 +1369,62 @@ fn execute_edge_request_ex(
     var env_lbl: u8[>..] = [];
     var subject_lbl: u8[>..] = [];
 
-    let auth_h, has_auth = msg_header(req, "Authorization");
-    let xkey_h, has_xkey = msg_header(req, "X-API-Key");
     // Keep-alive requests and new HTTP/2 streams may never re-enter the job queue.
     if !admission_refresh_policy(pa) {
         stats.rejected_requests += 1;
         return respond_edge_json_metric(client, capture_only, req.keep_alive, 503,
             "{\"error\":\"policy unavailable\"}", out_resp, tmp_status, stats, start_us);
     }
-    if del_verified && rt.accept_delegation && !has_auth && !has_xkey {
-        tenant_lbl.append(del_tenant);
-        subject_lbl.append(if del_sub.len > 0 { del_sub } else { "delegated" });
-    } else if pa.keys.len > 0 || pa.max_revocation_age_us > 0 {
-        var tok: u8[>..] = [];
-        if has_auth && starts_with(auth_h, "Bearer ") {
-            tok.append(auth_h[7..]);
-        } else if has_xkey {
-            tok.append(xkey_h);
-        }
-        var res_id: u8[>..] = [];
-        var adm_err: u8[>..] = [];
-        let now_us = now_unix_us();
-        let adm_st, key_idx = admission_check_and_reserve(pa, tok, op, now_us, res_id, adm_err);
-        if adm_st != 200 {
-            stats.rejected_requests += 1;
-            var ebody: u8[>..] = [];
-            ebody.append("{\"error\":{\"code\":\"admission_denied\",\"message\":");
-            write_json_string(ebody, adm_err);
-            ebody.append("}}");
-            return respond_edge_json_metric(client, capture_only, req.keep_alive, adm_st, ebody, out_resp, tmp_status, stats, start_us);
-        }
-        let rec = pa.keys[key_idx];
-        subject_lbl.append(span_slice(pa.buf, rec.id));
-        tenant_lbl.append(span_slice(pa.buf, rec.tenant));
-        project_lbl.append(span_slice(pa.buf, rec.project));
-        env_lbl.append(span_slice(pa.buf, rec.env_name));
-
-        if pa.signing_priv_pem.len > 0 {
-            var req_id: u8[>..] = [];
-            let _ = uuid_v4(req_id);
-            var rnd16: u8[>..] = [];
-            let _ = random_bytes(16, rnd16);
-            var trace_id: u8[>..] = [];
-            hex_encode(rnd16, trace_id);
-            var jwt: u8[>..] = [];
-            if mint_service_invocation_jwt(pa, key_idx, svc_name, target_urn, op, method, eff_path, req_id, trace_id, res_id, now_us, jwt) {
-                extra_req_hdrs.append("X-Kense-Service-Token: ");
-                extra_req_hdrs.append(jwt);
-                extra_req_hdrs.append("\r\n");
+    let has_auth_needed = (del_verified && rt.accept_delegation) || pa.keys.len > 0 || pa.max_revocation_age_us > 0;
+    if has_auth_needed {
+        let auth_h, has_auth = msg_header(req, "Authorization");
+        let xkey_h, has_xkey = msg_header(req, "X-API-Key");
+        if del_verified && rt.accept_delegation && !has_auth && !has_xkey {
+            tenant_lbl.append(del_tenant);
+            subject_lbl.append(if del_sub.len > 0 { del_sub } else { "delegated" });
+        } else if pa.keys.len > 0 || pa.max_revocation_age_us > 0 {
+            var tok: u8[>..] = [];
+            if has_auth && starts_with(auth_h, "Bearer ") {
+                tok.append(auth_h[7..]);
+            } else if has_xkey {
+                tok.append(xkey_h);
             }
+            var res_id: u8[>..] = [];
+            var adm_err: u8[>..] = [];
+            let now_us = now_unix_us();
+            let adm_st, key_idx = admission_check_and_reserve(pa, tok, op, now_us, res_id, adm_err);
+            if adm_st != 200 {
+                stats.rejected_requests += 1;
+                var ebody: u8[>..] = [];
+                ebody.append("{\"error\":{\"code\":\"admission_denied\",\"message\":");
+                write_json_string(ebody, adm_err);
+                ebody.append("}}");
+                return respond_edge_json_metric(client, capture_only, req.keep_alive, adm_st, ebody, out_resp, tmp_status, stats, start_us);
+            }
+            let rec = pa.keys[key_idx];
+            subject_lbl.append(span_slice(pa.buf, rec.id));
+            tenant_lbl.append(span_slice(pa.buf, rec.tenant));
+            project_lbl.append(span_slice(pa.buf, rec.project));
+            env_lbl.append(span_slice(pa.buf, rec.env_name));
+
+            if pa.signing_priv_pem.len > 0 {
+                var req_id: u8[>..] = [];
+                let _ = uuid_v4(req_id);
+                var rnd16: u8[>..] = [];
+                let _ = random_bytes(16, rnd16);
+                var trace_id: u8[>..] = [];
+                hex_encode(rnd16, trace_id);
+                var jwt: u8[>..] = [];
+                if mint_service_invocation_jwt(pa, key_idx, svc_name, target_urn, op, method, eff_path, req_id, trace_id, res_id, now_us, jwt) {
+                    extra_req_hdrs.append("X-Kense-Service-Token: ");
+                    extra_req_hdrs.append(jwt);
+                    extra_req_hdrs.append("\r\n");
+                }
+            }
+        } else if need_policy_meta {
+            subject_lbl.append("anonymous");
         }
-    } else {
+    } else if need_policy_meta {
         subject_lbl.append("anonymous");
     }
 
@@ -1439,52 +1459,54 @@ fn execute_edge_request_ex(
         }
     }
 
-    // MCP Signed Session Affinity unwrapping & backend pinning
+    // MCP Signed Session Affinity unwrapping & backend pinning (derive key lazily only on MCP traffic)
     var mcp_key32: u8[>..] = [];
     var mcp_active = false;
     var mcp_pinned_be: u8[>..] = [];
     if pa.signing_priv_pem.len > 0 {
-        let _ = mcp_session_derive_key(pa.signing_priv_pem, mcp_key32);
-    }
-    let mcp_sid_in, has_mcp_sid = msg_header(req, "Mcp-Session-Id");
-    if mcp_key32.len == 32 && (starts_with(op, "mcp.") || has_mcp_sid) {
-        mcp_active = true;
-        if has_mcp_sid && trim_ascii(mcp_sid_in).len > 0 {
-            var mcp_usid: u8[>..] = [];
-            if !mcp_session_verify(
-                mcp_key32,
-                trim_ascii(mcp_sid_in),
-                subject_lbl,
-                tenant_lbl,
-                project_lbl,
-                env_lbl,
-                target_urn,
-                eff_path,
-                now_unix_us() / 1000000,
-                mcp_pinned_be,
-                mcp_usid,
-            ) {
-                stats.rejected_requests += 1;
-                return respond_edge_json_metric(client, capture_only, req.keep_alive, 403, "{\"error\":{\"code\":\"mcp_session_invalid\",\"message\":\"invalid or cross-owner mcp-session-id\"}}", out_resp, tmp_status, stats, start_us);
-            }
-            for hi in req.h_names.len {
-                if ascii_eq_ignore_case(msg_str(req, req.h_names[hi]), "Mcp-Session-Id") {
-                    req.h_vals[hi] = arena_push(req.buf, mcp_usid);
+        let mcp_sid_in, has_mcp_sid = msg_header(req, "Mcp-Session-Id");
+        if starts_with(op, "mcp.") || has_mcp_sid {
+            let _ = mcp_session_derive_key(pa.signing_priv_pem, mcp_key32);
+            if mcp_key32.len == 32 {
+                mcp_active = true;
+                if has_mcp_sid && trim_ascii(mcp_sid_in).len > 0 {
+                    var mcp_usid: u8[>..] = [];
+                    if !mcp_session_verify(
+                        mcp_key32,
+                        trim_ascii(mcp_sid_in),
+                        subject_lbl,
+                        tenant_lbl,
+                        project_lbl,
+                        env_lbl,
+                        target_urn,
+                        eff_path,
+                        now_unix_us() / 1000000,
+                        mcp_pinned_be,
+                        mcp_usid,
+                    ) {
+                        stats.rejected_requests += 1;
+                        return respond_edge_json_metric(client, capture_only, req.keep_alive, 403, "{\"error\":{\"code\":\"mcp_session_invalid\",\"message\":\"invalid or cross-owner mcp-session-id\"}}", out_resp, tmp_status, stats, start_us);
+                    }
+                    for hi in req.h_names.len {
+                        if ascii_eq_ignore_case(msg_str(req, req.h_names[hi]), "Mcp-Session-Id") {
+                            req.h_vals[hi] = arena_push(req.buf, mcp_usid);
+                        }
+                    }
                 }
             }
         }
     }
 
     var tpm_key: u8[>..] = [];
-    tpm_key.append(svc_name);
-    tpm_key.push(':');
-    if tenant_lbl.len > 0 {
-        tpm_key.append(tenant_lbl);
-    } else {
-        tpm_key.append(resolve_client_ip(req));
-    }
     var tpm_reserved: i64 = 0;
     if maas_rc == 200 && maas_model.len > 0 && cfg.services[svc_idx].max_tpm > 0 {
+        tpm_key.append(svc_name);
+        tpm_key.push(':');
+        if tenant_lbl.len > 0 {
+            tpm_key.append(tenant_lbl);
+        } else {
+            tpm_key.append(resolve_client_ip(req));
+        }
         let est_toks = if cfg.managed_snapshot_generation > 0 {
             managed_inference_reservation(msg_str(req, req.body), op)
         } else {
@@ -1504,7 +1526,7 @@ fn execute_edge_request_ex(
         retry_max: retry_max, retry_backoff_ms: retry_backoff_ms, retry_fixed_interval: retry_fixed_interval,
         compress: compress_enabled, compress_min: compress_min, compress_level: compress_lvl,
         maas: maas_rc == 200, maas_stream: maas_stream,
-        path: arena_push(req.buf, eff_path), request_headers: arena_push(req.buf, extra_req_hdrs),
+        path: if rt.middleware_count > 0 { arena_push(req.buf, eff_path) } else { req.path }, request_headers: arena_push(req.buf, extra_req_hdrs),
         tenant: arena_push(req.buf, tenant_lbl), project: arena_push(req.buf, project_lbl),
         environment: arena_push(req.buf, env_lbl), subject: arena_push(req.buf, subject_lbl),
         operation: arena_push(req.buf, op), resource: arena_push(req.buf, target_urn), tpm_key: arena_push(req.buf, tpm_key),
@@ -3256,7 +3278,10 @@ fn edge_local_step_conn(
 ) -> bool {
     // Switch only between requests. Never reinterpret an in-flight relay's
     // service indices, buffered body or origin socket under another config.
-    if conn.resumed_http1 && !conn.active_relay && !conn.is_tcp && !expired && !conn.close_only {
+    let can_upgrade_h2 = conn.h2_local_slot >= 0 && conn.h2_local_slot < local_h2s.len &&
+        local_h2s[conn.h2_local_slot].relays.len == 0 && local_h2s[conn.h2_local_slot].slots.len == 0 &&
+        local_h2s[conn.h2_local_slot].dg.active_count == 0 && local_h2s[conn.h2_local_slot].dg.fd <= 0;
+    if (conn.resumed_http1 || can_upgrade_h2) && !conn.active_relay && !conn.is_tcp && !expired && !conn.close_only {
         var version: i64 = -1;
         for s in snapshots {
             if s.id == conn.snapshot_id { version = s.config.cfg_version; break; }

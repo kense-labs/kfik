@@ -1744,6 +1744,8 @@ typedef struct {
     int32_t lens[KGW_UDP_BATCH_MAX];
     int32_t count;
 #ifdef __linux__
+    int32_t msgs_dirty_rx;
+    int32_t msgs_dirty_reply;
     struct mmsghdr msgs[KGW_UDP_BATCH_MAX];
     struct iovec iovs[KGW_UDP_BATCH_MAX];
 #endif
@@ -1799,6 +1801,8 @@ uint64_t kgw_udp_batch_new(void) {
         return 0;
     }
 #ifdef __linux__
+    b->msgs_dirty_rx = KGW_UDP_BATCH_MAX;
+    b->msgs_dirty_reply = KGW_UDP_BATCH_MAX;
     for (int i = 0; i < KGW_UDP_BATCH_MAX; i++) {
         b->iovs[i].iov_base = b->bufs + (size_t)i * KGW_UDP_PKT_CAP;
         b->iovs[i].iov_len = KGW_UDP_PKT_CAP;
@@ -1822,7 +1826,8 @@ int32_t kgw_udp_batch_recv(uint64_t batch_handle, int64_t listener_handle) {
     int fd = (int)(listener_handle - 1);
     b->count = 0;
 #ifdef __linux__
-    for (int i = 0; i < KGW_UDP_BATCH_MAX; i++) {
+    int reset_n = b->msgs_dirty_rx > KGW_UDP_BATCH_MAX ? KGW_UDP_BATCH_MAX : b->msgs_dirty_rx;
+    for (int i = 0; i < reset_n; i++) {
         b->iovs[i].iov_len = KGW_UDP_PKT_CAP;
         b->msgs[i].msg_hdr.msg_name = &b->addrs[i];
         b->msgs[i].msg_hdr.msg_namelen = sizeof(b->addrs[i]);
@@ -1831,14 +1836,18 @@ int32_t kgw_udp_batch_recv(uint64_t batch_handle, int64_t listener_handle) {
         b->msgs[i].msg_hdr.msg_flags = 0;
         b->msgs[i].msg_len = 0;
     }
+    if (reset_n > b->msgs_dirty_reply) b->msgs_dirty_reply = reset_n;
     int n;
     do {
         n = recvmmsg(fd, b->msgs, KGW_UDP_BATCH_MAX, MSG_DONTWAIT, NULL);
     } while (n < 0 && errno == EINTR);
     if (n < 0) {
+        b->msgs_dirty_rx = 0;
         if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
         return -1;
     }
+    b->msgs_dirty_rx = n;
+    if (n > b->msgs_dirty_reply) b->msgs_dirty_reply = n;
     for (int i = 0; i < n; i++) {
         b->lens[i] = (int32_t)b->msgs[i].msg_len;
     }
@@ -1908,7 +1917,8 @@ int32_t kgw_udp_relay_reply_batch(uint64_t batch_handle, int64_t listener_handle
     int32_t total = 0;
 #ifdef __linux__
     for (int round = 0; round < 2; round++) {
-        for (int i = 0; i < KGW_UDP_BATCH_MAX; i++) {
+        int reset_n = b->msgs_dirty_reply > KGW_UDP_BATCH_MAX ? KGW_UDP_BATCH_MAX : b->msgs_dirty_reply;
+        for (int i = 0; i < reset_n; i++) {
             b->iovs[i].iov_len = KGW_UDP_PKT_CAP;
             b->msgs[i].msg_hdr.msg_name = NULL;
             b->msgs[i].msg_hdr.msg_namelen = 0;
@@ -1917,14 +1927,18 @@ int32_t kgw_udp_relay_reply_batch(uint64_t batch_handle, int64_t listener_handle
             b->msgs[i].msg_hdr.msg_flags = 0;
             b->msgs[i].msg_len = 0;
         }
+        if (reset_n > b->msgs_dirty_rx) b->msgs_dirty_rx = reset_n;
         int n;
         do {
             n = recvmmsg(ufd, b->msgs, KGW_UDP_BATCH_MAX, MSG_DONTWAIT, NULL);
         } while (n < 0 && errno == EINTR);
         if (n < 0) {
+            b->msgs_dirty_reply = 0;
             if (errno == EAGAIN || errno == EWOULDBLOCK) break;
             return total > 0 ? total : -1;
         }
+        b->msgs_dirty_reply = n;
+        if (n > b->msgs_dirty_rx) b->msgs_dirty_rx = n;
         if (n == 0) break;
         for (int i = 0; i < n; i++) {
             b->iovs[i].iov_len = b->msgs[i].msg_len;
@@ -2134,8 +2148,10 @@ uint8_t kgw_splice_pipe_open(int64_t *r_handle, int64_t *w_handle) {
     int ends[2];
     if (pipe2(ends, O_NONBLOCK | O_CLOEXEC) < 0) return 0;
 #ifdef F_SETPIPE_SZ
-    if (fcntl(ends[0], F_SETPIPE_SZ, 131072) < 0) {
-        (void)fcntl(ends[0], F_SETPIPE_SZ, 65536);
+    if (fcntl(ends[0], F_SETPIPE_SZ, 262144) < 0) {
+        if (fcntl(ends[0], F_SETPIPE_SZ, 131072) < 0) {
+            (void)fcntl(ends[0], F_SETPIPE_SZ, 65536);
+        }
     }
 #endif
     *r_handle = (int64_t)ends[0] + 1;
@@ -2328,9 +2344,9 @@ int32_t kgw_splice_in_out(int64_t src_handle, int64_t dst_handle, int64_t pipe_r
     int pw = (int)(pipe_w - 1);
     int64_t total_moved = 0;
     int64_t budget = max_bytes > 262144 ? 262144 : max_bytes;
-    for (int iter = 0; iter < 8 && total_moved < budget; iter++) {
+    for (int iter = 0; iter < 4 && total_moved < budget; iter++) {
         int64_t chunk_cap = budget - total_moved;
-        if (chunk_cap > 131072) chunk_cap = 131072;
+        if (chunk_cap > 262144) chunk_cap = 262144;
         ssize_t n;
         do {
             n = splice(src, NULL, pw, NULL, (size_t)chunk_cap, SPLICE_F_MOVE | SPLICE_F_NONBLOCK);
@@ -2365,6 +2381,7 @@ int32_t kgw_splice_in_out(int64_t src_handle, int64_t dst_handle, int64_t pipe_r
             }
             return -1;
         }
+        if (n < chunk_cap) break;
     }
     if (out_moved) *out_moved = (int32_t)total_moved;
     return total_moved > 0 ? 1 : 0;
@@ -2582,7 +2599,20 @@ void kgw_pin_tunnel_worker_pair(int32_t worker_idx) {
     pthread_once(&kgw_affinity_once, kgw_init_base_affinity);
     if (!kgw_base_affinity_ok) return;
     if (worker_idx < 0) {
-        (void)pthread_setaffinity_np(pthread_self(), sizeof(kgw_base_affinity), &kgw_base_affinity);
+        int solo_idx = (-worker_idx) - 1;
+        int allowed_solo[256];
+        int ns = 0;
+        for (int c = 0; c < CPU_SETSIZE && ns < 256; c++) {
+            if (CPU_ISSET(c, &kgw_base_affinity)) allowed_solo[ns++] = c;
+        }
+        if (ns >= 4 && solo_idx >= 0 && solo_idx < ns) {
+            cpu_set_t solo;
+            CPU_ZERO(&solo);
+            CPU_SET(allowed_solo[solo_idx], &solo);
+            (void)pthread_setaffinity_np(pthread_self(), sizeof(solo), &solo);
+        } else {
+            (void)pthread_setaffinity_np(pthread_self(), sizeof(kgw_base_affinity), &kgw_base_affinity);
+        }
         return;
     }
     if (worker_idx > 3) return;

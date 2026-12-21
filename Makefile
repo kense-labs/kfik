@@ -1,6 +1,6 @@
 K ?= k
 
-.PHONY: formal verify-native emit-bmc bce-report bce-test all build build-release build-native check test e2e e2e-native site bench clean
+.PHONY: formal verify-native emit-bmc cbmc-verify bce-report bce-test all build build-release build-native check test e2e e2e-native site bench clean
 
 all: build
 
@@ -15,6 +15,9 @@ verify-native:
 emit-bmc:
 	$(K) verify --emit-bmc verification/kfik_bmc.c domain/verified_kernel.k
 	cc -std=c11 -fsyntax-only verification/kfik_bmc.c
+
+cbmc-verify: emit-bmc
+	cbmc --signed-overflow-check --bounds-check --pointer-check --div-by-zero-check --unwind 17 --unwinding-assertions verification/kfik_bmc.c
 
 bce-report:
 	@mkdir -p build
@@ -114,6 +117,11 @@ e2e e2e-native:
 	python3 tests/h2_coalesced_and_flow_e2e.py $(E2E_BIN)
 	python3 tests/resilience_and_ratelimit_e2e.py $(E2E_BIN)
 	python3 tests/control_plane_budget_delegation_e2e.py $(E2E_BIN)
+	python3 tests/h2_protocol_abuse_and_goaway_e2e.py $(E2E_BIN)
+	python3 tests/websocket_fragment_and_ping_e2e.py $(E2E_BIN)
+	python3 tests/openai_sse_metering_and_kv_e2e.py $(E2E_BIN)
+	python3 tests/sighup_live_multiplex_reload_e2e.py $(E2E_BIN)
+	python3 tests/http1_security_limits_e2e.py $(E2E_BIN)
 	bash tests/e2e_parity.sh
 
 site:

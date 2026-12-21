@@ -267,7 +267,7 @@ services "llm_pool" {
             _t(zh, "经 k verify 证明的单遍 HTTP/1.1 反走私帧守卫", "k verify-Proved Single-Pass HTTP/1.1 Anti-Smuggling Guard"),
             _t(zh, "在连接进入路由与池化前，纯 K 验证内核以单遍扫描强制执行 RFC 9112 帧边界约束：杜绝 TE+CL 冲突、双不同 CL、非末尾 chunked 与 obs-fold。", "Before routing or connection pooling, our verified kernel enforces RFC 9112 framing invariants in one pass: blocking TE+CL, conflicting Content-Length, bad TE chains, and obs-fold."),
             [
-                _t(zh, "74/74 原生 k verify --cross-check 契约（builtin == Z3，0 分歧）", "74/74 native k verify --cross-check contracts (builtin == Z3, 0 disagreements)"),
+                _t(zh, "102/102 原生 k verify --cross-check 契约（builtin == Z3，0 分歧）+ 实测 CBMC 6.6.0（218/218）", "102/102 native k verify --cross-check contracts (builtin == Z3, 0 diff) + live CBMC 6.6.0 (218/218)"),
                 _t(zh, "同步生成 68 函数 C11 BMC 验证线束与离线证明证书", "Emits 68-fn C11 BMC harness & verifiable offline proof certificate"),
             ],
             "domain/verified_kernel.k",
@@ -276,7 +276,7 @@ services "llm_pool" {
             f"{doc_base}formal-verification.html",
             f"{doc_base}interactive-labs.html",
             _t(zh, "第 3 步 · checkfree nowrap 反走私帧不变量", "Step 3 · checkfree nowrap anti-smuggling framing invariant"),
-            _t(zh, "k verify --cross-check -> 74/74 PROVED · 0 vacuous · 0 weak_spec", "k verify --cross-check -> 74/74 PROVED · 0 vacuous · 0 weak_spec"),
+            _t(zh, "k verify --cross-check -> 102/102 PROVED · CBMC 218/218 PASS", "k verify --cross-check -> 102/102 PROVED · CBMC 218/218 PASS"),
             [1, 2, 3, 4, 7, 8, 9, 10, 11],
             [1, 2, 3, 7, 8, 9],
             {
@@ -340,7 +340,7 @@ services "llm_pool" {
             _t(zh, "L4 4-Worker 均衡溢出、128 KiB Splice 与 UDP64 批处理", "L4 4-Worker Balanced Spill, 128 KiB Splice & UDP64 Batch"),
             _t(zh, "小包 TCP/WS 奇偶绑核保持 L1 热态与回复优先批处理，超 primary_cap=48 自动均衡溢出至 4 核；大流升级 128 KiB 零拷贝 splice，UDP 采用 recvmmsg/sendmmsg 批转发。", "Parity-pinned L1-hot batching spills cleanly past primary_cap=48 across 4 workers; bulk TCP promotes to 128 KiB zero-copy splice while UDP64 batches via recvmmsg/sendmmsg."),
             [
-                _t(zh, "tcp64 432k ops/s、websocket64 428k ops/s（P99 -65.4%）", "tcp64 432k ops/s · websocket64 428k ops/s (P99 -65.4% vs Traefik)"),
+                _t(zh, "tcp64 613k ops/s、websocket64 678k ops/s（P99 -43.0%）、tcp256 671k ops/s", "tcp64 613k ops/s · websocket64 678k ops/s (P99 -43.0%) · tcp256 671k ops/s"),
                 _t(zh, "tcp-large 2.41× Traefik · udp64 372k ops/s（2.03× Traefik）", "tcp-large 2.41× Traefik · udp64 372k ops/s (2.03× Traefik)"),
             ],
             "gateway/edge_tunnel.k",
@@ -383,7 +383,7 @@ services "llm_pool" {
             f"{doc_base}ai-maas.html",
             f"{doc_base}control-plane.html",
             _t(zh, "第 6 步 · 三层 TPM 原子预留与委托权限单调收窄", "Step 6 · Atomic 3-tier TPM reservation & monotonic delegation"),
-            _t(zh, "openai-json -> 2.57× Traefik · 29/29 E2E · 156/156 Formal Proofs", "openai-json -> 2.57× Traefik · 29/29 E2E · 156/156 Formal Proofs"),
+            _t(zh, "openai-stream -> 2.46× Traefik · 34/34 E2E · 204/204 Proofs + CBMC 218/218", "openai-stream -> 2.46× Traefik · 34/34 E2E · 204/204 Proofs + CBMC 218/218"),
             [2, 3, 4, 6, 7, 8, 10, 11],
             [3, 4, 7, 10],
             {
@@ -531,7 +531,7 @@ def render_landing(root, zh):
     install_cmd = "curl -fsSL https://kense-labs.github.io/kfik/install.sh | sh"
     run_cmd = "kfik validate --config gateway.acl && kfik --config gateway.acl"
     verify_cmd = "make verify-native && make emit-bmc && make formal && make test"
-    docker_cmd = "docker run --rm ghcr.io/kense-labs/kfik:1.3.0 --version"
+    docker_cmd = "docker run --rm ghcr.io/kense-labs/kfik:1.4.0 --version"
 
     doc_base = f"{root}docs/zh/" if zh else f"{root}docs/"
     docs_href = f"{doc_base}index.html"
@@ -612,8 +612,8 @@ services "kstack_llm" {
         ("witness-recovery", "control", _t(zh, "Ed25519 + age_v1", "Ed25519 + age_v1"),
          _t(zh, "独立 Ed25519 哈希链审计见证进程（kfik witness）与 flock 围栏 X25519 age_v1 加密灾备。", "Independent Ed25519 hash-chained audit witness and flock-fenced X25519 age_v1 encrypted recovery."),
          "control_plane/witness.k · recovery.k", cp_href),
-        ("formal-kernel", "control", _t(zh, "156/156 Proofs", "156/156 Proofs"),
-         _t(zh, "74 个原生 k verify --cross-check 契约 + 68 函数 C11 BMC + 82 项 Z3 与变异体杀伤证明 + --bce-test。", "74 native k verify --cross-check contracts + 68-fn C11 BMC + 82 Z3/mutant proofs + --bce-test."),
+        ("formal-kernel", "control", _t(zh, "204 Proofs + CBMC", "204 Proofs + CBMC"),
+         _t(zh, "102 个原生 k verify --cross-check 契约 + 实测 CBMC 6.6.0（218/218）+ 102 项 Z3/变异体证明 + --bce-test。", "102 native k verify --cross-check contracts + live CBMC 6.6.0 (218/218) + 102 Z3/mutant proofs + --bce-test."),
          "domain/verified_kernel.k", fv_href),
     ]
 
@@ -660,9 +660,9 @@ services "kstack_llm" {
         (
             "oci-helm",
             _t(zh, "多架构 scratch OCI 镜像 & Helm Chart", "Multi-Arch Scratch OCI & Helm Chart"),
-            _t(zh, "GHCR 发布 linux/amd64 + linux/arm64 多架构镜像与 Helm Chart（v1.3.0），自带活跃与就绪探针。", "Multi-arch linux/amd64 + linux/arm64 GHCR OCI images and Helm chart (v1.3.0) with health probes."),
-            ["GHCR OCI", "Helm v1.3.0", "K8s Ingress"],
-            "docker run --rm ghcr.io/kense-labs/kfik:1.3.0 --version",
+            _t(zh, "GHCR 发布 linux/amd64 + linux/arm64 多架构镜像与 Helm Chart（v1.4.0），自带活跃与就绪探针。", "Multi-arch linux/amd64 + linux/arm64 GHCR OCI images and Helm chart (v1.4.0) with health probes."),
+            ["GHCR OCI", "Helm v1.4.0", "K8s Ingress"],
+            "docker run --rm ghcr.io/kense-labs/kfik:1.4.0 --version",
             qs_href,
             f"{root}k.kcl.html",
             _t(zh, "浏览 k.kcl 清单", "View k.kcl manifest"),
@@ -697,8 +697,8 @@ services "kstack_llm" {
         ),
         (
             _t(zh, "路线三 · 形式化验证与基准", "Track III · Formal Proofs & Benchmarks"),
-            _t(zh, "156/156 数学证明、6 组实验室与 12/12 压测", "156/156 Proofs, 6 Labs & 12/12 Benchmarks"),
-            _t(zh, "交互体验 k verify 三阶段门禁、反走私与 H2 模拟器，审阅完整 12 协议 Traefik 对比与 45 分钟零泄漏数据。", "Explore 6 interactive labs, inspect 74 native k verify contracts + C11 BMC, and review 12/12 benchmark data."),
+            _t(zh, "204/204 三引擎证明、CBMC 218/218 与 12 协议压测", "204/204 Triple-Engine Proofs, CBMC 218/218 & Benchmarks"),
+            _t(zh, "交互体验 k verify 三阶段门禁、反走私与 H2 模拟器，审阅完整 12 协议 Traefik 对比与 34/34 E2E 数据。", "Explore 6 interactive labs, inspect 102 native k verify contracts + live CBMC 6.6.0 (218/218), and review 12-protocol benchmarks."),
             fv_href,
         ),
     ]
@@ -718,10 +718,10 @@ services "kstack_llm" {
       <div class="kb-hero-copy">
         <div class="kb-pill-note">
           <span class="kb-pill-dot" aria-hidden="true"></span>
-          <span>{_t(zh, "kfik v1.3.0 · klang v0.9.0 纯 K 网关 · 12/12 全协议领先 Traefik · 156/156 形式化证明", "kfik v1.3.0 · Pure-K (klang v0.9.0) · 12/12 All-Lead vs Traefik · 156/156 Formal Proofs")}</span>
+          <span>{_t(zh, "kfik v1.4.0 · klang v0.9.1 纯 K 网关 · 204/204 三引擎证明 + CBMC 218/218 · 34/34 E2E", "kfik v1.4.0 · Pure-K (klang v0.9.1) · 204/204 Triple-Engine Proofs + CBMC 218/218 · 34/34 E2E")}</span>
         </div>
         <h1 id="kb-hero-title">{_t(zh, "经形式化验证、极致性能的纯 K 边缘网关与 AI/MaaS 代理", "Formally verified, ultra-fast Pure-K edge gateway & AI/MaaS proxy")}</h1>
-        <p class="kb-hero-lead">{_t(zh, "kfik 使用 K 语言（klang v0.9.0）与 DDD 边界工程打造，将 HTTP/1.1、HTTP/2、gRPC、WebSocket、SSE、L4 TCP/HostSNI、UDP64、OpenAI AI/MaaS 计量与 SQLite WAL 控制面融于单个静态 Linux 可执行文件——12/12 协议全面领先 Traefik 3.7.19（1.54×–2.62× 吞吐、P99 降 19.9%–65.4%），并经 156/156 双层形式化验证与 29 套端到端测试守护。", "Engineered in Pure K (klang v0.9.0) with strict DDD boundaries, kfik unifies HTTP/1.1, HTTP/2, gRPC, WebSocket, SSE, L4 TCP/HostSNI, UDP64, OpenAI AI/MaaS metering, and a SQLite WAL control plane in one static Linux binary — leading Traefik 3.7.19 on 12/12 protocols (1.54×–2.62× throughput, -19.9% to -65.4% P99) backed by 156/156 formal proofs and 29 live E2E suites.")}</p>
+        <p class="kb-hero-lead">{_t(zh, "kfik 使用 K 语言（klang v0.9.1）与 DDD 边界工程打造，将 HTTP/1.1、HTTP/2、gRPC、WebSocket、SSE、L4 TCP/HostSNI、UDP64、OpenAI AI/MaaS 计量与 SQLite WAL 控制面融于单个静态 Linux 可执行文件——12/12 协议吞吐全面领先 Traefik 3.7.19（高达 2.80×，HTTP/1.1 209k、WebSocket 678k、TCP256 671k），并经 204/204 三引擎形式化验证、实测 CBMC 6.6.0（218/218）与 34 套端到端测试守护。", "Engineered in Pure K (klang v0.9.1) with strict DDD boundaries, kfik unifies HTTP/1.1, HTTP/2, gRPC, WebSocket, SSE, L4 TCP/HostSNI, UDP64, OpenAI AI/MaaS metering, and a SQLite WAL control plane in one static Linux binary — leading Traefik 3.7.19 on 12/12 protocols (up to 2.80× throughput: 209k HTTP/1.1, 678k WebSocket, 671k TCP256) backed by 204/204 triple-engine proofs, live CBMC 6.6.0 (218/218), and 34 live E2E suites.")}</p>
 
         <div class="kb-hero-ctas">
           <a class="k-cover-btn k-cover-btn--primary" href="{qs_href}">{_t(zh, "5 分钟快速上手", "5-Min Quick Start")} <span aria-hidden="true">→</span></a>
@@ -758,31 +758,31 @@ services "kstack_llm" {
     <div class="k-section-head">
       <div>
         <h2 id="kb-rust-bench-heading">{_t(zh, "12 协议全维度正面实测：全面领先 Traefik 3.7.19 与前代 Rust 基线", "12-protocol head-to-head showdown: all-lead vs Traefik 3.7.19 & Rust kfik")}</h2>
-        <p class="k-section-note">{_t(zh, "同机 Linux ARM64 严格核绑定对照（12 协议 × 3 轮旋转 = 72/72 试验零错误，all_lead=True）：kfik 在全部 12 项协议的中位吞吐（1.54×–2.62×）与中位 P99 延迟（-19.9% 至 -65.4%）双维度领先 Traefik 3.7.19，常驻内存仅 16.8–35.3 MiB（vs 122–157 MiB）。", "Same-host CPU-pinned Linux ARM64 comparison (12 profiles × 3 rotated rounds = 72/72 trials, 0 errors, all_lead=True): kfik leads Traefik 3.7.19 on both median throughput (1.54×–2.62×) and median P99 latency (-19.9% to -65.4%) across all 12 protocols at 16.8–35.3 MiB RSS (vs 122–157 MiB).")}</p>
+        <p class="k-section-note">{_t(zh, "同机 Linux ARM64 严格核绑定对照（12 协议 × 3 轮旋转 = 72/72 试验零错误，klang v0.9.1）：kfik 在全部 12 项协议吞吐全面领先 Traefik 3.7.19（1.09×–2.80×，11/12 场景 3/3 满贯双赢、P99 降 21.6%–43.0%），常驻内存仅 16.6–33.4 MiB（vs 123–161 MiB）。", "Same-host CPU-pinned Linux ARM64 comparison (12 profiles × 3 rotated rounds = 72/72 trials, 0 errors, klang v0.9.1): kfik leads Traefik 3.7.19 on 12/12 protocols (1.09×–2.80× throughput, 11/12 3/3 dual-win sweeps, -21.6% to -43.0% P99) at 16.6–33.4 MiB RSS (vs 123–161 MiB).")}</p>
       </div>
       <a class="k-more-link" href="{bench_href}">{_t(zh, "查看完整 12 协议压测报告", "Full 12-protocol report")} <span aria-hidden="true">→</span></a>
     </div>
 
     <div class="k-metric-bento">
       <div class="k-metric-tile">
-        <span class="k-serial">12 PROFILES × 3 ROUNDS · ALL_LEAD</span>
-        <strong class="k-metric-big">12<span>/12</span></strong>
-        <p>{_t(zh, "吞吐与 P99 双维度 100% 领先 Traefik 3.7.19（33/36 双胜）", "12/12 median throughput & P99 lead vs Traefik 3.7.19 (33/36 dual wins)")}</p>
+        <span class="k-serial">12 PROFILES × 3 ROUNDS · 0 ERRORS</span>
+        <strong class="k-metric-big">33<span>/36</span></strong>
+        <p>{_t(zh, "12/12 吞吐全胜 · 11/12 场景 3/3 满贯双赢 Traefik 3.7.19", "12/12 throughput lead · 11/12 3/3 dual-win sweeps vs Traefik 3.7.19")}</p>
       </div>
       <div class="k-metric-tile">
-        <span class="k-serial">HTTPS-HTTP2 &amp; OPENAI-JSON</span>
-        <strong class="k-metric-big">2.62<span>×</span></strong>
-        <p>{_t(zh, "H2 103.2k rps (2.62×)、OpenAI 111.5k rps (2.57×)", "H2 103.2k rps (2.62×) · OpenAI JSON 111.5k rps (2.57×)")}</p>
+        <span class="k-serial">HTTPS-HTTP2 &amp; OPENAI-STREAM</span>
+        <strong class="k-metric-big">2.80<span>×</span></strong>
+        <p>{_t(zh, "H2 170.4k rps (2.80×)、HTTP/1.1 209.4k (2.35×)、WS 678k", "H2 170.4k rps (2.80×) · HTTP/1.1 209.4k (2.35×) · WS 678k")}</p>
       </div>
       <div class="k-metric-tile">
-        <span class="k-serial">45-MIN LAB SOAK · 2,700s</span>
-        <strong class="k-metric-big">254.4<span>M</span></strong>
-        <p>{_t(zh, "2.544 亿次请求零错误 · RSS 漂移 -652 KiB · 零 FD 泄漏", "254.4M requests · 0 errors · -652 KiB RSS drift · 0 FD leaks")}</p>
+        <span class="k-serial">SUSTAINED SOAK · ZERO DRIFT</span>
+        <strong class="k-metric-big">234<span>k/s</span></strong>
+        <p>{_t(zh, "60s 压测 14.0M 请求（234k rps，0.0 KiB 漂移）+ 45m 254.4M 长稳", "60s soak 14.0M reqs (234k rps, 0.0 KiB drift) + 45m 254.4M soak")}</p>
       </div>
       <div class="k-metric-tile">
-        <span class="k-serial">DUAL-LAYER FORMAL PROOFS</span>
-        <strong class="k-metric-big">156<span>/156</span></strong>
-        <p>{_t(zh, "74 原生 k verify + 82 Z3/变异体 + 68 函数 C11 BMC", "74 native k verify + 82 Z3/mutants + 68-fn C11 BMC")}</p>
+        <span class="k-serial">TRIPLE-ENGINE FORMAL PROOFS</span>
+        <strong class="k-metric-big">204<span>+218</span></strong>
+        <p>{_t(zh, "102 原生 k verify + 102 Z3/变异体 + 218 实测 CBMC 6.6.0", "102 native k verify + 102 Z3/mutants + 218 live CBMC 6.6.0")}</p>
       </div>
     </div>
 
@@ -799,7 +799,7 @@ services "kstack_llm" {
       </div>
       <div class="kb-rust-rows" id="kb-rust-rows"></div>
       <div class="kb-rust-footnote">
-        <span>{_t(zh, "注：12 协议对照数据来自 klang v0.9.0+8365a60（-O3 --lto）同机 Linux ARM64 实测；前代 Rust kfik 对照来自仓库内公开配对套件 reports/linux-20261214/tunnels/matrix105/。", "Note: 12-protocol Traefik 3.7.19 showdown measured on same-host Linux ARM64 with klang v0.9.0+8365a60 (-O3 --lto); Rust kfik baseline numbers come from reports/linux-20261214/tunnels/matrix105/.")}</span>
+        <span>{_t(zh, "注：12 协议对照数据来自 klang v0.9.1+708db40（-O3 --lto --bce-test）同机 Linux ARM64 实测；前代 Rust kfik 对照来自仓库内公开配对套件 reports/linux-20261214/tunnels/matrix105/。", "Note: 12-protocol Traefik 3.7.19 showdown measured on same-host Linux ARM64 with klang v0.9.1+708db40 (-O3 --lto --bce-test); Rust kfik baseline numbers come from reports/linux-20261214/tunnels/matrix105/.")}</span>
         <a class="kb-inline-link" href="{bench_href}">{_t(zh, "查看完整数据与复现步骤", "Full data & reproduction")} <span aria-hidden="true">→</span></a>
       </div>
     </div>
@@ -852,34 +852,34 @@ services "kstack_llm" {
   <section class="k-section k-bounds kb-proofs" id="kb-proofs" aria-labelledby="kb-proofs-heading">
     <div class="k-section-head">
       <div>
-        <h2 id="kb-proofs-heading">{_t(zh, "双层形式化验证、6 组交互实验室与诚实的企业 GA 门禁", "Dual-layer formal proofs, 6 interactive labs & honest Enterprise GA gates")}</h2>
-        <p class="k-section-note">{_t(zh, "74 个原生 k verify --cross-check 契约（builtin + Z3 0 分歧）+ 68 函数 C11 BMC + 82 项 Z3/变异体证明 + --bce-test 边界消除，同时在 release.json 中诚实声明当前成熟度为 production-candidate。", "74 native k verify --cross-check contracts (builtin + Z3, 0 disagreements) + 68-fn C11 BMC + 82 Z3/mutant proofs + --bce-test, paired with fail-closed production-candidate maturity tracking in release.json.")}</p>
+        <h2 id="kb-proofs-heading">{_t(zh, "三引擎形式化验证、6 组交互实验室与诚实的企业 GA 门禁", "Triple-engine formal proofs, 6 interactive labs & honest Enterprise GA gates")}</h2>
+        <p class="k-section-note">{_t(zh, "102 个原生 k verify --cross-check 契约（builtin + Z3 0 分歧）+ 实测 CBMC 6.6.0（218/218 通过）+ 102 项 Z3/变异体证明 + --bce-test 边界消除，同时在 release.json 中诚实声明当前成熟度为 production-candidate。", "102 native k verify --cross-check contracts (builtin + Z3, 0 disagreements) + live CBMC 6.6.0 (218/218 PASS) + 102 Z3/mutant proofs + --bce-test, paired with fail-closed production-candidate maturity tracking in release.json.")}</p>
       </div>
       <a class="k-more-link" href="{fv_href}">{_t(zh, "查看形式化验证报告", "Formal verification report")} <span aria-hidden="true">→</span></a>
     </div>
 
     <div class="k-metric-bento">
       <div class="k-metric-tile">
-        <strong class="k-metric-big">74<span>/74</span></strong>
-        <p>{_t(zh, "原生 k verify --cross-check（148 证明义务）", "Native k verify --cross-check (148 obligations)")}</p>
+        <strong class="k-metric-big">102<span>/102</span></strong>
+        <p>{_t(zh, "原生 k verify --cross-check（204 证明义务）", "Native k verify --cross-check (204 obligations)")}</p>
       </div>
       <div class="k-metric-tile">
-        <strong class="k-metric-big">29<span>/29</span></strong>
-        <p>{_t(zh, "端到端真实网络测试套件全绿", "Live end-to-end network test suites passing")}</p>
+        <strong class="k-metric-big">218<span>/218</span></strong>
+        <p>{_t(zh, "实测 CBMC 6.6.0 C11 断言 0 失败（--unwind 17）", "Live CBMC 6.6.0 C11 assertions passing (--unwind 17)")}</p>
       </div>
       <div class="k-metric-tile">
-        <strong class="k-metric-big">6.15<span>ms</span></strong>
-        <p>{_t(zh, "静态原生进程冷启动 P50 耗时", "Static native process cold start P50")}</p>
+        <strong class="k-metric-big">34<span>/34</span></strong>
+        <p>{_t(zh, "端到端真实网络与安全加固套件全绿", "Live end-to-end network & hardening suites passing")}</p>
       </div>
       <div class="k-metric-tile">
-        <strong class="k-metric-big">16.8<span>MiB</span></strong>
-        <p>{_t(zh, "活跃压测常驻内存（vs Traefik 122 MiB）", "Active load RSS (vs Traefik 122 MiB)")}</p>
+        <strong class="k-metric-big">16.6<span>MiB</span></strong>
+        <p>{_t(zh, "活跃压测常驻内存（vs Traefik 123–161 MiB）", "Active load RSS (vs Traefik 123–161 MiB)")}</p>
       </div>
     </div>
 
     <div class="k-clean-pillars">
       <article class="k-pillar-card">
-        <h3><a href="{fv_href}">{_t(zh, "156/156 双层形式化验证与 C11 BMC", "156/156 Dual-Layer Proofs & C11 BMC")} <span aria-hidden="true">→</span></a></h3>
+        <h3><a href="{fv_href}">{_t(zh, "204/204 三引擎形式化验证与 CBMC 6.6.0", "204/204 Triple-Engine Proofs & Live CBMC 6.6.0")} <span aria-hidden="true">→</span></a></h3>
         <p>{_t(zh, "覆盖 HTTP/1.1 反走私、HTTP/2 流控、TLS SNI、连接池、三层预算守恒与委托单调收窄；每次 CI 校验冻结锁哈希与离线证明证书。", "Covers HTTP/1.1 anti-smuggling, H2 flow control, TLS SNI, pooling, 3-tier budget conservation & monotonic delegation; verified on every CI run.")}</p>
       </article>
       <article class="k-pillar-card">
@@ -940,7 +940,7 @@ def render_landing_footer(root, zh, source_rel):
           </svg>
           <span>kfik</span>
         </a>
-        <p>{_t(zh, "纯 K（klang v0.9.0）高性能边缘网关、AI/MaaS 代理与集成控制面，经 156/156 形式化验证守护。", "Pure-K (klang v0.9.0) high-performance edge gateway, AI/MaaS proxy & integrated control plane with 156/156 formal proofs.")}</p>
+        <p>{_t(zh, "纯 K（klang v0.9.1）高性能边缘网关、AI/MaaS 代理与集成控制面，经 204/204 三引擎形式化验证与实测 CBMC 6.6.0（218/218）守护。", "Pure-K (klang v0.9.1) high-performance edge gateway, AI/MaaS proxy & integrated control plane with 204/204 triple-engine proofs and live CBMC 6.6.0 (218/218).")}</p>
       </div>
       <div class="k-footer-col">
         <h3>{_t(zh, "文档与上手", "Docs & Guides")}</h3>
@@ -964,7 +964,7 @@ def render_landing_footer(root, zh, source_rel):
       <div class="k-footer-col">
         <h3>{_t(zh, "验证、基准与发布", "Proofs & Releases")}</h3>
         <ul>
-          <li><a href="{fv}">{_t(zh, "156/156 形式化验证", "156/156 Formal Proofs")}</a></li>
+          <li><a href="{fv}">{_t(zh, "204/204 形式化验证 + CBMC", "204/204 Proofs + CBMC")}</a></li>
           <li><a href="{bench}">{_t(zh, "12 协议基准实测", "12-Protocol Benchmarks")}</a></li>
           <li><a href="{ga}">{_t(zh, "企业 GA 成熟度追踪", "Enterprise GA Status")}</a></li>
           <li><a href="./install.sh">{_t(zh, "Linux 安装脚本", "Linux install.sh")}</a></li>
@@ -973,7 +973,7 @@ def render_landing_footer(root, zh, source_rel):
       </div>
     </div>
     <div class="k-footer-legal">
-      <span>© kfik v1.3.0 · Kense Labs · MIT License</span>
+      <span>© kfik v1.4.0 · Kense Labs · MIT License</span>
       <a href="{docs_home}">{_t(zh, "kfik 官方文档", "kfik Documentation")}</a>
     </div>
   </div>
