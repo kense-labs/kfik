@@ -8,19 +8,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 ARG KLANG_REPO=https://github.com/kense-labs/klang.git
-ARG KLANG_REF=05ef8cc1640684cf011a793d7e840e8e8816d4f9
+ARG KLANG_REF=8365a606736561cb3c177ac435d508b4cc4114f4
 RUN git init /opt/klang-src \
     && cd /opt/klang-src \
     && git fetch --depth 1 "$KLANG_REPO" "$KLANG_REF" \
     && git checkout --detach FETCH_HEAD \
     && test "$(git rev-parse HEAD)" = "$KLANG_REF" \
-    && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DK_VERSION=v0.8.3 \
+    && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DK_VERSION=v0.9.0 \
     && cmake --build build --parallel "$(nproc)"
 
 FROM klang-builder AS app-builder
 WORKDIR /src
 COPY . .
-RUN /opt/klang-src/build/k build cmd/main.k -O3 -o /tmp/kfik \
+RUN /opt/klang-src/build/k build cmd/main.k -O3 --lto -o /tmp/kfik \
     && strip /tmp/kfik \
     && /tmp/kfik --version
 

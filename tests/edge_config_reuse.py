@@ -1,4 +1,4 @@
-"""Exercise live HTTP/1.1 connections pinned to different ACL revisions."""
+"""Exercise live HTTP/1.1 keep-alive connections across five ACL revision reloads."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from http.client import HTTPConnection
@@ -28,13 +28,16 @@ class Origin(BaseHTTPRequestHandler):
         pass
 
 
-def probe(conn, revision):
+def probe(conn, revision, allow_404=False):
     previous = conn.sock
     conn.request("GET", f"/revision/{revision}")
     response = conn.getresponse()
     body = response.read()
-    assert (response.status, body) == (200, str(revision).encode()), (revision, response.status, body)
     assert conn.sock is not None and (previous is None or previous is conn.sock), revision
+    if allow_404 and response.status == 404:
+        return 404
+    assert (response.status, body) == (200, str(revision).encode()), (revision, response.status, body)
+    return 200
 
 
 def exercise(binary):
@@ -64,24 +67,26 @@ services "model" {{ load_balancer {{ servers = [{{ url = "http://127.0.0.1:{orig
         clients = {}
         for revision in range(len(origins)):
             if revision:
-                # Exercise each old socket while the next revision is installed.
+                # Exercise existing keep-alive sockets concurrently across reload.
                 # Never let two threads use the same HTTPConnection.
-                active = [(conn, gen) for gen, group in clients.items() for conn in group]
+                active = [conn for group in clients.values() for conn in group]
                 start = Barrier(len(active) + 1, timeout=5)
                 installed = Event()
 
-                def keep_busy(conn, gen):
-                    probe(conn, gen)
+                def keep_busy(conn, prev_rev, next_rev):
+                    probe(conn, prev_rev)
                     start.wait()
                     for _ in range(64):
-                        probe(conn, gen)
-                        if installed.is_set():
+                        st = probe(conn, prev_rev, allow_404=True)
+                        if st == 404 or installed.is_set():
                             break
                     assert installed.wait(8)
-                    probe(conn, gen)
+                    wait_for(lambda: probe(conn, next_rev, allow_404=True) == 200,
+                             f"existing keep-alive did not refresh to revision {next_rev}")
+                    assert probe(conn, prev_rev, allow_404=True) == 404
 
                 with ThreadPoolExecutor(max_workers=len(active)) as pool:
-                    running = [pool.submit(keep_busy, conn, gen) for conn, gen in active]
+                    running = [pool.submit(keep_busy, conn, revision - 1, revision) for conn in active]
                     try:
                         start.wait()
                         status = request(management, "/api/gateway/snapshot", "PUT", json.dumps({"acl": config(revision)}))
@@ -102,9 +107,9 @@ services "model" {{ load_balancer {{ servers = [{{ url = "http://127.0.0.1:{orig
             if revision == 4:
                 for conn in clients.pop(2):
                     conn.close()
-            for generation, saved in reversed(list(clients.items())):
+            for saved in reversed(list(clients.values())):
                 for conn in saved:
-                    probe(conn, generation)
+                    probe(conn, revision)
                 if len(saved) > 1:
                     saved.pop().close()
         assert process.poll() is None
@@ -113,7 +118,7 @@ services "model" {{ load_balancer {{ servers = [{{ url = "http://127.0.0.1:{orig
                 conn.close()
         process.terminate()
         assert process.wait(timeout=8) == 0
-    print("PASS old and new keep-alive connections retain their routes and origins across five reloads")
+    print("PASS existing and new keep-alive connections refresh routes and preserve sockets across five reloads")
 
 
 if __name__ == "__main__":

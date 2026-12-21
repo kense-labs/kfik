@@ -72,6 +72,12 @@ struct EntrypointCfg {
     max_connections: i64 = 0,
 }
 
+struct RouterRuleOp {
+    kind: u8 = 0, // 1=Path, 2=PathPrefix, 3=PathTemplate, 4=PathGlob, 5=Method, 6=Host, 7=HostSuffix, 8=QueryKey, 9=QueryKV, 10=ClientIP, 11=Headers, 12=HeadersContains, 20=NOT, 21=AND, 22=OR
+    arg1: Span = Span { .. },
+    arg2: Span = Span { .. },
+}
+
 struct RouterCfg {
     name: Span,
     rule: Span,
@@ -85,6 +91,12 @@ struct RouterCfg {
     mirror_service: Span,
     mirror_percent: i64 = 0,
     accept_delegation: bool = false,
+    fast_kind: u8 = 0, // 0=VM/fallback, 1=PathPrefix, 2=Path, 3=Host, 4=Host&&PathPrefix, 5=Method&&PathPrefix, 6=PathTemplate, 7=PathGlob
+    fast_arg1: Span = Span { .. },
+    fast_arg2: Span = Span { .. },
+    rule_ops_off: i64 = 0,
+    rule_ops_len: i64 = 0,
+    compiled: bool = false,
 }
 
 struct ServerCfg {
@@ -94,6 +106,13 @@ struct ServerCfg {
     target_id: Span = Span { .. },
     unit_id: Span = Span { .. },
     target_generation: i64 = 0,
+    parsed_ok: bool = false,
+    use_tls: bool = false,
+    port: i32 = 0,
+    host: Span = Span { .. },
+    base_path: Span = Span { .. },
+    authority: Span = Span { .. },
+    url_hash: u64 = 0,
 }
 
 struct RevisionCfg {
@@ -130,6 +149,8 @@ fn parse_service_timeout(key: const u8[:], raw: const u8[:], svc: ServiceCfg&) -
 struct ServiceCfg {
     name: Span,
     strategy: Span,
+    strategy_kind: u8 = 0, // 0=round_robin, 1=weighted, 2=least_conn
+    all_plain_http: bool = false,
     connect_timeout_ms: i64 = 10000,
     request_timeout_ms: i64 = 30000,
     stream_idle_timeout_ms: i64 = 300000,
@@ -314,6 +335,8 @@ root struct GatewayConfig {
     discovery_enabled: bool = false,
     entrypoints: EntrypointCfg[>..] = [],
     routers: RouterCfg[>..] = [],
+    router_order: i64[>..] = [],
+    compiled_ops: RouterRuleOp[>..] = [],
     services: ServiceCfg[>..] = [],
     middlewares: MiddlewareCfg[>..] = [],
     inference_workers: InferenceWorkerCfg[>..] = [],
@@ -3202,6 +3225,9 @@ fn parse_and_validate_gateway_config(text: const u8[:], cfg: GatewayConfig&, err
     };
     if !parsed { return false; }
     if !validate_gateway_config(cfg, err) { return false; }
+    if cfg.router_order.len == 0 && cfg.compiled_ops.len == 0 {
+        compile_gateway_hot_tables_append(cfg);
+    }
     var acme = AcmePlan { .. };
     return acme_load_plan(cfg, acme, err);
 }
@@ -3210,6 +3236,8 @@ fn gateway_config_reset(cfg: GatewayConfig&) {
     cfg.buf.clear();
     cfg.entrypoints.clear();
     cfg.routers.clear();
+    cfg.router_order.clear();
+    cfg.compiled_ops.clear();
     cfg.services.clear();
     cfg.middlewares.clear();
     cfg.mode_kind = Span { .. };

@@ -87,8 +87,7 @@ fn inference_pressure_bp(w: InferenceWorkerCfg&) -> i64 {
         let bp = (d_scaled * 10000) / l_scaled;
         return if bp > 10000 { 10000 } else { bp };
     }
-    if demand >= 100 { return 10000; }
-    return demand * 100;
+    return inference_pressure_bp_clamped(clamp(demand, 0, 1000000));
 }
 
 fn inference_eval_candidate(
@@ -132,7 +131,7 @@ fn inference_eval_candidate(
     if !bytes_eq(cfg_str(cfg, w.schema), "a3s.power.worker-observation.v1") { return -1; }
     if w.expires_at_us <= now_us { return -1; }
     if (w.ready_mask & phase_bit) == 0 { return -1; }
-    if w.active_limit >= 0 && w.active >= w.active_limit { return -1; }
+    if !inference_inflight_can_admit(w.active, w.active_limit) { return -1; }
     return wi;
 }
 

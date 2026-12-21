@@ -70,7 +70,7 @@ PY
 echo "[1/21] CLI --version / --help / ACL validates / 5-artifact contract registry parity..."
 # Read the complete output before matching so pipefail still checks the program's exit.
 "$BIN" --version >"$TMP/version.txt"
-grep -q "kfik 1.2.0" "$TMP/version.txt"
+grep -q "kfik 1.3.0" "$TMP/version.txt"
 "$BIN" --help >"$TMP/help.txt"
 grep -q "kfik registry" "$TMP/help.txt"
 registry_flags=()

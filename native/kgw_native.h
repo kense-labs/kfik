@@ -237,6 +237,12 @@ int64_t kgw_udp_recv(int64_t handle, k_rref out_data);
 int64_t kgw_udp_send(int64_t handle, kgw_slice data);
 int64_t kgw_udp_sendto(int64_t handle, kgw_slice host, int32_t port, kgw_slice data);
 void kgw_udp_close(int64_t handle);
+uint64_t kgw_udp_batch_new(void);
+void kgw_udp_batch_free(uint64_t handle);
+int32_t kgw_udp_batch_recv(uint64_t batch_handle, int64_t listener_handle);
+uint8_t kgw_udp_batch_key(uint64_t batch_handle, int32_t idx, k_rref out_key);
+int32_t kgw_udp_batch_send(uint64_t batch_handle, int32_t idx, int64_t upstream_handle);
+int32_t kgw_udp_relay_reply_batch(uint64_t batch_handle, int64_t listener_handle, int64_t upstream_handle, kgw_slice key);
 
 int32_t kgw_splice_in_out(int64_t src_handle, int64_t dst_handle, int64_t pipe_r, int64_t pipe_w,
                           int64_t *pipe_pending, int64_t max_bytes, int32_t *out_moved);
@@ -252,5 +258,7 @@ void kgw_tunnel_forward_batch(int32_t count, kgw_socket_handles src_fds, kgw_soc
 int32_t kgw_epoll_wait_fast(int64_t ep_handle, kgw_i64_mut out_data, kgw_socket_events out_events,
                             int32_t timeout_ms, int32_t spin_iters);
 void kgw_pin_tunnel_worker_pair(int32_t worker_idx);
+uint8_t kgw_set_listener_nonblock(int64_t handle);
+int64_t kgw_accept_nonblock(int64_t listen_handle);
 
 #endif

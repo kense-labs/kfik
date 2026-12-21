@@ -9,7 +9,7 @@ fn main() {
     var ns:u8[>..]=[];
     var state=gateway::State { .. };
     if !env("KFIK_NAMESPACE",ns) || ns.len==0 || !gateway::refresh(cfg,state) {exit(1);}
-    var app=kboot::configure("kfik","1.2.0");
+    var app=kboot::configure("kfik","1.3.0");
     app.host="0.0.0.0";
     app.port=18080;
     let rc=kboot::serve_forever(app,0) {tick,req,resp,now=>

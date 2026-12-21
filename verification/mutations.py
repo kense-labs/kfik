@@ -46,6 +46,100 @@ CASES = [
      "meta.expected_revision == applied.revision", "snapshot/compare-and-swap"),
     ("grpc", "payload.len > pending.window", "payload.len >= pending.window", "grpc/receive-boundary"),
     ("grpc", "pending.window -= payload.len;", "pending.window += payload.len;", "grpc/credit-conservation"),
+    ("proxy", "if pool.count < UPSTREAM_LOCAL_CAP {", "if pool.count <= UPSTREAM_LOCAL_CAP {", "pool/local-capacity-bounds"),
+    ("../native/kgw_sys.c", "if (shard->count >= shard->capacity) {", "if (shard->count > shard->capacity) {", "pool/shared-shard-bounds"),
+    ("proxy", "const ACCEPT_BATCH_MAX: i64 = 64;", "const ACCEPT_BATCH_MAX: i64 = 0;", "edge/accept-batch-bound"),
+    ("resilience", "return max_conn <= 0 || active < max_conn;", "return max_conn <= 0 || active <= max_conn;", "edge/conn-admit-cap"),
+    ("udp", "if (sessions.items.len as u64) >= sessions.max_sessions { return -1; }",
+     "if (sessions.items.len as u64) > sessions.max_sessions { return -1; }", "udp/session-cap-bound"),
+    ("udp", "let next_timeout = max(1000, ep_cfg.udp_session_timeout_ms);",
+     "let next_timeout = max(0, ep_cfg.udp_session_timeout_ms);", "udp/timeout-floor-no-underflow"),
+    ("../native/kgw_sys.c", "*pipe_pending -= s;", "*pipe_pending += s;", "tunnel/splice-pending-conservation"),
+    ("../domain/verified_kernel.k", "return primary_load >= primary_cap && total_workers > 2;",
+     "return primary_load >= primary_cap && total_workers >= 2;", "tunnel/handoff-worker-index"),
+    ("../domain/verified_kernel.k", "if n == 4 { return rr_seed & 3; }",
+     "if n == 4 { return rr_seed & 7; }", "tunnel/balanced-spill-dispatch"),
+    ("../native/kgw_sys.c", "int parity = worker_idx & 1;",
+     "int parity = worker_idx & 3;", "tunnel/parity-core-affinity"),
+    ("../domain/verified_kernel.k", "if active_socks > 48 { return 2; }",
+     "if active_socks > 48 { return 24; }", "tunnel/adaptive-spin-bounds"),
+    ("../native/kgw_sys.c", "uint8_t fast_buf[4096];",
+     "uint8_t fast_buf[8192];", "tunnel/batch-fastbuf-bounds"),
+    ("../domain/verified_kernel.k", "return 0 <= count && count < cap;",
+     "return 0 <= count && count <= cap;", "h2/local-direct-fd-cap"),
+    ("proxy", "if conn.h2_local_slot >= 0 && conn.h2_local_slot < local_h2s.len {",
+     "if conn.h2_local_slot >= 0 && conn.h2_local_slot <= local_h2s.len {", "h2/local-slot-reuse-bounds"),
+    ("h2", "direct_grpc.enabled = park_state != null && inbox_reader > 0 && (use_local || !other_conns);",
+     "direct_grpc.enabled = park_state != null && inbox_reader > 0 && (use_local && !other_conns);", "h2/multi-conn-direct-grpc-enabled"),
+    ("proxy", "let dtag = (slot << 5) | (2 + di);",
+     "let dtag = (slot << 5) | (1 + di);", "proxy/ep-h2-direct-sync-index"),
+    ("../native/kgw_sys.c", "while (n < KGW_UDP_BATCH_MAX) {",
+     "while (n <= KGW_UDP_BATCH_MAX) {", "udp/batch-mmsg-bounds"),
+    ("h2_relay", "s.origin_sid = dg.next_stream_id;\n            dg.next_stream_id += 2;",
+     "s.origin_sid = dg.next_stream_id;\n            dg.next_stream_id += 1;", "h2/direct-grpc-stream-id-monotonic"),
+    ("h2_relay", "ds.recv_window += ds.recv_consumed;", "ds.recv_window -= ds.recv_consumed;", "h2/direct-grpc-recv-window"),
+    ("../domain/verified_kernel.k", "if cand_prio > best_prio { return true; }",
+     "if cand_prio >= best_prio { return true; }", "router/compiled-priority-shortcircuit"),
+    ("../domain/verified_kernel.k", "if depth >= max_depth { return depth, false; }",
+     "if depth > max_depth { return depth, false; }", "router/vm-stack-depth-bound"),
+    ("../domain/verified_kernel.k", "return cur_ops + add_ops <= max_ops;",
+     "return cur_ops + add_ops < max_ops;", "router/compiled-ops-capacity"),
+    ("../domain/verified_kernel.k", "if has_te && (has_cl || !te_chunked) { return false; }",
+     "if has_te && (has_cl && !te_chunked) { return false; }", "http1/single-pass-anti-smuggling"),
+    ("../domain/verified_kernel.k", "return offset + content_length <= raw_len;",
+     "return offset + content_length < raw_len;", "http1/single-shot-body-bounds"),
+    ("../domain/verified_kernel.k", "if pending_reqs >= flush_reqs { return true; }",
+     "if pending_reqs > flush_reqs { return true; }", "http1/stats-coalesce-trigger"),
+    ("../domain/verified_kernel.k", "if cur + 1 < n { return cur + 1; }",
+     "if cur + 1 <= n { return cur + 1; }", "balancer/rr-cursor-wrap-bounds"),
+    ("balancer", "if balancer_should_eject(b.consecutive_failures, 3) {",
+     "if balancer_should_eject(b.consecutive_failures, 4) {", "balancer/passive-eject-threshold"),
+    ("h2_relay", "dg.peer_max_concurrent_streams = h2_peer_max_streams_clamped(min(val, 2147483647), 64);",
+     "dg.peer_max_concurrent_streams = h2_peer_max_streams_clamped(min(val, 2147483647), 16);", "h2/direct-grpc-64-stream-cap"),
+    ("../domain/verified_kernel.k", "return rx_off + 9 + flen <= rx_len;",
+     "return rx_off + 9 + flen < rx_len;", "h2/direct-grpc-frame-slice-bounds"),
+    ("edge_tunnel", "let bcap = tunnel_batch_limit(nev, 128);",
+     "let bcap = tunnel_batch_limit(nev, 256);", "tunnel/batch-128-bounds"),
+    ("udp", "let lim = udp_batch_limit(pkt_cnt, 64);",
+     "let lim = udp_batch_limit(pkt_cnt, 32);", "udp/batch-64-bounds"),
+    ("../domain/verified_kernel.k", "if 5 + rec_len < raw_len { return 5 + rec_len; }",
+     "if 5 + rec_len > raw_len { return 5 + rec_len; }", "tls-sni/record-limit-bounds"),
+    ("../domain/verified_kernel.k", "if next > limit { return pos, false; }",
+     "if next >= limit { return pos, false; }", "tls-sni/field-advance-safe"),
+    ("../domain/verified_kernel.k", "return pos <= exts_end && pos + ext_len <= exts_end;",
+     "return pos <= exts_end && pos + ext_len < exts_end;", "tls-sni/extension-bounds"),
+    ("../domain/verified_kernel.k", "return nlen > 0 && sp + nlen <= s_end;",
+     "return nlen >= 0 && sp + nlen <= s_end;", "tls-sni/name-entry-bounds"),
+    ("../domain/verified_kernel.k", "if prio > best_prio { return true; }",
+     "if prio >= best_prio { return true; }", "tls-sni/hostsni-route-order"),
+    ("../domain/verified_kernel.k",
+     "if body_len <= 0 || hblock_len > max_frame || body_len > max_frame { return false; }\n    return body_len <= conn_win && body_len <= stream_win;",
+     "if body_len <= 0 || hblock_len > max_frame || body_len > max_frame { return false; }\n    return body_len < conn_win && body_len <= stream_win;",
+     "h2/single-write-coalesce-guard"),
+    ("../domain/verified_kernel.k", "if flen < 1 + pad_len { return 0, false; }",
+     "if flen <= 1 + pad_len { return 0, false; }", "h2/padded-payload-nonunderflow"),
+    ("../domain/verified_kernel.k", "return !goaway && consumed >= threshold && consumed > 0;",
+     "return !goaway && consumed > threshold && consumed > 0;", "h2/window-update-coalesce"),
+    ("../domain/verified_kernel.k", "return off + 5 + msg_len <= buf_len;",
+     "return off + 5 + msg_len < buf_len;", "grpc/five-byte-frame-bounds"),
+    ("../domain/verified_kernel.k", "return cur_size + entry_size <= max_size;",
+     "return cur_size + entry_size < max_size;", "hpack/dyn-table-fit-bounds"),
+    ("../domain/verified_kernel.k", "if secs <= 0 { return 1; }",
+     "if secs < 0 { return 1; }", "resilience/scale-buffer-timeout-clamp"),
+    ("../domain/verified_kernel.k", "return open_until_us > 0 && now_us < open_until_us;",
+     "return open_until_us > 0 && now_us <= open_until_us;", "resilience/circuit-breaker-state"),
+    ("../domain/verified_kernel.k", "if cur_count >= limit { return cur_count, false; }",
+     "if cur_count > limit { return cur_count, false; }", "middleware/fixed-window-ratelimit"),
+    ("../domain/verified_kernel.k", "return 0 <= prefix && prefix <= 32;",
+     "return 0 <= prefix && prefix < 32;", "middleware/ipv4-cidr-prefix"),
+    ("../domain/verified_kernel.k", "return active_limit < 0 || active < active_limit;",
+     "return active_limit < 0 || active <= active_limit;", "inference/inflight-and-pressure"),
+    ("../domain/verified_kernel.k", "return used + units <= lim;",
+     "return used + units < lim;", "control-plane/budget-reserve-refund"),
+    ("../domain/verified_kernel.k", "return child_depth >= 1 && child_depth < parent_depth && child_exp <= parent_exp;",
+     "return child_depth >= 1 && child_depth <= parent_depth && child_exp <= parent_exp;", "control-plane/delegation-narrowing"),
+    ("../domain/verified_kernel.k", "return server_count == 1 && !has_custom_health && !worker_dirty;",
+     "return server_count >= 1 && !has_custom_health && !worker_dirty;", "proxy/balancer-fast-skip-safety"),
 ]
 
 
@@ -55,13 +149,20 @@ def main():
         root.mkdir()
         domain = root.parent / "domain"
         domain.mkdir()
+        native = root.parent / "native"
+        native.mkdir()
         primitives = prove.ROOT.parent / "domain" / "primitives.k"
         (domain / primitives.name).write_bytes(primitives.read_bytes())
-        for name in {case[0] for case in CASES} | {"h2", "proxy", "box_scale", "kubernetes_scale"}:
+        vkernel = prove.ROOT.parent / "domain" / "verified_kernel.k"
+        (domain / vkernel.name).write_bytes(vkernel.read_bytes())
+        kgw_sys = prove.ROOT.parent / "native" / "kgw_sys.c"
+        (native / kgw_sys.name).write_bytes(kgw_sys.read_bytes())
+        k_files = {case[0] for case in CASES if not case[0].startswith("../")}
+        for name in k_files | {"h2", "proxy", "box_scale", "kubernetes_scale", "resilience", "udp", "edge_tunnel", "h2_relay", "router", "balancer"}:
             path = name + ".k"
             (root / path).write_bytes((prove.ROOT / path).read_bytes())
         for name, before, after, prop in CASES:
-            path = root / (name + ".k")
+            path = (root / name) if "." in Path(name).name else (root / (name + ".k"))
             source = path.read_text()
             if source.count(before) != 1:
                 raise ValueError(f"ambiguous mutation for {prop}")

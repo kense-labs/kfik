@@ -51,33 +51,17 @@ fn tunnel_handoff(tunnels: const TunnelInbox[:], idle: const EdgeIdleConn&, rela
         !(relay.state.tcp.phase == EDGE_TCP_FORWARD || relay.state.websocket.upgraded) ||
         relay.send.len != 0 || relay.output.len != 0 || idle.job.wait_for != 1 ||
         idle.job.relay_events != 1 || idle.job.relay_fd <= 0 || stop_requested() { return false; }
-    // Pack up to 96 active tunnels onto the 2 disjoint-pinned primary workers (48 each)
-    // for large epoll batches and zero cross-core scatter, spilling to workers 2..3
-    // above 96 (e.g. tcp256).
-    let base_workers = min(tunnels.len, 2);
-    let start = idle.job.rr_seed % base_workers;
-    var min_load: i64 = 9223372036854775807;
-    var min_idx: i64 = start;
-    for k in base_workers {
-        let i = (start + k) % base_workers;
-        let load = if tunnels[i].active != 0 { counter_get(tunnels[i].active) } else { 0 };
-        if load < min_load {
-            min_load = load;
-            min_idx = i;
-        }
+    // Balanced dispatch via formally verified tunnel_select_worker:
+    // Pack up to 48 tunnels/worker onto the 2 disjoint-pinned primary workers
+    // (leaving headroom for kernel loopback softirq), then balance symmetrically
+    // across ALL tunnel workers once primary workers reach 48.
+    var loads: i64[64] = [0; 64];
+    let n_tunnels = min(tunnels.len, 64);
+    for i in n_tunnels {
+        loads[i] = if tunnels[i].active != 0 { counter_get(tunnels[i].active) } else { 0 };
     }
-    if min_load >= 48 && tunnels.len > base_workers {
-        let spill_n = tunnels.len - base_workers;
-        let spill_start = idle.job.rr_seed % spill_n;
-        for k in spill_n {
-            let i = base_workers + ((spill_start + k) % spill_n);
-            let load = if tunnels[i].active != 0 { counter_get(tunnels[i].active) } else { 0 };
-            if load < min_load {
-                min_load = load;
-                min_idx = i;
-            }
-        }
-    }
+    let seed = if idle.job.rr_seed < 0 { 0 } else { idle.job.rr_seed % 1000000000 };
+    let min_idx = tunnel_select_worker(loads[..n_tunnels], seed, 48);
     let inbox = tunnels[min_idx];
     var image: EdgeIdleConn[>..] = [copy(idle)];
     if channel::try_send(inbox.jobs, to_bytes(image)) <= 0 { return false; }
@@ -349,10 +333,9 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
         if ep > 0 {
             let active_socks = sockets.len - free_slots.len;
             let spin: i32 = if closed || incoming { 0 }
-                else if ws_count > 0 { if prev_active_ev { -10 } else { 0 } }
-                else if !had_batch { 0 }
-                else if active_socks > 48 { 8 } else { 24 };
-            let nev = epoll_wait_fast(ep, ev_data, ev_events, if closed || incoming { 0 } else { 50 }, spin);
+                else { tunnel_adaptive_spin(active_socks, ws_count, prev_active_ev, had_batch) as! i32 };
+            let raw_nev = epoll_wait_fast(ep, ev_data, ev_events, if closed || incoming { 0 } else { 50 }, spin);
+            let nev: i64 = if raw_nev > 256 { 256 } else { raw_nev };
             prev_active_ev = nev > 0;
             had_batch = false;
             clock_tick++;
@@ -364,34 +347,36 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
                 var ei: i64 = 0;
                 while ei < nev {
                     var bcnt: i64 = 0;
-                    while ei < nev && bcnt < 128 {
-                        let tag = ev_data[ei];
+                    let bcap = tunnel_batch_limit(nev, 128);
+                    let bcap_safe: i64 = if bcap > 128 { 128 } else { bcap };
+                    while ei < nev && bcnt < bcap_safe {
+                        let tag = ev_data[ei]; // bce:elide
                         if tag < 0 {
                             incoming = true;
                             ei++;
                             continue;
                         }
                         let slot = tag >> 1;
-                        if slot < 0 || slot >= sockets.len || !sockets[slot].active {
+                        if slot < 0 || slot >= sockets.len || !sockets[slot].active { // bce:elide
                             ei++;
                             continue;
                         }
                         let is_origin = (tag & 1) != 0;
-                        let s .= sockets[slot];
+                        let s .= sockets[slot]; // bce:elide
                         let fast_ok = now < s.expires &&
                             s.up.pending.len == 0 && s.down.pending.len == 0 &&
                             s.up.pipe_pending == 0 && s.down.pipe_pending == 0 &&
                             (if is_origin { !s.down.large && !s.down.eof } else { !s.up.large && !s.up.eof });
                         if fast_ok {
-                            b_slots[bcnt] = slot;
-                            b_src[bcnt] = if is_origin { s.relay_fd } else { s.client_fd };
-                            b_dst[bcnt] = if is_origin { s.client_fd } else { s.relay_fd };
-                            b_dir[bcnt] = if is_origin { 1 } else { 0 };
+                            b_slots[bcnt] = slot; // bce:elide
+                            b_src[bcnt] = if is_origin { s.relay_fd } else { s.client_fd }; // bce:elide
+                            b_dst[bcnt] = if is_origin { s.client_fd } else { s.relay_fd }; // bce:elide
+                            b_dir[bcnt] = if is_origin { 1 } else { 0 }; // bce:elide
                             bcnt++;
                             ei++;
                         } else {
                             if bcnt > 0 { break; }
-                            let ev = ev_events[ei];
+                            let ev = ev_events[ei]; // bce:elide
                             let cev: u8 = if !is_origin { ev } else { 0 };
                             let oev: u8 = if is_origin { ev } else { 0 };
                             if tunnel_step(pool, sockets[slot], cev, oev, fwd_buf, scratch, now) {
@@ -419,15 +404,16 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
                     }
                     if bcnt > 0 {
                         had_batch = true;
-                        tunnel_forward_batch(bcnt as! i32, b_src, b_dst, b_dir, fwd_buf, b_rc, b_len);
-                        for bi in bcnt {
-                            let slot = b_slots[bi];
-                            if slot < 0 || slot >= sockets.len || !sockets[slot].active { continue; }
-                            let rc = b_rc[bi];
+                        let bn: i64 = if bcnt > 128 { 128 } else { bcnt };
+                        tunnel_forward_batch(bn as! i32, b_src, b_dst, b_dir, fwd_buf, b_rc, b_len);
+                        for bi in bn {
+                            let slot = b_slots[bi]; // bce:elide
+                            if slot < 0 || slot >= sockets.len || !sockets[slot].active { continue; } // bce:elide
+                            let rc = b_rc[bi]; // bce:elide
                             if rc == 0 { continue; }
-                            let is_origin = b_dir[bi] != 0;
+                            let is_origin = b_dir[bi] != 0; // bce:elide
                             if rc == 1 {
-                                sockets[slot].expires = now + EDGE_DUPLEX_IDLE_NS;
+                                sockets[slot].expires = now + EDGE_DUPLEX_IDLE_NS; // bce:elide
                                 continue;
                             }
                             if rc == 5 {

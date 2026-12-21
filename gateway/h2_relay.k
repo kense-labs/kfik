@@ -7,7 +7,7 @@ import channel;
 import slice_pool;
 import slot_pool;
 
-let H2_MAX_RELAY_WORKERS = 16;
+let H2_MAX_RELAY_WORKERS = 64;
 // Internal marker on the worker channel. It never appears on the client wire.
 let H2_RELAY_UPSTREAM_READY: u8 = 0xff;
 
@@ -406,6 +406,9 @@ root struct H2DirectGrpc {
     decoder: HpackDynTable&,
     streams: H2DirectGrpcStream[>..] = [],
     active_count: i64 = 0,
+    scratch_target: u8[>..] = [],
+    scratch_authority: u8[>..] = [],
+    scratch_req_hblock: u8[>..] = [],
 }
 
 struct H2RelayStream {
@@ -1018,6 +1021,47 @@ fn h2_open_grpc_attempt(idle: channel::Channel<H2HttpWorkerSlot>, state: H2ConnS
     return true;
 }
 
+fn h2_direct_grpc_reset_scratch(dg: H2DirectGrpc&) {
+    dg.enabled = false;
+    dg.fd = 0;
+    dg.revision = -1;
+    dg.service = -1;
+    dg.backend = -1;
+    dg.backend_generation = 0;
+    dg.host.clear();
+    dg.port = 0;
+    dg.dial = EdgeOriginDial { .. };
+    dg.dial_revision = -1;
+    dg.dial_service = -1;
+    dg.dial_backend = -1;
+    dg.dial_generation = 0;
+    dg.dial_host.clear();
+    dg.dial_port = 0;
+    dg.received_settings = false;
+    dg.goaway_received = false;
+    dg.no_reuse = false;
+    dg.goaway_last_stream = 0;
+    dg.next_stream_id = 1;
+    dg.conn_send_window = H2_DEFAULT_WINDOW_SIZE;
+    dg.peer_init_stream_window = H2_DEFAULT_WINDOW_SIZE;
+    dg.peer_max_frame_size = H2_DEFAULT_MAX_FRAME_SIZE;
+    dg.peer_max_concurrent_streams = 1;
+    dg.recv_consumed = 0;
+    dg.rx.clear();
+    dg.rx_off = 0;
+    dg.tx.clear();
+    dg.tx_off = 0;
+    dg.hblock_acc.clear();
+    dg.hblock_sid = 0;
+    dg.hblock_end_stream = false;
+    hpack_init(dg.decoder);
+    dg.streams.clear();
+    dg.active_count = 0;
+    dg.scratch_target.clear();
+    dg.scratch_authority.clear();
+    dg.scratch_req_hblock.clear();
+}
+
 fn h2_direct_grpc_append_wu(tx: u8[>..]&, sid: u64, inc: i64) {
     if inc <= 0 { return; }
     let v = inc as u64;
@@ -1258,12 +1302,17 @@ fn h2_direct_grpc_start_one(conn: H2Connection&, dg: H2DirectGrpc&, stream: H2Re
     if !dg.enabled || plan.revision < 0 || dg.active_count >= dg.peer_max_concurrent_streams { return false; }
     let svc_idx = stream.account.service;
     let service = cfg.services[svc_idx];
-    for bi in service.server_count {
-        if starts_with(cfg_str(cfg, service.servers[bi].url), "https://") { return false; }
+    if service.server_count <= 0 { return false; }
+    if service.servers[0].parsed_ok {
+        if !service.all_plain_http { return false; }
+    } else {
+        for bi in service.server_count {
+            if starts_with(cfg_str(cfg, service.servers[bi].url), "https://") { return false; }
+        }
     }
     let backend = balancer_pick(balancer, cfg, svc_idx);
     if backend < 0 { return false; }
-    let use_tls, host, port, base_path = parse_url_parts(cfg_str(cfg, service.servers[backend].url));
+    let use_tls, host, port, base_path, _ = server_resolved_parts(cfg, svc_idx, backend);
     if use_tls || port <= 0 || host.len == 0 {
         h2_abandon_backend_lease(balancer, svc_idx, backend);
         return false;
@@ -1300,16 +1349,21 @@ fn h2_direct_grpc_start_one(conn: H2Connection&, dg: H2DirectGrpc&, stream: H2Re
     }
 
     let bytes = conn.state.request_bytes.items;
-    var target: u8[>..] = [];
-    if base_path.len > 1 && !ends_with(base_path, "/") { target.append(base_path); }
-    target.append(span_slice(bytes, plan.target));
-    var authority: u8[>..] = [];
-    authority.append(host);
-    authority.push(':');
-    format(authority, port);
-    var req_hblock: u8[>..] = [];
-    grpc_append_request_pseudo(span_slice(bytes, plan.method), target, authority, false, req_hblock);
-    req_hblock.append(span_slice(bytes, plan.headers));
+    dg.scratch_target.clear();
+    if base_path.len > 1 && !ends_with(base_path, "/") { dg.scratch_target.append(base_path); }
+    dg.scratch_target.append(span_slice(bytes, plan.target));
+    let srv_cfg = cfg.services[svc_idx].servers[backend];
+    dg.scratch_req_hblock.clear();
+    if srv_cfg.parsed_ok && srv_cfg.authority.len > 0 {
+        grpc_append_request_pseudo(span_slice(bytes, plan.method), dg.scratch_target, cfg_str(cfg, srv_cfg.authority), false, dg.scratch_req_hblock);
+    } else {
+        dg.scratch_authority.clear();
+        dg.scratch_authority.append(host);
+        dg.scratch_authority.push(':');
+        format(dg.scratch_authority, port);
+        grpc_append_request_pseudo(span_slice(bytes, plan.method), dg.scratch_target, dg.scratch_authority, false, dg.scratch_req_hblock);
+    }
+    dg.scratch_req_hblock.append(span_slice(bytes, plan.headers));
     let body = span_slice(bytes, plan.body);
 
     var dslot: i64 = -1;
@@ -1333,15 +1387,17 @@ fn h2_direct_grpc_start_one(conn: H2Connection&, dg: H2DirectGrpc&, stream: H2Re
     };
 
     let fast_send = match_live && dg.received_settings && !dstream.streaming &&
-        req_hblock.len <= dg.peer_max_frame_size &&
-        body.len <= min(min(dg.conn_send_window, dg.peer_init_stream_window), dg.peer_max_frame_size);
+        dg.conn_send_window >= 0 && dg.peer_init_stream_window >= 0 &&
+        dg.peer_max_frame_size >= H2_DEFAULT_MAX_FRAME_SIZE && dg.peer_max_frame_size <= 16777215 &&
+        dg.scratch_req_hblock.len <= 16777216 && body.len <= 16777216 &&
+        h2_direct_grpc_can_fast_send(dg.scratch_req_hblock.len, body.len, dg.conn_send_window, dg.peer_init_stream_window, dg.peer_max_frame_size);
 
     if fast_send {
         let osid = dg.next_stream_id;
         dg.next_stream_id += 2;
         dstream.origin_sid = osid;
         let hflags: u8 = if body.len == 0 { H2_FLAG_END_HEADERS | H2_FLAG_END_STREAM } else { H2_FLAG_END_HEADERS };
-        h2_append_wire_frame(dg.tx, H2_FRAME_HEADERS, hflags, osid, req_hblock);
+        h2_append_wire_frame(dg.tx, H2_FRAME_HEADERS, hflags, osid, dg.scratch_req_hblock);
         if body.len > 0 {
             h2_append_wire_frame(dg.tx, H2_FRAME_DATA, H2_FLAG_END_STREAM, osid, body);
             dg.conn_send_window -= body.len;
@@ -1350,7 +1406,7 @@ fn h2_direct_grpc_start_one(conn: H2Connection&, dg: H2DirectGrpc&, stream: H2Re
         dstream.body_sent = true;
         h2_free_grpc_request(conn.state, stream.grpc_request);
     } else {
-        dstream.send_head = h2_store_request_bytes(conn.state, req_hblock);
+        dstream.send_head = h2_store_request_bytes(conn.state, dg.scratch_req_hblock);
         dstream.send_body = h2_store_retry_bytes(conn.state, body);
         if match_live {
             h2_free_grpc_request(conn.state, stream.grpc_request);
@@ -1473,12 +1529,16 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
 
         var any_ended = false;
         var proto_err = false;
-        var frame_pay: u8[>..] = [];
+        var frame_now: i64 = 0;
+        var d_names: Span[>..] = [];
+        var d_vals: Span[>..] = [];
+        var d_buf: u8[>..] = [];
+        var c_hblock: u8[>..] = [];
         while dg.rx.len - dg.rx_off >= 9 {
             let off = dg.rx_off;
             let flen = ((dg.rx[off] as i64) << 16) | ((dg.rx[off + 1] as i64) << 8) | dg.rx[off + 2];
             if flen > H2_DEFAULT_MAX_FRAME_SIZE { proto_err = true; break; }
-            if dg.rx.len - off < 9 + flen { break; }
+            if off > 16777216 || dg.rx.len > 16777216 || !h2_frame_payload_in_bounds(off, flen, dg.rx.len, H2_DEFAULT_MAX_FRAME_SIZE) { break; }
             let kind = dg.rx[off + 3];
             let flags = dg.rx[off + 4];
             let sid = (((dg.rx[off + 5] & 0x7F) as u64) << 24) |
@@ -1501,13 +1561,12 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
                 dg.hblock_sid = 0;
                 dg.hblock_end_stream = false;
                 var d_status: i32 = 200;
-                var d_names: Span[>..] = [];
-                var d_vals: Span[>..] = [];
-                var d_buf: u8[>..] = [];
-                var hcopy: u8[>..] = [];
-                hcopy.append(dg.hblock_acc);
+                d_names.clear();
+                d_vals.clear();
+                d_buf.clear();
+                let dec_ok = grpc_decode_hblock_pairs(dg.decoder, dg.hblock_acc, d_status, d_names, d_vals, d_buf);
                 dg.hblock_acc.clear();
-                if !grpc_decode_hblock_pairs(dg.decoder, hcopy, d_status, d_names, d_vals, d_buf) {
+                if !dec_ok {
                     proto_err = true;
                     break;
                 }
@@ -1519,9 +1578,9 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
                         let rs: H2RelayStream& = conn.relay_streams[ridx];
                         if !ds.got_headers {
                             ds.got_headers = true;
-                            if ds.idle_ms > 0 { ds.idle_deadline = timeout_deadline_ns(clock_ns(), ds.idle_ms); }
+                            if ds.idle_ms > 0 { if frame_now == 0 { frame_now = clock_ns(); } ds.idle_deadline = timeout_deadline_ns(frame_now, ds.idle_ms); }
                             ds.status = d_status;
-                            var c_hblock: u8[>..] = [];
+                            c_hblock.clear();
                             grpc_encode_raw_headers_hblock(d_status, true, d_names, d_vals, d_buf,
                                 span_slice(conn.state.request_bytes.items, rs.account.extra_headers), c_hblock);
                             if c_hblock.len <= conn.state.peer_max_frame_size {
@@ -1538,14 +1597,14 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
                             rs.response_headers_sent = true;
                             if hend { rs.response_end_sent = true; ds.done = true; ds.ok = true; any_ended = true; }
                         } else {
-                            var t_hblock: u8[>..] = [];
-                            grpc_encode_raw_headers_hblock(200, false, d_names, d_vals, d_buf, "", t_hblock);
-                            if rs.response.end == rs.response.start && t_hblock.len <= conn.state.peer_max_frame_size {
-                                h2_append_wire_frame(wire, H2_FRAME_HEADERS, H2_FLAG_END_HEADERS | H2_FLAG_END_STREAM, rs.id, t_hblock);
+                            c_hblock.clear();
+                            grpc_encode_raw_headers_hblock(200, false, d_names, d_vals, d_buf, "", c_hblock);
+                            if rs.response.end == rs.response.start && c_hblock.len <= conn.state.peer_max_frame_size {
+                                h2_append_wire_frame(wire, H2_FRAME_HEADERS, H2_FLAG_END_HEADERS | H2_FLAG_END_STREAM, rs.id, c_hblock);
                                 wire_deadline = max(wire_deadline, rs.deadline);
                                 rs.response_end_sent = true;
                             } else {
-                                rs.response_trailers = h2_store_request_bytes(conn.state, t_hblock);
+                                rs.response_trailers = h2_store_request_bytes(conn.state, c_hblock);
                                 rs.response_has_trailers = true;
                                 rs.response_ending = true;
                             }
@@ -1558,9 +1617,7 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
                 continue;
             }
 
-            frame_pay.clear();
-            frame_pay.append(dg.rx[pay_start..pay_end]);
-            let payload: const u8[:] = frame_pay;
+            let payload: const u8[:] = dg.rx[pay_start..pay_end];
             if kind == H2_FRAME_SETTINGS {
                 if sid != 0 { proto_err = true; break; }
                 if (flags & H2_FLAG_ACK) != 0 { continue; }
@@ -1573,7 +1630,7 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
                               ((payload[p + 4] as i64) << 8) | payload[p + 5];
                     if key == 3 {
                         saw_max_streams = true;
-                        dg.peer_max_concurrent_streams = clamp(val, 1, 16);
+                        dg.peer_max_concurrent_streams = h2_peer_max_streams_clamped(min(val, 2147483647), 64);
                     } else if key == 4 {
                         if val > H2_MAX_WINDOW_SIZE { proto_err = true; break; }
                         let delta = val - dg.peer_init_stream_window;
@@ -1587,7 +1644,7 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
                     }
                     p += 6;
                 }
-                if !saw_max_streams && flen >= 12 { dg.peer_max_concurrent_streams = 16; }
+                if !saw_max_streams && flen >= 12 { dg.peer_max_concurrent_streams = 64; }
                 if flen == 0 { dg.no_reuse = true; }
                 if proto_err { break; }
                 dg.received_settings = true;
@@ -1649,22 +1706,20 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
             if kind == H2_FRAME_HEADERS {
                 let frag, fok = grpc_extract_frame_slice(kind, flags, payload);
                 if !fok { proto_err = true; break; }
-                var fcopy: u8[>..] = [];
-                fcopy.append(frag);
                 let end_hdrs = (flags & H2_FLAG_END_HEADERS) != 0;
                 let end_st = (flags & H2_FLAG_END_STREAM) != 0;
                 if !end_hdrs {
                     dg.hblock_acc.clear();
-                    dg.hblock_acc.append(fcopy);
+                    dg.hblock_acc.append(frag);
                     dg.hblock_sid = sid;
                     dg.hblock_end_stream = end_st;
                     continue;
                 }
                 var d_status: i32 = 200;
-                var d_names: Span[>..] = [];
-                var d_vals: Span[>..] = [];
-                var d_buf: u8[>..] = [];
-                if !grpc_decode_hblock_pairs(dg.decoder, fcopy, d_status, d_names, d_vals, d_buf) {
+                d_names.clear();
+                d_vals.clear();
+                d_buf.clear();
+                if !grpc_decode_hblock_pairs(dg.decoder, frag, d_status, d_names, d_vals, d_buf) {
                     proto_err = true;
                     break;
                 }
@@ -1676,9 +1731,9 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
                         let rs: H2RelayStream& = conn.relay_streams[ridx];
                         if !ds.got_headers {
                             ds.got_headers = true;
-                            if ds.idle_ms > 0 { ds.idle_deadline = timeout_deadline_ns(clock_ns(), ds.idle_ms); }
+                            if ds.idle_ms > 0 { if frame_now == 0 { frame_now = clock_ns(); } ds.idle_deadline = timeout_deadline_ns(frame_now, ds.idle_ms); }
                             ds.status = d_status;
-                            var c_hblock: u8[>..] = [];
+                            c_hblock.clear();
                             grpc_encode_raw_headers_hblock(d_status, true, d_names, d_vals, d_buf,
                                 span_slice(conn.state.request_bytes.items, rs.account.extra_headers), c_hblock);
                             if c_hblock.len <= conn.state.peer_max_frame_size {
@@ -1695,14 +1750,14 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
                             rs.response_headers_sent = true;
                             if end_st { rs.response_end_sent = true; ds.done = true; ds.ok = true; any_ended = true; }
                         } else {
-                            var t_hblock: u8[>..] = [];
-                            grpc_encode_raw_headers_hblock(200, false, d_names, d_vals, d_buf, "", t_hblock);
-                            if rs.response.end == rs.response.start && t_hblock.len <= conn.state.peer_max_frame_size {
-                                h2_append_wire_frame(wire, H2_FRAME_HEADERS, H2_FLAG_END_HEADERS | H2_FLAG_END_STREAM, rs.id, t_hblock);
+                            c_hblock.clear();
+                            grpc_encode_raw_headers_hblock(200, false, d_names, d_vals, d_buf, "", c_hblock);
+                            if rs.response.end == rs.response.start && c_hblock.len <= conn.state.peer_max_frame_size {
+                                h2_append_wire_frame(wire, H2_FRAME_HEADERS, H2_FLAG_END_HEADERS | H2_FLAG_END_STREAM, rs.id, c_hblock);
                                 wire_deadline = max(wire_deadline, rs.deadline);
                                 rs.response_end_sent = true;
                             } else {
-                                rs.response_trailers = h2_store_request_bytes(conn.state, t_hblock);
+                                rs.response_trailers = h2_store_request_bytes(conn.state, c_hblock);
                                 rs.response_has_trailers = true;
                                 rs.response_ending = true;
                             }
@@ -1722,7 +1777,7 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
                 let dslot = h2_direct_grpc_find_origin(dg, sid);
                 if dslot >= 0 {
                     let ds: H2DirectGrpcStream& = dg.streams[dslot];
-                    if ds.idle_ms > 0 { ds.idle_deadline = timeout_deadline_ns(clock_ns(), ds.idle_ms); }
+                    if ds.idle_ms > 0 { if frame_now == 0 { frame_now = clock_ns(); } ds.idle_deadline = timeout_deadline_ns(frame_now, ds.idle_ms); }
                     ds.recv_window -= flen;
                     if pad_bytes > 0 {
                         dg.recv_consumed += pad_bytes;
@@ -1757,7 +1812,7 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
                 } else {
                     dg.recv_consumed += flen;
                 }
-                if dg.recv_consumed >= 16384 && !dg.goaway_received {
+                if h2_window_update_should_send(dg.recv_consumed, 16384, dg.goaway_received) {
                     h2_direct_grpc_append_wu(dg.tx, 0, dg.recv_consumed);
                     dg.recv_consumed = 0;
                 }
@@ -1769,7 +1824,7 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
             h2_direct_grpc_close(conn.state, dg);
             return true;
         }
-        if any_ended && dg.recv_consumed > 0 && !dg.goaway_received {
+        if any_ended && h2_window_update_should_send(dg.recv_consumed, 16384, dg.goaway_received) {
             h2_direct_grpc_append_wu(dg.tx, 0, dg.recv_consumed);
             dg.recv_consumed = 0;
         }
@@ -1780,6 +1835,7 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
         }
     }
 
+    if dg.active_count <= 0 { return true; }
     let now = clock_ns();
     for i in dg.streams.len {
         let ds: H2DirectGrpcStream& = dg.streams[i];
@@ -2453,7 +2509,6 @@ fn h2_relay_flush_response(t: Transport, state: H2ConnState&, stream: H2RelayStr
         let flags = if end { H2_FLAG_END_STREAM } else { 0 };
         let start = stream.response.bytes.off + stream.response.start;
         h2_append_wire_frame(wire, H2_FRAME_DATA, flags, stream.id, state.request_bytes.items[start..start + size]);
-        if !h2_relay_write_pending(t, stream, wire) { return false; }
         h2_relay_buffer_pop(stream.response, size);
         state.conn_send_window -= size;
         stream.response_window -= size;
@@ -2465,6 +2520,24 @@ fn h2_relay_flush_response(t: Transport, state: H2ConnState&, stream: H2RelayStr
         }
         stream.response_bytes += size;
         stream.response_end_sent = end;
+        if stream.response.end == stream.response.start && stream.response_ending && !stream.response_end_sent {
+            if stream.response_has_trailers {
+                let tslice = span_slice(state.request_bytes.items, stream.response_trailers);
+                if tslice.len <= state.peer_max_frame_size {
+                    h2_append_wire_frame(wire, H2_FRAME_HEADERS, H2_FLAG_END_HEADERS | H2_FLAG_END_STREAM, stream.id, tslice);
+                    stream.response_end_sent = true;
+                } else {
+                    let write_deadline = max(stream.deadline, clock_ns() + 50000000);
+                    if !h2_relay_write_pending(t, stream, wire) ||
+                        !h2_write_header_block(t, stream.id, state.peer_max_frame_size, tslice, true, write_deadline) { return false; }
+                    stream.response_end_sent = true;
+                }
+            } else {
+                h2_append_wire_frame(wire, H2_FRAME_DATA, H2_FLAG_END_STREAM, stream.id, "");
+                stream.response_end_sent = true;
+            }
+        }
+        if !h2_relay_write_pending(t, stream, wire) { return false; }
     } else if available == 0 && stream.response_ending && !stream.response_end_sent {
         let write_deadline = max(stream.deadline, clock_ns() + 50000000);
         if !h2_relay_write_pending(t, stream, wire) { return false; }

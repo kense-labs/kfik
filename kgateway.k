@@ -8,6 +8,7 @@ import net;
 import .native.native;
 import .domain.encoding;
 import .domain.primitives;
+import .domain.verified_kernel;
 import .domain.canonical_json;
 import .domain.events;
 

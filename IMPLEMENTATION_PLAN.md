@@ -1,5 +1,7 @@
 # kfik 统一网关实施计划
 
+> **状态说明（Pure-K 迁移已完成）**：`kfik` 已全面完成从原 Rust 实现向纯 **K 语言（`klang v0.8.3`）** 单二进制的切换，数据面位于 `gateway/`、领域内核位于 `domain/`、一体化控制面位于 `control_plane/`，已具备 43/43 项 Z3 形式化证明与变异检测、16/16 套 K 单元测试及 23/23 套 Linux E2E 验收；下文保留原始跨仓契约与联调验收历史设计脉络以供追溯。最新能力与成熟度状态以 [`release.json`](release.json) 和 [`docs/ops/enterprise-ga-checklist.md`](docs/ops/enterprise-ga-checklist.md) 为准。
+
 `kfik` 和 `kstack` 保持独立仓库、构建单元和进程，共用一套部署配置和版本兼容矩阵。`kfik` 是 Kense OS 的公共入口与策略执行点，`kstack` 是首个接入的 MaaS 执行面。首个上线里程碑覆盖 MaaS 和一个独立的只读 REST 服务。LLM、通用 API、MCP、A2A 全部通过同一套准入与审计验收后，完成统一网关交付。 [统一网关设计](../os/README.zh-CN.md) · [请求流程](../os/docs/design/platform-flow-blueprint.html)
 
 ## 仓库和服务分工

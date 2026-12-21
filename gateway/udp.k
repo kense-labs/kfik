@@ -111,20 +111,18 @@ fn udp_apply_session_policy(
     sessions.timeout_ms = next_timeout;
 }
 
-fn udp_relay_reply_one(listener: i64, session: UdpSession&, data: u8[>..]&, now_ms: i64) -> bool {
-    let ip_len = session.client.len - 2;
-    let port = session.client[ip_len] | ((session.client[ip_len + 1] as i32) << 8);
-    data.clear();
-    let count = udp_recv(session.upstream_fd, data);
-    if count == -2 { return true; }
-    if count < 0 || udp_sendto(listener, session.client[..ip_len], port, data) < 0 { return false; }
-    session.last_reply_ms = now_ms;
+fn udp_relay_reply_session(batch: u64, listener: i64, session: UdpSession&, now_ms: i64) -> bool {
+    let sent = udp_relay_reply_batch(batch, listener, session.upstream_fd, session.client);
+    if sent < 0 { return false; }
+    if sent > 0 { session.last_reply_ms = now_ms; }
     return true;
 }
 
 thread_fn udp_proxy_worker(args: UdpProxyArgs) {
     defer tls_thread_stop();
     defer udp_close(args.listener_fd);
+    let batch = udp_batch_new();
+    defer udp_batch_free(batch);
     let ep = epoll_new();
     defer if ep > 0 { epoll_close(ep); };
     if ep > 0 && args.listener_fd > 0 {
@@ -144,8 +142,8 @@ thread_fn udp_proxy_worker(args: UdpProxyArgs) {
     var ev_events: u8[256] = [0; 256];
     var handles: i64[>..] = [];
     var ready: u8[>..<] = [];
-    var data: u8[>..] = [];
-    var peer: u8[>..] = [];
+    var key_buf: u8[>..] = [];
+    var dead_slots: i64[>..] = [];
     var config_text: u8[>..] = [];
     var now_ms = clock_ns() / 1000000;
     var next_sweep_ms = now_ms + 50;
@@ -175,7 +173,7 @@ thread_fn udp_proxy_worker(args: UdpProxyArgs) {
         }
 
         if ep > 0 {
-            let nev = epoll_wait_fast(ep, ev_data, ev_events, 10, if prev_udp_ev { 12 } else { 0 });
+            let nev = epoll_wait_fast(ep, ev_data, ev_events, 10, if prev_udp_ev { 24 } else { 0 });
             prev_udp_ev = nev > 0;
             sweep_ticks++;
             if nev <= 0 || sweep_ticks >= 64 {
@@ -200,6 +198,7 @@ thread_fn udp_proxy_worker(args: UdpProxyArgs) {
             }
             if nev > 0 {
                 var listener_ready = false;
+                dead_slots.clear();
                 for ei in nev {
                     let tag = ev_data[ei];
                     if tag < 0 {
@@ -207,25 +206,47 @@ thread_fn udp_proxy_worker(args: UdpProxyArgs) {
                         continue;
                     }
                     if tag >= 0 && tag < sessions.items.len {
-                        if !udp_relay_reply_one(args.listener_fd, sessions.items[tag], data, now_ms) {
-                            udp_remove_session(sessions, ep, tag, balancer, service, false);
-                            break;
+                        if !udp_relay_reply_session(batch, args.listener_fd, sessions.items[tag], now_ms) {
+                            dead_slots.push(tag);
+                        }
+                    }
+                }
+                if dead_slots.len > 0 {
+                    // Remove in descending index order so swap_remove never shifts earlier dead slots.
+                    for di in dead_slots.len {
+                        var max_idx = di;
+                        for dj in (di + 1)..dead_slots.len {
+                            if dead_slots[dj] > dead_slots[max_idx] { max_idx = dj; }
+                        }
+                        let tmp = dead_slots[di];
+                        dead_slots[di] = dead_slots[max_idx];
+                        dead_slots[max_idx] = tmp;
+                    }
+                    var prev_removed: i64 = -1;
+                    for slot in dead_slots {
+                        if slot != prev_removed && slot >= 0 && slot < sessions.items.len {
+                            udp_remove_session(sessions, ep, slot, balancer, service, false);
+                            prev_removed = slot;
                         }
                     }
                 }
                 if listener_ready {
-                    for _ in 64 {
-                        data.clear();
-                        peer.clear();
-                        var peer_port: i32 = 0;
-                        let count = udp_recvfrom(args.listener_fd, data, 65535, peer, peer_port);
-                        if count < 0 { break; }
-                        if service < 0 || peer.len == 0 || peer_port <= 0 { continue; }
-                        let key = udp_client_key(peer, peer_port);
-                        let slot = udp_find_or_open_session(sessions, ep, key, cfg, balancer, service, now_ms);
-                        if slot >= 0 && udp_send(sessions.items[slot].upstream_fd, data) < 0 {
-                            udp_remove_session(sessions, ep, slot, balancer, service, false);
+                    for _ in 4 {
+                        let pkt_cnt = udp_batch_recv(batch, args.listener_fd);
+                        if pkt_cnt <= 0 { break; }
+                        let lim = udp_batch_limit(pkt_cnt, 64);
+                        for pi in lim {
+                            if service < 0 { continue; }
+                            key_buf.clear();
+                            if !udp_batch_key(batch, pi as! i32, key_buf) || key_buf.len == 0 { continue; }
+                            var key: u8[..64] = [];
+                            key.append(key_buf);
+                            let slot = udp_find_or_open_session(sessions, ep, key, cfg, balancer, service, now_ms);
+                            if slot >= 0 && udp_batch_send(batch, pi as! i32, sessions.items[slot].upstream_fd) < 0 {
+                                udp_remove_session(sessions, ep, slot, balancer, service, false);
+                            }
                         }
+                        if pkt_cnt < 64 { break; }
                     }
                 }
             }
@@ -247,25 +268,28 @@ thread_fn udp_proxy_worker(args: UdpProxyArgs) {
         while i > 0 {
             i--;
             let session .= sessions.items[i];
-            if ready[i + 1] != 0 && !udp_relay_reply_one(args.listener_fd, session, data, now_ms) {
+            if ready[i + 1] != 0 && !udp_relay_reply_session(batch, args.listener_fd, session, now_ms) {
                 udp_remove_session(sessions, ep, i, balancer, service, false);
             } else if (max(0, now_ms - session.last_reply_ms) as u64) >= sessions.timeout_ms {
                 udp_remove_session(sessions, ep, i, balancer, service, true);
             }
         }
         if ready[0] == 0 { continue; }
-        for _ in 32 {
-            data.clear();
-            peer.clear();
-            var peer_port: i32 = 0;
-            let count = udp_recvfrom(args.listener_fd, data, 65535, peer, peer_port);
-            if count < 0 { break; }
-            if service < 0 || peer.len == 0 || peer_port <= 0 { continue; }
-            let key = udp_client_key(peer, peer_port);
-            let slot = udp_find_or_open_session(sessions, ep, key, cfg, balancer, service, now_ms);
-            if slot >= 0 && udp_send(sessions.items[slot].upstream_fd, data) < 0 {
-                udp_remove_session(sessions, ep, slot, balancer, service, false);
+        for _ in 2 {
+            let pkt_cnt = udp_batch_recv(batch, args.listener_fd);
+            if pkt_cnt <= 0 { break; }
+            for pi in pkt_cnt {
+                if service < 0 { continue; }
+                key_buf.clear();
+                if !udp_batch_key(batch, pi, key_buf) || key_buf.len == 0 { continue; }
+                var key: u8[..64] = [];
+                key.append(key_buf);
+                let slot = udp_find_or_open_session(sessions, ep, key, cfg, balancer, service, now_ms);
+                if slot >= 0 && udp_batch_send(batch, pi, sessions.items[slot].upstream_fd) < 0 {
+                    udp_remove_session(sessions, ep, slot, balancer, service, false);
+                }
             }
+            if pkt_cnt < 32 { break; }
         }
     }
 }

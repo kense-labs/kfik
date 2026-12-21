@@ -23,7 +23,7 @@ fn service_healthy_backend_count(balancer: BalancerPool&, cfg: GatewayConfig&, s
 }
 
 fn scale_buffer_timeout_ms(svc: ServiceCfg) -> i64 {
-    return max(1, clamp(svc.buffer_timeout_secs, 0, 9223372036) * 1000);
+    return scale_buffer_timeout_ms_checked(clamp(svc.buffer_timeout_secs, -1000000, 10000000));
 }
 
 fn scale_buffer_key(cfg: GatewayConfig&, svc_idx: i64, key: u8[>..]&) {

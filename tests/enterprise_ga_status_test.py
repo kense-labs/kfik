@@ -30,7 +30,7 @@ def make_fixture(tmp: Path) -> Path:
     (tmp / "docs" / "ops" / "enterprise-capability-matrix.md").write_text("# matrix\n", encoding="utf-8")
     shutil.copy2(ROOT / "docs" / "ops" / "enterprise-ga-checklist.md", tmp / "docs" / "ops" / "enterprise-ga-checklist.md")
     release = {
-        "version": "1.2.0",
+        "version": "1.3.0",
         "implementation": "klang",
         "maturity": "production-candidate",
         "open_gates": [

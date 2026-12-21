@@ -1127,6 +1127,9 @@ static int64_t kgw_udp_endpoint(kgw_slice host, int32_t port, int upstream) {
     }
     int status = fcntl(fd, F_SETFD, FD_CLOEXEC);
     if (status == 0) {
+        int sock_buf = 4 * 1024 * 1024;
+        (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sock_buf, sizeof(sock_buf));
+        (void)setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sock_buf, sizeof(sock_buf));
         status = upstream ? connect(fd, (struct sockaddr *)&ss, slen)
                           : bind(fd, (struct sockaddr *)&ss, slen);
     }
@@ -1521,33 +1524,61 @@ static pthread_mutex_t kgw_edge_parking_mutex = PTHREAD_MUTEX_INITIALIZER;
 void kgw_edge_parking_lock(void) { pthread_mutex_lock(&kgw_edge_parking_mutex); }
 void kgw_edge_parking_unlock(void) { pthread_mutex_unlock(&kgw_edge_parking_mutex); }
 
+#define KGW_UPSTREAM_CACHE_SHARDS 16
+
 struct kgw_upstream_cache_entry {
     int64_t revision, service, socket, stored_us;
     uint64_t url_hash, ssl, ctx;
 };
 
-struct kgw_upstream_cache {
+struct kgw_upstream_cache_shard {
     pthread_mutex_t lock;
     int count, capacity;
-    struct kgw_upstream_cache_entry entries[];
+    struct kgw_upstream_cache_entry *entries;
 };
 
+struct kgw_upstream_cache {
+    struct kgw_upstream_cache_shard shards[KGW_UPSTREAM_CACHE_SHARDS];
+};
+
+static inline int kgw_upstream_cache_shard_index(uint64_t url_hash) {
+    return (int)((url_hash ^ (url_hash >> 16)) & (KGW_UPSTREAM_CACHE_SHARDS - 1));
+}
+
 uint64_t kgw_upstream_cache_new(int32_t capacity) {
-    if (capacity < 1 || capacity > 256) return 0;
-    struct kgw_upstream_cache *cache = calloc(1, sizeof(*cache) + (size_t)capacity * sizeof(cache->entries[0]));
+    if (capacity < 1 || capacity > 4096) return 0;
+    struct kgw_upstream_cache *cache = calloc(1, sizeof(*cache));
     if (!cache) return 0;
-    if (pthread_mutex_init(&cache->lock, NULL)) {
-        free(cache);
-        return 0;
+    int shard_cap = (capacity + KGW_UPSTREAM_CACHE_SHARDS - 1) / KGW_UPSTREAM_CACHE_SHARDS;
+    if (shard_cap < 4) shard_cap = 4;
+    for (int s = 0; s < KGW_UPSTREAM_CACHE_SHARDS; ++s) {
+        if (pthread_mutex_init(&cache->shards[s].lock, NULL)) {
+            for (int j = 0; j < s; ++j) {
+                pthread_mutex_destroy(&cache->shards[j].lock);
+                free(cache->shards[j].entries);
+            }
+            free(cache);
+            return 0;
+        }
+        cache->shards[s].entries = calloc((size_t)shard_cap, sizeof(struct kgw_upstream_cache_entry));
+        if (!cache->shards[s].entries) {
+            pthread_mutex_destroy(&cache->shards[s].lock);
+            for (int j = 0; j < s; ++j) {
+                pthread_mutex_destroy(&cache->shards[j].lock);
+                free(cache->shards[j].entries);
+            }
+            free(cache);
+            return 0;
+        }
+        cache->shards[s].capacity = shard_cap;
     }
-    cache->capacity = capacity;
     return (uint64_t)(uintptr_t)cache;
 }
 
-static struct kgw_upstream_cache_entry kgw_upstream_cache_remove(struct kgw_upstream_cache *cache, int index) {
-    struct kgw_upstream_cache_entry entry = cache->entries[index];
-    --cache->count;
-    cache->entries[index] = cache->entries[cache->count];
+static struct kgw_upstream_cache_entry kgw_upstream_cache_remove(struct kgw_upstream_cache_shard *shard, int index) {
+    struct kgw_upstream_cache_entry entry = shard->entries[index];
+    --shard->count;
+    shard->entries[index] = shard->entries[shard->count];
     return entry;
 }
 
@@ -1561,57 +1592,65 @@ static void kgw_upstream_cache_close(struct kgw_upstream_cache_entry entry) {
 uint8_t kgw_upstream_cache_take(uint64_t handle, int64_t revision, int64_t service, uint64_t url_hash, int64_t now,
                                 int64_t *socket, uint64_t *ssl, uint64_t *ctx) {
     struct kgw_upstream_cache *cache = (void *)(uintptr_t)handle;
-    pthread_mutex_lock(&cache->lock);
-    for (int i = cache->count - 1; i >= 0; --i) {
-        struct kgw_upstream_cache_entry entry = cache->entries[i];
+    struct kgw_upstream_cache_shard *shard = &cache->shards[kgw_upstream_cache_shard_index(url_hash)];
+    pthread_mutex_lock(&shard->lock);
+    for (int i = shard->count - 1; i >= 0; --i) {
+        struct kgw_upstream_cache_entry entry = shard->entries[i];
         if (now - entry.stored_us > 30000000) {
-            kgw_upstream_cache_close(kgw_upstream_cache_remove(cache, i));
+            kgw_upstream_cache_close(kgw_upstream_cache_remove(shard, i));
             continue;
         }
         if (entry.revision == revision && entry.service == service && entry.url_hash == url_hash) {
-            kgw_upstream_cache_remove(cache, i);
-            pthread_mutex_unlock(&cache->lock);
+            kgw_upstream_cache_remove(shard, i);
+            pthread_mutex_unlock(&shard->lock);
             *socket = entry.socket;
             *ssl = entry.ssl;
             *ctx = entry.ctx;
             return 1;
         }
     }
-    pthread_mutex_unlock(&cache->lock);
+    pthread_mutex_unlock(&shard->lock);
     return 0;
 }
 
 void kgw_upstream_cache_put(uint64_t handle, int64_t revision, int64_t service, uint64_t url_hash,
                             int64_t socket, uint64_t ssl, uint64_t ctx, int64_t now) {
     struct kgw_upstream_cache *cache = (void *)(uintptr_t)handle;
-    pthread_mutex_lock(&cache->lock);
-    if (cache->count == cache->capacity) {
+    struct kgw_upstream_cache_shard *shard = &cache->shards[kgw_upstream_cache_shard_index(url_hash)];
+    pthread_mutex_lock(&shard->lock);
+    if (shard->count >= shard->capacity) {
         int oldest = 0;
-        for (int i = 1; i < cache->count; ++i) {
-            if (cache->entries[i].stored_us < cache->entries[oldest].stored_us) oldest = i;
+        for (int i = 1; i < shard->count; ++i) {
+            if (shard->entries[i].stored_us < shard->entries[oldest].stored_us) oldest = i;
         }
-        kgw_upstream_cache_close(kgw_upstream_cache_remove(cache, oldest));
+        kgw_upstream_cache_close(kgw_upstream_cache_remove(shard, oldest));
     }
-    cache->entries[cache->count++] = (struct kgw_upstream_cache_entry){revision, service, socket, now, url_hash, ssl, ctx};
-    pthread_mutex_unlock(&cache->lock);
+    shard->entries[shard->count++] = (struct kgw_upstream_cache_entry){revision, service, socket, now, url_hash, ssl, ctx};
+    pthread_mutex_unlock(&shard->lock);
 }
 
 void kgw_upstream_cache_purge(uint64_t handle, int64_t revision) {
     struct kgw_upstream_cache *cache = (void *)(uintptr_t)handle;
-    pthread_mutex_lock(&cache->lock);
-    for (int i = cache->count - 1; i >= 0; --i) {
-        if (revision < 0 || cache->entries[i].revision == revision) {
-            kgw_upstream_cache_close(kgw_upstream_cache_remove(cache, i));
+    for (int s = 0; s < KGW_UPSTREAM_CACHE_SHARDS; ++s) {
+        struct kgw_upstream_cache_shard *shard = &cache->shards[s];
+        pthread_mutex_lock(&shard->lock);
+        for (int i = shard->count - 1; i >= 0; --i) {
+            if (revision < 0 || shard->entries[i].revision == revision) {
+                kgw_upstream_cache_close(kgw_upstream_cache_remove(shard, i));
+            }
         }
+        pthread_mutex_unlock(&shard->lock);
     }
-    pthread_mutex_unlock(&cache->lock);
 }
 
 void kgw_upstream_cache_free(uint64_t handle) {
     struct kgw_upstream_cache *cache = (void *)(uintptr_t)handle;
     if (!cache) return;
     kgw_upstream_cache_purge(handle, -1);
-    pthread_mutex_destroy(&cache->lock);
+    for (int s = 0; s < KGW_UPSTREAM_CACHE_SHARDS; ++s) {
+        pthread_mutex_destroy(&cache->shards[s].lock);
+        free(cache->shards[s].entries);
+    }
     free(cache);
 }
 
@@ -1693,6 +1732,242 @@ void kgw_udp_close(int64_t handle) {
     if (handle > 0) {
         close((int)(handle - 1));
     }
+}
+
+#define KGW_UDP_BATCH_MAX 64
+#define KGW_UDP_PKT_CAP 65536
+#define KGW_UDP_BIN_KEY_LEN 19
+
+typedef struct {
+    uint8_t *bufs;
+    struct sockaddr_storage addrs[KGW_UDP_BATCH_MAX];
+    int32_t lens[KGW_UDP_BATCH_MAX];
+    int32_t count;
+#ifdef __linux__
+    struct mmsghdr msgs[KGW_UDP_BATCH_MAX];
+    struct iovec iovs[KGW_UDP_BATCH_MAX];
+#endif
+} kgw_udp_batch;
+
+static int kgw_udp_sockaddr_to_key(const struct sockaddr_storage *ss, uint8_t key[KGW_UDP_BIN_KEY_LEN]) {
+    memset(key, 0, KGW_UDP_BIN_KEY_LEN);
+    if (ss->ss_family == AF_INET) {
+        const struct sockaddr_in *sin = (const struct sockaddr_in *)ss;
+        key[0] = 4;
+        memcpy(key + 1, &sin->sin_addr, 4);
+        memcpy(key + 17, &sin->sin_port, 2);
+        return 1;
+    }
+    if (ss->ss_family == AF_INET6) {
+        const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)ss;
+        key[0] = 6;
+        memcpy(key + 1, &sin6->sin6_addr, 16);
+        memcpy(key + 17, &sin6->sin6_port, 2);
+        return 1;
+    }
+    return 0;
+}
+
+static int kgw_udp_key_to_sockaddr(const uint8_t *key, int64_t len, struct sockaddr_storage *ss, socklen_t *slen) {
+    if (!key || len != KGW_UDP_BIN_KEY_LEN) return 0;
+    memset(ss, 0, sizeof(*ss));
+    if (key[0] == 4) {
+        struct sockaddr_in *sin = (struct sockaddr_in *)ss;
+        sin->sin_family = AF_INET;
+        memcpy(&sin->sin_addr, key + 1, 4);
+        memcpy(&sin->sin_port, key + 17, 2);
+        *slen = (socklen_t)sizeof(*sin);
+        return 1;
+    }
+    if (key[0] == 6) {
+        struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)ss;
+        sin6->sin6_family = AF_INET6;
+        memcpy(&sin6->sin6_addr, key + 1, 16);
+        memcpy(&sin6->sin6_port, key + 17, 2);
+        *slen = (socklen_t)sizeof(*sin6);
+        return 1;
+    }
+    return 0;
+}
+
+uint64_t kgw_udp_batch_new(void) {
+    kgw_udp_batch *b = calloc(1, sizeof(*b));
+    if (!b) return 0;
+    b->bufs = malloc((size_t)KGW_UDP_BATCH_MAX * KGW_UDP_PKT_CAP);
+    if (!b->bufs) {
+        free(b);
+        return 0;
+    }
+#ifdef __linux__
+    for (int i = 0; i < KGW_UDP_BATCH_MAX; i++) {
+        b->iovs[i].iov_base = b->bufs + (size_t)i * KGW_UDP_PKT_CAP;
+        b->iovs[i].iov_len = KGW_UDP_PKT_CAP;
+        b->msgs[i].msg_hdr.msg_iov = &b->iovs[i];
+        b->msgs[i].msg_hdr.msg_iovlen = 1;
+    }
+#endif
+    return (uint64_t)(uintptr_t)b;
+}
+
+void kgw_udp_batch_free(uint64_t handle) {
+    kgw_udp_batch *b = (kgw_udp_batch *)(uintptr_t)handle;
+    if (!b) return;
+    free(b->bufs);
+    free(b);
+}
+
+int32_t kgw_udp_batch_recv(uint64_t batch_handle, int64_t listener_handle) {
+    if (!batch_handle || listener_handle <= 0) return -1;
+    kgw_udp_batch *b = (kgw_udp_batch *)(uintptr_t)batch_handle;
+    int fd = (int)(listener_handle - 1);
+    b->count = 0;
+#ifdef __linux__
+    for (int i = 0; i < KGW_UDP_BATCH_MAX; i++) {
+        b->iovs[i].iov_len = KGW_UDP_PKT_CAP;
+        b->msgs[i].msg_hdr.msg_name = &b->addrs[i];
+        b->msgs[i].msg_hdr.msg_namelen = sizeof(b->addrs[i]);
+        b->msgs[i].msg_hdr.msg_control = NULL;
+        b->msgs[i].msg_hdr.msg_controllen = 0;
+        b->msgs[i].msg_hdr.msg_flags = 0;
+        b->msgs[i].msg_len = 0;
+    }
+    int n;
+    do {
+        n = recvmmsg(fd, b->msgs, KGW_UDP_BATCH_MAX, MSG_DONTWAIT, NULL);
+    } while (n < 0 && errno == EINTR);
+    if (n < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+        return -1;
+    }
+    for (int i = 0; i < n; i++) {
+        b->lens[i] = (int32_t)b->msgs[i].msg_len;
+    }
+    b->count = n;
+    return n;
+#else
+    int n = 0;
+    while (n < KGW_UDP_BATCH_MAX) {
+        socklen_t slen = sizeof(b->addrs[n]);
+        ssize_t r = recvfrom(fd, b->bufs + (size_t)n * KGW_UDP_PKT_CAP, KGW_UDP_PKT_CAP, MSG_DONTWAIT,
+                             (struct sockaddr *)&b->addrs[n], &slen);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+            return n > 0 ? n : -1;
+        }
+        b->lens[n] = (int32_t)r;
+        n++;
+    }
+    b->count = n;
+    return n;
+#endif
+}
+
+uint8_t kgw_udp_batch_key(uint64_t batch_handle, int32_t idx, k_rref out_key) {
+    if (!batch_handle) return 0;
+    kgw_udp_batch *b = (kgw_udp_batch *)(uintptr_t)batch_handle;
+    if (idx < 0 || idx >= b->count) return 0;
+    uint8_t key[KGW_UDP_BIN_KEY_LEN];
+    if (!kgw_udp_sockaddr_to_key(&b->addrs[idx], key)) return 0;
+    k_bld_append(out_key, key, KGW_UDP_BIN_KEY_LEN);
+    return 1;
+}
+
+int32_t kgw_udp_batch_send(uint64_t batch_handle, int32_t idx, int64_t upstream_handle) {
+    if (!batch_handle || upstream_handle <= 0) return -1;
+    kgw_udp_batch *b = (kgw_udp_batch *)(uintptr_t)batch_handle;
+    if (idx < 0 || idx >= b->count) return -1;
+    int fd = (int)(upstream_handle - 1);
+    int sflags = MSG_DONTWAIT;
+#ifdef MSG_NOSIGNAL
+    sflags |= MSG_NOSIGNAL;
+#endif
+    ssize_t s;
+    do {
+        s = send(fd, b->bufs + (size_t)idx * KGW_UDP_PKT_CAP, (size_t)b->lens[idx], sflags);
+    } while (s < 0 && errno == EINTR);
+    if (s < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+        return -1;
+    }
+    return 1;
+}
+
+int32_t kgw_udp_relay_reply_batch(uint64_t batch_handle, int64_t listener_handle, int64_t upstream_handle, kgw_slice key) {
+    if (!batch_handle || listener_handle <= 0 || upstream_handle <= 0) return -1;
+    struct sockaddr_storage dst_ss;
+    socklen_t dst_len = 0;
+    if (!kgw_udp_key_to_sockaddr(key.data, key.len, &dst_ss, &dst_len)) return -1;
+    kgw_udp_batch *b = (kgw_udp_batch *)(uintptr_t)batch_handle;
+    int lfd = (int)(listener_handle - 1);
+    int ufd = (int)(upstream_handle - 1);
+    int sflags = MSG_DONTWAIT;
+#ifdef MSG_NOSIGNAL
+    sflags |= MSG_NOSIGNAL;
+#endif
+    int32_t total = 0;
+#ifdef __linux__
+    for (int round = 0; round < 2; round++) {
+        for (int i = 0; i < KGW_UDP_BATCH_MAX; i++) {
+            b->iovs[i].iov_len = KGW_UDP_PKT_CAP;
+            b->msgs[i].msg_hdr.msg_name = NULL;
+            b->msgs[i].msg_hdr.msg_namelen = 0;
+            b->msgs[i].msg_hdr.msg_control = NULL;
+            b->msgs[i].msg_hdr.msg_controllen = 0;
+            b->msgs[i].msg_hdr.msg_flags = 0;
+            b->msgs[i].msg_len = 0;
+        }
+        int n;
+        do {
+            n = recvmmsg(ufd, b->msgs, KGW_UDP_BATCH_MAX, MSG_DONTWAIT, NULL);
+        } while (n < 0 && errno == EINTR);
+        if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+            return total > 0 ? total : -1;
+        }
+        if (n == 0) break;
+        for (int i = 0; i < n; i++) {
+            b->iovs[i].iov_len = b->msgs[i].msg_len;
+            b->msgs[i].msg_hdr.msg_name = &dst_ss;
+            b->msgs[i].msg_hdr.msg_namelen = dst_len;
+            b->msgs[i].msg_hdr.msg_control = NULL;
+            b->msgs[i].msg_hdr.msg_controllen = 0;
+            b->msgs[i].msg_hdr.msg_flags = 0;
+        }
+        int sent;
+        do {
+            sent = sendmmsg(lfd, b->msgs, (unsigned int)n, sflags);
+        } while (sent < 0 && errno == EINTR);
+        if (sent < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+            return -1;
+        }
+        total += sent;
+        if (n < KGW_UDP_BATCH_MAX) break;
+    }
+    return total;
+#else
+    for (int i = 0; i < KGW_UDP_BATCH_MAX; i++) {
+        ssize_t r;
+        do {
+            r = recv(ufd, b->bufs, KGW_UDP_PKT_CAP, MSG_DONTWAIT);
+        } while (r < 0 && errno == EINTR);
+        if (r < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+            return total > 0 ? total : -1;
+        }
+        ssize_t s;
+        do {
+            s = sendto(lfd, b->bufs, (size_t)r, sflags, (struct sockaddr *)&dst_ss, dst_len);
+        } while (s < 0 && errno == EINTR);
+        if (s < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+            return -1;
+        }
+        total++;
+    }
+    return total;
+#endif
 }
 
 // One writer per gateway. Workers only copy the snapshot when the revision changes.
@@ -1859,7 +2134,9 @@ uint8_t kgw_splice_pipe_open(int64_t *r_handle, int64_t *w_handle) {
     int ends[2];
     if (pipe2(ends, O_NONBLOCK | O_CLOEXEC) < 0) return 0;
 #ifdef F_SETPIPE_SZ
-    (void)fcntl(ends[0], F_SETPIPE_SZ, 65536);
+    if (fcntl(ends[0], F_SETPIPE_SZ, 131072) < 0) {
+        (void)fcntl(ends[0], F_SETPIPE_SZ, 65536);
+    }
 #endif
     *r_handle = (int64_t)ends[0] + 1;
     *w_handle = (int64_t)ends[1] + 1;
@@ -1885,7 +2162,7 @@ int32_t kgw_tcp_splice_chunk(int64_t src_handle, int64_t dst_handle, int64_t pip
     int64_t budget = max_bytes > 262144 ? 262144 : max_bytes;
     for (int iter = 0; iter < 8 && total_moved < budget; iter++) {
         int64_t chunk_cap = budget - total_moved;
-        if (chunk_cap > 65536) chunk_cap = 65536;
+        if (chunk_cap > 131072) chunk_cap = 131072;
         ssize_t n;
         do {
             n = splice(src, NULL, pw, NULL, (size_t)chunk_cap, SPLICE_F_MOVE | SPLICE_F_NONBLOCK);
@@ -2053,7 +2330,7 @@ int32_t kgw_splice_in_out(int64_t src_handle, int64_t dst_handle, int64_t pipe_r
     int64_t budget = max_bytes > 262144 ? 262144 : max_bytes;
     for (int iter = 0; iter < 8 && total_moved < budget; iter++) {
         int64_t chunk_cap = budget - total_moved;
-        if (chunk_cap > 65536) chunk_cap = 65536;
+        if (chunk_cap > 131072) chunk_cap = 131072;
         ssize_t n;
         do {
             n = splice(src, NULL, pw, NULL, (size_t)chunk_cap, SPLICE_F_MOVE | SPLICE_F_NONBLOCK);
@@ -2181,9 +2458,9 @@ int32_t kgw_epoll_wait_fast(int64_t ep_handle, kgw_i64_mut out_data, kgw_socket_
         for (int s = 0; s < spin_iters; s++) {
             n = epoll_wait(ep, evs, cap, 0);
             if (n != 0) break;
-            for (int p = 0; p < 64; p++) {
+            for (int p = 0; p < 16; p++) {
 #if defined(__aarch64__)
-                __asm__ __volatile__("isb" ::: "memory");
+                __asm__ __volatile__("yield" ::: "memory");
 #elif defined(__x86_64__)
                 __asm__ __volatile__("pause" ::: "memory");
 #endif
@@ -2209,6 +2486,47 @@ int32_t kgw_epoll_wait_fast(int64_t ep_handle, kgw_i64_mut out_data, kgw_socket_
 #endif
 }
 
+static inline void kgw_tunnel_forward_one(int32_t i, kgw_socket_handles src_fds, kgw_socket_handles dst_fds,
+                                          uint8_t *base, uint8_t *fast_buf, int sflags,
+                                          kgw_socket_events out_rc, kgw_i64_mut out_lens) {
+    int64_t sh = src_fds.data[i];
+    int64_t dh = dst_fds.data[i];
+    if (sh <= 0 || dh <= 0) {
+        out_rc.data[i] = 4;
+        return;
+    }
+    ssize_t n;
+    do {
+        n = recv((int)(sh - 1), fast_buf, 4096, MSG_DONTWAIT);
+    } while (n < 0 && errno == EINTR);
+    if (n <= 0) {
+        if (n == 0) out_rc.data[i] = 3;
+        else if (errno == EAGAIN || errno == EWOULDBLOCK) out_rc.data[i] = 0;
+        else out_rc.data[i] = 4;
+        return;
+    }
+    ssize_t sent;
+    do {
+        sent = send((int)(dh - 1), fast_buf, (size_t)n, sflags);
+    } while (sent < 0 && errno == EINTR);
+    if (sent < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            sent = 0;
+        } else {
+            out_rc.data[i] = 4;
+            return;
+        }
+    }
+    if (sent < n) {
+        memcpy(base + (size_t)i * 4096, fast_buf + sent, (size_t)(n - sent));
+        out_rc.data[i] = 2;
+        out_lens.data[i] = ((int64_t)0 << 32) | (int64_t)(n - sent);
+    } else {
+        out_rc.data[i] = n >= 4096 ? 5 : 1;
+        out_lens.data[i] = (int64_t)n;
+    }
+}
+
 void kgw_tunnel_forward_batch(int32_t count, kgw_socket_handles src_fds, kgw_socket_handles dst_fds,
                               kgw_socket_events dirs, uint64_t buf_handle,
                               kgw_socket_events out_rc, kgw_i64_mut out_lens) {
@@ -2220,77 +2538,104 @@ void kgw_tunnel_forward_batch(int32_t count, kgw_socket_handles src_fds, kgw_soc
 #ifdef MSG_NOSIGNAL
     sflags |= MSG_NOSIGNAL;
 #endif
-    /* Pass 1: forward origin->client replies FIRST (recv + send immediately),
-     * Pass 2: forward client->origin requests SECOND (recv + send immediately). */
-    for (int pass = 1; pass >= 0; pass--) {
-        for (int32_t i = 0; i < count; i++) {
-            if (pass == 1) {
-                out_rc.data[i] = 0;
-                out_lens.data[i] = 0;
-            }
-            if (dirs.data[i] != (uint8_t)pass) continue;
-            int64_t sh = src_fds.data[i];
-            int64_t dh = dst_fds.data[i];
-            if (sh <= 0 || dh <= 0) {
-                out_rc.data[i] = 4;
-                continue;
-            }
-            uint8_t *slot_buf = base + (size_t)i * 4096;
-            ssize_t n;
-            do {
-                n = recv((int)(sh - 1), slot_buf, 4096, MSG_DONTWAIT);
-            } while (n < 0 && errno == EINTR);
-            if (n <= 0) {
-                if (n == 0) out_rc.data[i] = 3;
-                else if (errno == EAGAIN || errno == EWOULDBLOCK) out_rc.data[i] = 0;
-                else out_rc.data[i] = 4;
-                continue;
-            }
-            ssize_t sent;
-            do {
-                sent = send((int)(dh - 1), slot_buf, (size_t)n, sflags);
-            } while (sent < 0 && errno == EINTR);
-            if (sent < 0) {
-                if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                    sent = 0;
-                } else {
-                    out_rc.data[i] = 4;
-                    continue;
-                }
-            }
-            if (sent < n) {
-                out_rc.data[i] = 2;
-                out_lens.data[i] = ((int64_t)sent << 32) | (int64_t)n;
-            } else {
-                out_rc.data[i] = n >= 4096 ? 5 : 1;
-                out_lens.data[i] = (int64_t)n;
-            }
+    /* Adaptive dispatch with a single L1-hot 4 KiB stack buffer:
+     * - Small batches (<= 24, e.g. tcp64/ws64): single-pass FIFO for peak throughput & lowest latency.
+     * - Larger batches (> 24, e.g. tcp256): reply-first (origin->client in pass 1 while collecting
+     *   compact req_idx[], then client->origin over exact req_cnt without rescanning dirs[]). */
+    uint8_t fast_buf[4096];
+    int32_t req_idx[128];
+    int32_t req_cnt = 0;
+    int reply_first = count > 24;
+    for (int32_t i = 0; i < count; i++) {
+        out_rc.data[i] = 0;
+        out_lens.data[i] = 0;
+        if (reply_first && dirs.data[i] == 0) {
+            req_idx[req_cnt++] = i;
+            continue;
         }
+        kgw_tunnel_forward_one(i, src_fds, dst_fds, base, fast_buf, sflags, out_rc, out_lens);
+    }
+    for (int32_t r = 0; r < req_cnt; r++) {
+        kgw_tunnel_forward_one(req_idx[r], src_fds, dst_fds, base, fast_buf, sflags, out_rc, out_lens);
     }
 }
 
+#ifdef __linux__
+static pthread_once_t kgw_affinity_once = PTHREAD_ONCE_INIT;
+static cpu_set_t kgw_base_affinity;
+static int kgw_base_affinity_ok = 0;
+
+static void kgw_init_base_affinity(void) {
+    CPU_ZERO(&kgw_base_affinity);
+    if (sched_getaffinity(0, sizeof(kgw_base_affinity), &kgw_base_affinity) == 0) {
+        kgw_base_affinity_ok = 1;
+    }
+}
+#endif
+
 void kgw_pin_tunnel_worker_pair(int32_t worker_idx) {
 #ifdef __linux__
-    /* Only separate the primary pair (workers 0 and 1) into disjoint CPU subsets
-     * so they cannot collide on a single core; leave spill workers (2+) unpinned
-     * across all allowed CPUs so high-concurrency workloads (e.g. tcp256) balance freely. */
-    if (worker_idx < 0 || worker_idx > 1) return;
-    cpu_set_t avail;
-    CPU_ZERO(&avail);
-    if (sched_getaffinity(0, sizeof(avail), &avail) != 0) return;
+    /* Capture inherited CPU mask once. worker_idx < 0 restores full inherited
+     * affinity (used when active_socks > 48 so all 4 workers float freely around
+     * loopback softirq under tcp256); 0..3 pins to parity 2-core subsets ({0,2}
+     * vs {1,3}) so tcp64/websocket64's 2 primary workers stay disjoint. */
+    pthread_once(&kgw_affinity_once, kgw_init_base_affinity);
+    if (!kgw_base_affinity_ok) return;
+    if (worker_idx < 0) {
+        (void)pthread_setaffinity_np(pthread_self(), sizeof(kgw_base_affinity), &kgw_base_affinity);
+        return;
+    }
+    if (worker_idx > 3) return;
     int allowed[256];
     int n = 0;
     for (int c = 0; c < CPU_SETSIZE && n < 256; c++) {
-        if (CPU_ISSET(c, &avail)) allowed[n++] = c;
+        if (CPU_ISSET(c, &kgw_base_affinity)) allowed[n++] = c;
     }
     if (n < 2) return;
+    int parity = worker_idx & 1;
     cpu_set_t set;
     CPU_ZERO(&set);
-    for (int i = worker_idx; i < n; i += 2) {
+    for (int i = parity; i < n; i += 2) {
         CPU_SET(allowed[i], &set);
     }
     (void)pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
 #else
     (void)worker_idx;
 #endif
+}
+
+uint8_t kgw_set_listener_nonblock(int64_t handle) {
+    if (handle <= 0) return 0;
+    int fd = (int)(handle - 1);
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0) return 0;
+    if (flags & O_NONBLOCK) return 1;
+    return fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 ? 1 : 0;
+}
+
+int64_t kgw_accept_nonblock(int64_t listen_handle) {
+    if (listen_handle <= 0) return -1;
+    int lfd = (int)(listen_handle - 1);
+    int cfd;
+#ifdef __linux__
+    do {
+        cfd = accept4(lfd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+    } while (cfd < 0 && errno == EINTR);
+#else
+    do {
+        cfd = accept(lfd, NULL, NULL);
+    } while (cfd < 0 && errno == EINTR);
+    if (cfd >= 0) {
+        int fl = fcntl(cfd, F_GETFL, 0);
+        if (fl >= 0) (void)fcntl(cfd, F_SETFL, fl | O_NONBLOCK);
+        (void)fcntl(cfd, F_SETFD, FD_CLOEXEC);
+    }
+#endif
+    if (cfd < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+        return -1;
+    }
+    int one = 1;
+    (void)setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    return (int64_t)cfd + 1;
 }

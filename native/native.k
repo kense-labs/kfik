@@ -194,6 +194,12 @@ extern fn udp_recv(handle: i64, out_data: u8[>..]&) -> i64 = "kgw_udp_recv";
 extern fn udp_send(handle: i64, data: const u8[:]) -> i64 = "kgw_udp_send";
 extern fn udp_sendto(handle: i64, host: const u8[:], port: i32, data: const u8[:]) -> i64 = "kgw_udp_sendto";
 extern fn udp_close(handle: i64) = "kgw_udp_close";
+extern fn udp_batch_new() -> u64 = "kgw_udp_batch_new";
+extern fn udp_batch_free(handle: u64) = "kgw_udp_batch_free";
+extern fn udp_batch_recv(batch: u64, listener: i64) -> i32 = "kgw_udp_batch_recv";
+extern fn udp_batch_key(batch: u64, idx: i32, out_key: u8[>..]&) -> bool = "kgw_udp_batch_key";
+extern fn udp_batch_send(batch: u64, idx: i32, upstream: i64) -> i32 = "kgw_udp_batch_send";
+extern fn udp_relay_reply_batch(batch: u64, listener: i64, upstream: i64, key: const u8[:]) -> i32 = "kgw_udp_relay_reply_batch";
 
 fn last_error() -> u8[>..] {
     var out: u8[>..] = [];
@@ -231,3 +237,5 @@ extern fn tunnel_forward_batch(count: i32, src_fds: const i64[:], dst_fds: const
     buf_handle: u64, out_rc: u8[:], out_lens: i64[:]) = "kgw_tunnel_forward_batch";
 extern fn epoll_wait_fast(ep: i64, out_data: i64[:], out_events: u8[:], timeout_ms: i32, spin_iters: i32) -> i32 = "kgw_epoll_wait_fast";
 extern fn pin_tunnel_worker_pair(worker_idx: i32) = "kgw_pin_tunnel_worker_pair";
+extern fn set_listener_nonblock(handle: i64) -> bool = "kgw_set_listener_nonblock";
+extern fn accept_nonblock(listen_handle: i64) -> i64 = "kgw_accept_nonblock";

@@ -13,7 +13,8 @@ class Counterexample(RuntimeError):
 
 
 def extract(file, pattern):
-    text = (ROOT / (file + ".k")).read_text()
+    path = ROOT / file if "." in Path(file).name else ROOT / (file + ".k")
+    text = path.read_text()
     matches = re.findall(pattern, text)
     if len(matches) != 1:
         raise ValueError(f"{file}: expected one match for {pattern}, found {len(matches)}")
@@ -247,6 +248,502 @@ def main():
     prove_grpc_origin_windows()
     prove_provider_transitions()
     prove_inference_credit()
+    prove_phase1_to_4_invariants()
+
+
+def prove_phase1_to_4_invariants():
+    """Verify pool capacity, sharded cache, accept batching, UDP bounds, splice, and direct gRPC."""
+    # 1. Local per-worker upstream pool bounds
+    local_cap = int(extract("proxy", r"const UPSTREAM_LOCAL_CAP: i64 = (\d+);"))
+    arr_len = int(extract("proxy", r"entries: UpstreamConnEntry\[(\d+)\] = \[UpstreamConnEntry \{ \.\. \}; \d+\],"))
+    put_op = extract("proxy", r"if pool\.count ([<>=!]+) UPSTREAM_LOCAL_CAP \{")
+    admit_local = cmp(put_op, "count", local_cap)
+    prove("pool/local-capacity-bounds", "count",
+          f"(and (<= 0 count {arr_len}))",
+          f"(and (= {local_cap} {arr_len}) (= {admit_local} (< count {arr_len})) "
+          f"(=> {admit_local} (and (<= 0 count (- {arr_len} 1)) (<= (+ count 1) {arr_len}))))")
+
+    # 2. Sharded upstream cache capacity & eviction bounds (native/kgw_sys.c)
+    shards = int(extract("../native/kgw_sys.c", r"#define KGW_UPSTREAM_CACHE_SHARDS (\d+)"))
+    lo_op, hi_op, max_cap = extract("../native/kgw_sys.c",
+        r"if \(capacity ([<>=!]+) 1 \|\| capacity ([<>=!]+) (\d+)\) return 0;")
+    evict_op = extract("../native/kgw_sys.c", r"if \(shard->count ([<>=!]+) shard->capacity\) \{")
+    valid_cap = f"(not (or {cmp(lo_op, 'cap', 1)} {cmp(hi_op, 'cap', int(max_cap))}))"
+    shard_cap_expr = f"(let ((raw (div (+ cap {shards - 1}) {shards}))) (ite (< raw 4) 4 raw))"
+    evict_cond = cmp(evict_op, "cnt", "scap")
+    next_cnt = f"(ite {evict_cond} cnt (+ cnt 1))"
+    prove("pool/shared-shard-bounds", "cap cnt scap",
+          f"(and (<= (- 10) cap 8192) (= scap {shard_cap_expr}) (<= 0 cnt scap))",
+          f"(and (= {valid_cap} (and (<= 1 cap {int(max_cap)}))) "
+          f"(=> {valid_cap} (and (>= (* scap {shards}) cap) (= {evict_cond} (= cnt scap)) "
+          f"(<= 1 {next_cnt} scap))))")
+
+    # 3. Accept batch bound
+    batch_max = int(extract("proxy", r"const ACCEPT_BATCH_MAX: i64 = (\d+);"))
+    extract("proxy", r"for _ in ACCEPT_BATCH_MAX \{")
+    prove("edge/accept-batch-bound", "k", "(>= k 0)",
+          f"(and (<= 1 {batch_max} 256) (=> (< k {batch_max}) (<= (+ k 1) {batch_max})))")
+
+    # 4. Connection admission cap (gateway/resilience.k)
+    zero_op, cmp_op = extract("resilience",
+        r"fn edge_conn_admit\(active: i64, max_conn: i64\) -> bool \{\s*return max_conn ([<>=!]+) 0 \|\| active ([<>=!]+) max_conn;")
+    admitted = f"(or {cmp(zero_op, 'limit', 0)} {cmp(cmp_op, 'active', 'limit')})"
+    prove("edge/conn-admit-cap", "active limit",
+          f"(and (<= 0 active {MAX_I64 - 1}) (<= 0 limit {MAX_I64}))",
+          f"(and (= {admitted} (or (= limit 0) (< active limit))) "
+          f"(=> (and (> limit 0) {admitted}) (<= (+ active 1) limit)))")
+
+    # 5. UDP session table capacity bound
+    udp_cap_op = extract("udp", r"if \(sessions\.items\.len as u64\) ([<>=!]+) sessions\.max_sessions \{ return -1; \}")
+    udp_full = cmp(udp_cap_op, "count", "cap")
+    prove("udp/session-cap-bound", "count cap",
+          f"(and (<= 0 count cap {MAX_I64 - 1}))",
+          f"(and (= {udp_full} (>= count cap)) (=> (not {udp_full}) (<= (+ count 1) cap)))")
+
+    # 6. UDP timeout floor & non-underflowing expiry difference
+    floor_ms = int(extract("udp", r"let next_timeout = max\((\d+), ep_cfg\.udp_session_timeout_ms\);"))
+    exp_op = extract("udp",
+        r"if \(max\(0, now_ms - sessions\.items\[i\]\.last_reply_ms\) as u64\) ([<>=!]+) sessions\.timeout_ms \{")
+    timeout_val = f"(ite (< cfg_ms {floor_ms}) {floor_ms} cfg_ms)"
+    elapsed = "(ite (< (- now_ms last_ms) 0) 0 (- now_ms last_ms))"
+    expired = cmp(exp_op, elapsed, timeout_val)
+    prove("udp/timeout-floor-no-underflow", "cfg_ms now_ms last_ms",
+          f"(and (<= 0 cfg_ms {MAX_I64}) (<= 0 now_ms {MAX_I64}) (<= 0 last_ms {MAX_I64}))",
+          f"(and (>= {timeout_val} 1000) (>= {elapsed} 0) "
+          f"(=> (< now_ms last_ms) (not {expired})) "
+          f"(= {expired} (>= (- now_ms last_ms) {timeout_val})))")
+
+    # 7. Splice pending byte conservation (native/kgw_sys.c)
+    loop_op, sub_op, add_op = extract("../native/kgw_sys.c",
+        r"while \(\*pipe_pending ([<>=!]+) 0\) \{[\s\S]*?\*pipe_pending ([+-])= s;\s*total_sent ([+-])= s;")
+    active_loop = cmp(loop_op, "pending", 0)
+    next_pending = f"({sub_op} pending s)"
+    next_sent = f"({add_op} sent s)"
+    prove("tunnel/splice-pending-conservation", "pending sent s",
+          "(and (<= 1 pending 524288) (<= 0 sent 524288) (<= 1 s pending))",
+          f"(and {active_loop} (<= 0 {next_pending}) (< {next_pending} pending) "
+          f"(= (+ {next_pending} {next_sent}) (+ pending sent)))")
+
+    # 8. Tunnel handoff worker index safety & balanced spill dispatch
+    extract("edge_tunnel", r"let min_idx = tunnel_select_worker\(loads\[\.\.n_tunnels\], seed, (\d+)\);")
+    spill_load_op, spill_len_op, spill_base = extract("../domain/verified_kernel",
+        r"return primary_load ([<>=!]+) primary_cap && total_workers ([<>=!]+) (\d+);")
+    can_spill = f"(and {cmp(spill_load_op, 'mload', 48)} {cmp(spill_len_op, 'n', int(spill_base))})"
+    prove("tunnel/handoff-worker-index", "n mload",
+          "(and (<= 1 n 64) (<= 0 mload 10000))",
+          f"(= {can_spill} (and (>= mload 48) (> n 2)))")
+
+    # 8b. Tunnel symmetric dispatch start index bounds (domain/verified_kernel.k)
+    m2, m4, m8 = extract("../domain/verified_kernel",
+        r"if n == 2 \{ return rr_seed & (\d+); \}\s*"
+        r"if n == 4 \{ return rr_seed & (\d+); \}\s*"
+        r"if n == 8 \{ return rr_seed & (\d+); \}")
+    start_expr = (f"(ite (= n 2) (mod seed {int(m2) + 1}) "
+                  f"(ite (= n 4) (mod seed {int(m4) + 1}) "
+                  f"(ite (= n 8) (mod seed {int(m8) + 1}) 0)))")
+    prove("tunnel/balanced-spill-dispatch", "n seed",
+          "(and (or (= n 1) (= n 2) (= n 4) (= n 8) (= n 6)) (<= 0 seed 1000000000))",
+          f"(and (<= 0 {start_expr}) (< {start_expr} n) "
+          f"(=> (= n 4) (= {start_expr} (mod seed 4))))")
+
+    # 8c. Tunnel parity 2-core pinning safety with dynamic full-mask restore (native/kgw_sys.c)
+    hi_w, parity_mask = extract("../native/kgw_sys.c",
+        r"if \(worker_idx > (\d+)\) return;[\s\S]*?int parity = worker_idx & (\d+);")
+    par_expr = f"(mod w {int(parity_mask) + 1})"
+    prove("tunnel/parity-core-affinity", "w",
+          f"(<= 0 w {int(hi_w)})",
+          f"(and (= {int(hi_w)} 3) (or (= {par_expr} 0) (= {par_expr} 1)) "
+          f"(=> (= w 0) (= {par_expr} 0)) (=> (= w 1) (= {par_expr} 1)) "
+          f"(=> (= w 2) (= {par_expr} 0)) (=> (= w 3) (= {par_expr} 1)))")
+
+    # 8d. Tunnel adaptive spin bounds (domain/verified_kernel.k)
+    ws_spin, hi_socks, hi_spin, lo_spin = extract("../domain/verified_kernel",
+        r"if ws_count > 0 \{\s*return if prev_active_ev \{ (-?\d+) \} else \{ 0 \};\s*\}\s*"
+        r"if !had_batch \{ return 0; \}\s*"
+        r"if active_socks > (\d+) \{ return (-?\d+); \}\s*return (-?\d+);")
+    spin_val = (f"(ite (> ws 0) (ite (= pev 1) {int(ws_spin)} 0) "
+                f"(ite (= hb 0) 0 (ite (> socks {int(hi_socks)}) {int(hi_spin)} {int(lo_spin)})))")
+    prove("tunnel/adaptive-spin-bounds", "ws pev hb socks",
+          "(and (<= 0 ws 100) (<= 0 pev 1) (<= 0 hb 1) (<= 0 socks 1000))",
+          f"(and (<= (- 16) {spin_val} 16) (=> (and (= ws 0) (= hb 1) (> socks 48)) (<= 0 {spin_val} 4)))")
+
+    # 8e. Tunnel batch fast_buf & raw_buf spill stride bounds (native/kgw_sys.c + edge_tunnel.k)
+    raw_sz = int(extract("edge_tunnel", r"let fwd_buf = raw_buf_new\((\d+)\);"))
+    cnt_cap = int(extract("../native/kgw_sys.c", r"if \(count > (\d+)\) count = \d+;"))
+    fbuf_sz = int(extract("../native/kgw_sys.c", r"uint8_t fast_buf\[(\d+)\];"))
+    stride = int(extract("../native/kgw_sys.c", r"memcpy\(base \+ \(size_t\)i \* (\d+), fast_buf \+ sent"))
+    prove("tunnel/batch-fastbuf-bounds", "i n sent",
+          f"(and (<= 0 i (- {cnt_cap} 1)) (<= 1 n {fbuf_sz}) (<= 0 sent (- n 1)))",
+          f"(and (= {fbuf_sz} {stride}) (<= (+ (* i {stride}) (- n sent)) {raw_sz}))")
+
+    # 8f. H2 worker-local direct FD registration cap (gateway/h2.k + domain/verified_kernel.k)
+    fd_arr_cap = int(extract("h2", r"direct_fds: i64\[(\d+)\] = \[0; \d+\],"))
+    fd_guard_cap = int(extract("h2", r"if dg\.fd > 0 && h2_direct_fd_can_register\(park\.direct_count, (\d+)\) \{"))
+    fd_lo_op, fd_hi_op = extract("../domain/verified_kernel",
+        r"fn h2_direct_fd_can_register\(count: i64, cap: i64\) -> bool[\s\S]*?return 0 ([<>=!]+) count && count ([<>=!]+) cap;")
+    can_reg = f"(and {cmp(fd_lo_op, 0, 'cnt')} {cmp(fd_hi_op, 'cnt', fd_guard_cap)})"
+    prove("h2/local-direct-fd-cap", "cnt",
+          "(<= (- 1) cnt 32)",
+          f"(and (= {fd_arr_cap} {fd_guard_cap}) "
+          f"(=> {can_reg} (and (<= 0 cnt (- {fd_arr_cap} 1)) (<= (+ cnt 1) {fd_arr_cap}))))")
+
+    # 8g. H2 worker-local slot bounds & non-double-free guard (gateway/proxy.k)
+    slot_lo_op, slot_hi_op = extract("proxy",
+        r"if conn\.h2_local_slot ([<>=!]+) 0 && conn\.h2_local_slot ([<>=!]+) local_h2s\.len \{")
+    slot_valid = f"(and {cmp(slot_lo_op, 'slot', 0)} {cmp(slot_hi_op, 'slot', 'slen')})"
+    prove("h2/local-slot-reuse-bounds", "slot slen",
+          "(and (<= (- 1) slot 1024) (<= 0 slen 1024))",
+          f"(= {slot_valid} (and (<= 0 slot) (< slot slen)))")
+
+    # 8h. Multi-connection direct_grpc activation policy (gateway/h2.k)
+    dg_pol = extract("h2",
+        r"direct_grpc\.enabled = park_state != null && inbox_reader ([<>=!]+) 0 && \(use_local (\|\||&&) !other_conns\);")
+    dg_inb_op, dg_comb = dg_pol
+    dg_en = f"(and (= park 1) {cmp(dg_inb_op, 'inb', 0)} ({'or' if dg_comb == '||' else 'and'} (= uloc 1) (= other 0)))"
+    prove("h2/multi-conn-direct-grpc-enabled", "park inb uloc other",
+          "(and (<= 0 park 1) (<= 0 inb 10) (<= 0 uloc 1) (<= 0 other 1))",
+          f"(and (=> (and (= park 1) (> inb 0) (= uloc 1) (= other 1)) {dg_en}) "
+          f"(=> (or (= park 0) (= inb 0)) (not {dg_en})))")
+
+    # 8i. Proxy epoll tag encoding disjointness for h2_direct_fds (gateway/proxy.k)
+    tag_shift, tag_off = extract("proxy", r"let dtag = \(slot << (\d+)\) \| \((\d+) \+ di\);")
+    ep_cap = int(extract("proxy", r"h2_direct_ep_fds: i64\[(\d+)\] = \[0; \d+\],"))
+    tag_low = f"(+ {int(tag_off)} di)"
+    prove("proxy/ep-h2-direct-sync-index", "di",
+          f"(<= 0 di (- {ep_cap} 1))",
+          f"(and (<= 2 {tag_low}) (< {tag_low} {2 ** int(tag_shift)}))")
+
+    # 8j. UDP recvmmsg/sendmmsg batch capacity bound (native/kgw_sys.c)
+    udp_bmax = int(extract("../native/kgw_sys.c", r"#define KGW_UDP_BATCH_MAX (\d+)"))
+    udp_loop_op = extract("../native/kgw_sys.c", r"while \(n ([<>=!]+) KGW_UDP_BATCH_MAX\) \{")
+    udp_more = cmp(udp_loop_op, "n", udp_bmax)
+    prove("udp/batch-mmsg-bounds", "n",
+          f"(<= 0 n {udp_bmax})",
+          f"(and (<= 1 {udp_bmax} 64) (= {udp_more} (< n {udp_bmax})) (=> {udp_more} (<= (+ n 1) {udp_bmax})))")
+
+    # 9. H2DirectGrpc monotonic odd stream ID bound
+    sid_op, sid_cap, sid_sign, sid_delta = extract("h2_relay",
+        r"if dg\.next_stream_id ([<>=!]+) (\d+) \{ continue; \}\s*"
+        r"s\.origin_sid = dg\.next_stream_id;\s*dg\.next_stream_id ([+-])= (\d+);")
+    cur_sid = "(+ 1 (* 2 k))"
+    blocked_sid = cmp(sid_op, cur_sid, int(sid_cap))
+    next_sid = f"({sid_sign} {cur_sid} {int(sid_delta)})"
+    prove("h2/direct-grpc-stream-id-monotonic", "k",
+          "(<= 0 k 600000000)",
+          f"(and (= {blocked_sid} (>= {cur_sid} 1000000000)) "
+          f"(=> (not {blocked_sid}) (and (> {next_sid} {cur_sid}) (= (mod {next_sid} 2) 1) "
+          f"(<= {next_sid} {2**31 - 1}))))")
+
+    # 10. H2DirectGrpc receive window credit conservation
+    h2_win = int(extract("h2", r"let H2_DEFAULT_WINDOW_SIZE: i64 = (\d+);"))
+    win_sub = extract("h2_relay", r"ds\.recv_window ([+-])= flen;")
+    wu_op, wu_div = extract("h2_relay",
+        r"if !end_st && ds\.recv_consumed > 0 && ds\.recv_window ([<>=!]+) H2_DEFAULT_WINDOW_SIZE / (\d+) \{")
+    win_add = extract("h2_relay", r"ds\.recv_window ([+-])= ds\.recv_consumed;\s*ds\.recv_consumed = 0;")
+    after_win = f"({win_sub} win flen)"
+    after_cons = "(+ cons flen)"
+    triggers = f"(and (> {after_cons} 0) {cmp(wu_op, after_win, h2_win // int(wu_div))})"
+    final_win = f"(ite {triggers} ({win_add} {after_win} {after_cons}) {after_win})"
+    final_cons = f"(ite {triggers} 0 {after_cons})"
+    prove("h2/direct-grpc-recv-window", "win cons flen",
+          f"(and (= (+ win cons) {h2_win}) (<= 0 win {h2_win}) (<= 0 cons {h2_win}) (<= 0 flen win))",
+          f"(and (= (+ {final_win} {final_cons}) {h2_win}) "
+          f"(<= 0 {final_win} {h2_win}) (<= 0 {final_cons} {h2_win}) "
+          f"(=> {triggers} (= {final_win} {h2_win})))")
+
+    # 11. Compiled router priority/specificity strict comparator (domain/verified_kernel.k)
+    rp_op1, rp_op2, rl_op = extract("../domain/verified_kernel",
+        r"fn router_is_better_match[\s\S]*?if cand_prio ([<>=!]+) best_prio \{ return true; \}\s*"
+        r"return cand_prio ([<>=!]+) best_prio && cand_len ([<>=!]+) best_len;")
+    better = f"(or {cmp(rp_op1, 'cp', 'bp')} (and {cmp(rp_op2, 'cp', 'bp')} {cmp(rl_op, 'cl', 'bl')}))"
+    prove("router/compiled-priority-shortcircuit", "cp cl bp bl",
+          "(and (<= (- 1000) cp 1000) (<= 0 cl 4096) (<= (- 1000) bp 1000) (<= 0 bl 4096))",
+          f"(= {better} (or (> cp bp) (and (= cp bp) (> cl bl))))")
+
+    # 12. Compiled router VM stack depth safety (domain/verified_kernel.k)
+    vm_push_op, vm_not_op, vm_bin_op = extract("../domain/verified_kernel",
+        r"fn router_vm_stack_after_op[\s\S]*?"
+        r"if op_kind == 0 \{\s*if depth ([<>=!]+) max_depth \{ return depth, false; \}\s*return depth \+ 1, true;\s*\}\s*"
+        r"if op_kind == 1 \{\s*if depth ([<>=!]+) 1 \{ return depth, false; \}\s*return depth, true;\s*\}\s*"
+        r"if depth ([<>=!]+) 2 \{ return depth, false; \}\s*return depth - 1, true;")
+    vm_ok = (f"(ite (= op 0) (not {cmp(vm_push_op, 'd', 'md')}) "
+             f"(ite (= op 1) (not {cmp(vm_not_op, 'd', 1)}) (not {cmp(vm_bin_op, 'd', 2)})))")
+    vm_next = "(ite (= op 0) (+ d 1) (ite (= op 1) d (- d 1)))"
+    prove("router/vm-stack-depth-bound", "d op md",
+          "(and (<= 2 md 128) (<= 0 d md) (<= 0 op 2))",
+          f"(=> {vm_ok} (and (<= 0 {vm_next} md) "
+          f"(=> (= op 1) (>= d 1)) (=> (= op 2) (>= d 2))))")
+
+    # 13. Compiled router op-table admission bound (gateway/router.k + domain/verified_kernel.k)
+    ops_cap = int(extract("router", r"const ROUTER_MAX_COMPILED_OPS: i64 = (\d+);"))
+    ops_op = extract("../domain/verified_kernel",
+        r"fn router_max_ops_admit[\s\S]*?return cur_ops \+ add_ops ([<>=!]+) max_ops;")
+    ops_ok = cmp(ops_op, "(+ cur add)", ops_cap)
+    prove("router/compiled-ops-capacity", "cur add",
+          f"(and (<= 0 cur {ops_cap}) (<= 0 add 1024))",
+          f"(= {ops_ok} (<= (+ cur add) {ops_cap}))")
+
+    # 14. HTTP/1.1 single-pass anti-smuggling framing guard (domain/verified_kernel.k)
+    cl_op = extract("../domain/verified_kernel",
+        r"fn http1_framing_is_safe[\s\S]*?if has_cl && cl_val ([<>=!]+) 0 \{ return false; \}")
+    te_comb = extract("../domain/verified_kernel",
+        r"fn http1_framing_is_safe[\s\S]*?if has_te && \(has_cl (\|\||&&) !te_chunked\) \{ return false; \}")
+    te_bad = f"(and (= hte 1) ({'or' if te_comb == '||' else 'and'} (= hcl 1) (= tec 0)))"
+    safe_f = f"(and (= dcl 0) (= dte 0) (not (and (= hcl 1) {cmp(cl_op, 'cl', 0)})) (not {te_bad}))"
+    prove("http1/single-pass-anti-smuggling", "hcl dcl cl hte dte tec",
+          "(and (<= 0 hcl 1) (<= 0 dcl 1) (<= (- 1) cl 1048576) (<= 0 hte 1) (<= 0 dte 1) (<= 0 tec 1))",
+          f"(and (=> (and (= hcl 1) (= hte 1)) (not {safe_f})) "
+          f"(=> (or (= dcl 1) (= dte 1)) (not {safe_f})) "
+          f"(=> (and (= hte 1) (= tec 0)) (not {safe_f})) "
+          f"(=> (and (= hcl 1) (< cl 0)) (not {safe_f})))")
+
+    # 15. HTTP/1.1 single-shot zero-copy body slice bounds (domain/verified_kernel.k)
+    ss_op = extract("../domain/verified_kernel",
+        r"fn http1_single_shot_complete[\s\S]*?return offset \+ content_length ([<>=!]+) raw_len;")
+    ss_ok = f"(and (> off 0) (= chk 0) (>= cl 0) {cmp(ss_op, '(+ off cl)', 'rlen')})"
+    prove("http1/single-shot-body-bounds", "off rlen chk cl",
+          "(and (<= 0 off 65536) (<= 0 rlen 1048576) (<= 0 chk 1) (<= (- 1) cl 1048576))",
+          f"(= {ss_ok} (and (> off 0) (= chk 0) (>= cl 0) (<= (+ off cl) rlen)))")
+
+    # 16. Worker stats coalescing trigger exactness (domain/verified_kernel.k)
+    sf_req_op, sf_el_op = extract("../domain/verified_kernel",
+        r"fn http1_stats_should_flush[\s\S]*?"
+        r"if pending_reqs ([<>=!]+) flush_reqs \{ return true; \}\s*"
+        r"return pending_reqs > 0 && elapsed_ns ([<>=!]+) flush_ns;")
+    sf_val = f"(or (= force 1) {cmp(sf_req_op, 'pend', 64)} (and (> pend 0) {cmp(sf_el_op, 'el', 5000000)}))"
+    prove("http1/stats-coalesce-trigger", "pend el force",
+          "(and (<= 0 pend 1000) (<= 0 el 20000000) (<= 0 force 1))",
+          f"(= {sf_val} (or (= force 1) (>= pend 64) (and (> pend 0) (>= el 5000000))))")
+
+    # 17. Balancer modulo-free round-robin cursor wrap bounds (domain/verified_kernel.k)
+    rr_op = extract("../domain/verified_kernel",
+        r"fn balancer_next_rr_cursor[\s\S]*?if cur \+ 1 ([<>=!]+) n \{ return cur \+ 1; \}\s*return 0;")
+    rr_next = f"(ite {cmp(rr_op, '(+ cur 1)', 'n')} (+ cur 1) 0)"
+    prove("balancer/rr-cursor-wrap-bounds", "cur n",
+          "(and (<= 1 n 64) (<= 0 cur (- n 1)))",
+          f"(and (<= 0 {rr_next} (- n 1)) "
+          f"(=> (< (+ cur 1) n) (= {rr_next} (+ cur 1))) "
+          f"(=> (= (+ cur 1) n) (= {rr_next} 0)))")
+
+    # 18. Balancer passive ejection threshold (gateway/balancer.k + domain/verified_kernel.k)
+    ej_thresh = int(extract("balancer", r"if balancer_should_eject\(b\.consecutive_failures, (\d+)\) \{"))
+    ej_op = extract("../domain/verified_kernel",
+        r"fn balancer_should_eject[\s\S]*?return failures ([<>=!]+) threshold;")
+    ej_val = cmp(ej_op, "fails", ej_thresh)
+    prove("balancer/passive-eject-threshold", "fails",
+          "(<= 0 fails 100)",
+          f"(and (= {ej_thresh} 3) (= {ej_val} (>= fails 3)))")
+
+    # 19. H2DirectGrpc 64-stream concurrent multiplexing cap (gateway/h2_relay.k + domain/verified_kernel.k)
+    dg_cap = int(extract("h2_relay", r"dg\.peer_max_concurrent_streams = h2_peer_max_streams_clamped\(min\(val, 2147483647\), (\d+)\);"))
+    dg_lo_op, dg_hi_op = extract("../domain/verified_kernel",
+        r"fn h2_peer_max_streams_clamped[\s\S]*?"
+        r"if advertised ([<>=!]+) 1 \{ return 1; \}\s*"
+        r"if advertised ([<>=!]+) hard_cap \{ return hard_cap; \}")
+    dg_clamped = f"(ite {cmp(dg_lo_op, 'adv', 1)} 1 (ite {cmp(dg_hi_op, 'adv', dg_cap)} {dg_cap} adv))"
+    prove("h2/direct-grpc-64-stream-cap", "adv",
+          "(<= (- 100) adv 1000)",
+          f"(and (= {dg_cap} 64) (<= 1 {dg_clamped} 64) (=> (<= 1 adv 64) (= {dg_clamped} adv)))")
+
+    # 20. H2DirectGrpc zero-copy frame slice bounds (domain/verified_kernel.k)
+    fb_fl_op, fb_rx_op = extract("../domain/verified_kernel",
+        r"fn h2_frame_payload_in_bounds[\s\S]*?"
+        r"if flen ([<>=!]+) max_frame \{ return false; \}\s*"
+        r"return rx_off \+ 9 \+ flen ([<>=!]+) rx_len;")
+    fb_ok = f"(and (not {cmp(fb_fl_op, 'flen', 16384)}) {cmp(fb_rx_op, '(+ rxoff 9 flen)', 'rxlen')})"
+    prove("h2/direct-grpc-frame-slice-bounds", "rxoff flen rxlen",
+          "(and (<= 0 rxoff 65536) (<= 0 flen 65536) (<= 0 rxlen 131072))",
+          f"(= {fb_ok} (and (<= flen 16384) (<= (+ rxoff 9 flen) rxlen)))")
+
+    # 21. Tunnel 128-slot L1-hot batch capacity alignment (gateway/edge_tunnel.k + native/kgw_sys.c)
+    t_arr = int(extract("edge_tunnel", r"var b_slots: i64\[(\d+)\] = \[0; \d+\];"))
+    t_lim = int(extract("edge_tunnel", r"let bcap = tunnel_batch_limit\(nev, (\d+)\);"))
+    t_c_cap = int(extract("../native/kgw_sys.c", r"if \(count > (\d+)\) count = \d+;"))
+    t_op = extract("../domain/verified_kernel",
+        r"fn tunnel_batch_limit[\s\S]*?if nev ([<>=!]+) cap \{ return cap; \}")
+    t_res = f"(ite {cmp(t_op, 'nev', t_lim)} {t_lim} nev)"
+    prove("tunnel/batch-128-bounds", "nev",
+          "(<= 0 nev 512)",
+          f"(and (= {t_arr} 128) (= {t_lim} 128) (= {t_c_cap} 128) (<= 0 {t_res} 128) (<= {t_res} nev))")
+
+    # 22. UDP 64-packet batch capacity alignment (gateway/udp.k + native/kgw_sys.c)
+    u_lim = int(extract("udp", r"let lim = udp_batch_limit\(pkt_cnt, (\d+)\);"))
+    u_c_cap = int(extract("../native/kgw_sys.c", r"#define KGW_UDP_BATCH_MAX (\d+)"))
+    u_op = extract("../domain/verified_kernel",
+        r"fn udp_batch_limit[\s\S]*?if count ([<>=!]+) cap \{ return cap; \}")
+    u_res = f"(ite {cmp(u_op, 'cnt', u_lim)} {u_lim} cnt)"
+    prove("udp/batch-64-bounds", "cnt",
+          "(<= 0 cnt 256)",
+          f"(and (= {u_lim} 64) (= {u_c_cap} 64) (<= 0 {u_res} 64) (<= {u_res} cnt))")
+
+    # 23. TLS ClientHello record limit clamping (domain/verified_kernel.k)
+    sni_op = extract("../domain/verified_kernel",
+        r"fn sni_record_limit[\s\S]*?if 5 \+ rec_len ([<>=!]+) raw_len \{ return 5 \+ rec_len; \}")
+    sni_res = f"(ite {cmp(sni_op, '(+ 5 rec)', 'raw')} (+ 5 rec) raw)"
+    prove("tls-sni/record-limit-bounds", "raw rec",
+          "(and (<= 43 raw 1048576) (<= 38 rec 65535))",
+          f"(and (<= 0 {sni_res} raw) (<= {sni_res} (+ 5 rec)))")
+
+    # 24. TLS ClientHello field cursor advance safety (domain/verified_kernel.k)
+    sni_adv_op = extract("../domain/verified_kernel",
+        r"fn sni_field_advance_safe[\s\S]*?if next ([<>=!]+) limit \{ return pos, false; \}")
+    sni_adv_ok = f"(not {cmp(sni_adv_op, '(+ pos hdr flen)', 'lim')})"
+    prove("tls-sni/field-advance-safe", "pos hdr flen lim",
+          "(and (<= 0 pos lim) (<= lim 65535) (<= 1 hdr 4) (<= 0 flen 65535))",
+          f"(= {sni_adv_ok} (<= (+ pos hdr flen) lim))")
+
+    # 25. TLS ClientHello extension bounds (domain/verified_kernel.k)
+    sni_ext_op = extract("../domain/verified_kernel",
+        r"fn sni_ext_bounds_valid[\s\S]*?return pos <= exts_end && pos \+ ext_len ([<>=!]+) exts_end;")
+    sni_ext_ok = f"(and (<= pos eend) {cmp(sni_ext_op, '(+ pos elen)', 'eend')})"
+    prove("tls-sni/extension-bounds", "pos elen eend",
+          "(and (<= 0 pos 65535) (<= 0 elen 65535) (<= 0 eend 65535))",
+          f"(= {sni_ext_ok} (and (<= pos eend) (<= (+ pos elen) eend)))")
+
+    # 26. TLS SNI server_name entry non-empty bounds (domain/verified_kernel.k)
+    sni_nm_op1, sni_nm_op2 = extract("../domain/verified_kernel",
+        r"fn sni_name_entry_valid[\s\S]*?return nlen ([<>=!]+) 0 && sp \+ nlen ([<>=!]+) s_end;")
+    sni_nm_ok = f"(and {cmp(sni_nm_op1, 'nlen', 0)} {cmp(sni_nm_op2, '(+ sp nlen)', 'send')})"
+    prove("tls-sni/name-entry-bounds", "sp nlen send",
+          "(and (<= 0 sp 65535) (<= 0 nlen 65535) (<= 0 send 65535))",
+          f"(= {sni_nm_ok} (and (> nlen 0) (<= (+ sp nlen) send)))")
+
+    # 27. HostSNI priority/specificity/length comparator (domain/verified_kernel.k)
+    hs_op1, hs_op2, hs_op3 = extract("../domain/verified_kernel",
+        r"fn hostsni_route_is_better[\s\S]*?"
+        r"if prio ([<>=!]+) best_prio \{ return true; \}\s*"
+        r"if prio == best_prio && spec ([<>=!]+) best_spec \{ return true; \}\s*"
+        r"return prio == best_prio && spec == best_spec && pat_len ([<>=!]+) best_len;")
+    hs_res = (f"(or {cmp(hs_op1, 'p', 'bp')} "
+              f"(and (= p bp) {cmp(hs_op2, 's', 'bs')}) "
+              f"(and (= p bp) (= s bs) {cmp(hs_op3, 'l', 'bl')}))")
+    prove("tls-sni/hostsni-route-order", "p s l bp bs bl",
+          "(and (<= (- 1000) p 1000) (<= 0 s 3) (<= 0 l 256) (<= (- 1000) bp 1000) (<= 0 bs 3) (<= 0 bl 256))",
+          f"(= {hs_res} (or (> p bp) (and (= p bp) (> s bs)) (and (= p bp) (= s bs) (> l bl))))")
+
+    # 28. HTTP/2 single-write HEADERS+DATA coalescing guard (domain/verified_kernel.k)
+    hc_b_op, hc_hb_op, hc_mf_op, hc_cw_op, hc_sw_op = extract("../domain/verified_kernel",
+        r"fn h2_can_coalesce_response_frames[\s\S]*?"
+        r"if body_len ([<>=!]+) 0 \|\| hblock_len ([<>=!]+) max_frame \|\| body_len ([<>=!]+) max_frame \{ return false; \}\s*"
+        r"return body_len ([<>=!]+) conn_win && body_len ([<>=!]+) stream_win;")
+    hc_ok = (f"(and (not {cmp(hc_b_op, 'blen', 0)}) (not {cmp(hc_hb_op, 'hlen', 'mf')}) "
+             f"(not {cmp(hc_mf_op, 'blen', 'mf')}) {cmp(hc_cw_op, 'blen', 'cwin')} {cmp(hc_sw_op, 'blen', 'swin')})")
+    prove("h2/single-write-coalesce-guard", "hlen blen mf cwin swin",
+          "(and (<= 0 hlen 65536) (<= 0 blen 65536) (<= 16384 mf 65536) (<= 0 cwin 65535) (<= 0 swin 65535))",
+          f"(= {hc_ok} (and (> blen 0) (<= hlen mf) (<= blen mf) (<= blen cwin) (<= blen swin)))")
+
+    # 29. HTTP/2 padded payload length non-underflow (domain/verified_kernel.k)
+    hp_op = extract("../domain/verified_kernel",
+        r"fn h2_padded_payload_len[\s\S]*?if flen ([<>=!]+) 1 \+ pad_len \{ return 0, false; \}")
+    hp_ok = f"(not {cmp(hp_op, 'flen', '(+ 1 pad)')})"
+    prove("h2/padded-payload-nonunderflow", "flen pad",
+          "(and (<= 0 flen 16384) (<= 0 pad 255))",
+          f"(= {hp_ok} (>= (- flen (+ 1 pad)) 0))")
+
+    # 30. HTTP/2 WINDOW_UPDATE coalescing threshold (domain/verified_kernel.k)
+    hw_op = extract("../domain/verified_kernel",
+        r"fn h2_window_update_should_send[\s\S]*?return !goaway && consumed ([<>=!]+) threshold && consumed > 0;")
+    hw_ok = f"(and (= ga 0) {cmp(hw_op, 'cons', 'thr')} (> cons 0))"
+    prove("h2/window-update-coalesce", "cons thr ga",
+          "(and (<= 0 cons 65535) (<= 1 thr 65535) (<= 0 ga 1))",
+          f"(= {hw_ok} (and (= ga 0) (>= cons thr) (> cons 0)))")
+
+    # 31. gRPC 5-byte length-prefixed frame bounds (domain/verified_kernel.k)
+    gf_m_op, gf_b_op = extract("../domain/verified_kernel",
+        r"fn grpc_frame_bounds_valid[\s\S]*?"
+        r"if msg_len ([<>=!]+) max_msg \{ return false; \}\s*"
+        r"return off \+ 5 \+ msg_len ([<>=!]+) buf_len;")
+    gf_ok = f"(and (not {cmp(gf_m_op, 'mlen', 'mmax')}) {cmp(gf_b_op, '(+ off 5 mlen)', 'blen')})"
+    prove("grpc/five-byte-frame-bounds", "off mlen blen mmax",
+          "(and (<= 0 off 65536) (<= 0 mlen 65536) (<= 0 blen 131072) (<= 1 mmax 65536))",
+          f"(= {gf_ok} (and (<= mlen mmax) (<= (+ off 5 mlen) blen)))")
+
+    # 32. HPACK dynamic table entry fit check (domain/verified_kernel.k)
+    hd_op = extract("../domain/verified_kernel",
+        r"fn hpack_dyn_entry_fits[\s\S]*?return cur_size \+ entry_size ([<>=!]+) max_size;")
+    hd_ok = cmp(hd_op, "(+ cur ent)", "mmax")
+    prove("hpack/dyn-table-fit-bounds", "cur ent mmax",
+          "(and (<= 0 cur 65536) (<= 0 ent 65536) (<= 0 mmax 65536))",
+          f"(= {hd_ok} (<= (+ cur ent) mmax))")
+
+    # 33. Scale-buffer timeout clamping (domain/verified_kernel.k)
+    sb_lo_op, sb_hi_op = extract("../domain/verified_kernel",
+        r"fn scale_buffer_timeout_ms_checked[\s\S]*?"
+        r"if secs ([<>=!]+) 0 \{ return 1; \}\s*"
+        r"if secs ([<>=!]+) 3600 \{ return 3600000; \}")
+    sb_res = f"(ite {cmp(sb_lo_op, 's', 0)} 1 (ite {cmp(sb_hi_op, 's', 3600)} 3600000 (* s 1000)))"
+    prove("resilience/scale-buffer-timeout-clamp", "s",
+          "(<= (- 100) s 10000)",
+          f"(and (<= 1 {sb_res} 3600000) (=> (<= 1 s 3600) (= {sb_res} (* s 1000))))")
+
+    # 34. Circuit breaker open/trip semantics (domain/verified_kernel.k)
+    cb_o_op = extract("../domain/verified_kernel",
+        r"fn cb_is_open[\s\S]*?return open_until_us > 0 && now_us ([<>=!]+) open_until_us;")
+    cb_t_op = extract("../domain/verified_kernel",
+        r"fn cb_should_trip[\s\S]*?return threshold > 0 && failures ([<>=!]+) threshold;")
+    cb_open = f"(and (> until 0) {cmp(cb_o_op, 'now', 'until')})"
+    cb_trip = f"(and (> thr 0) {cmp(cb_t_op, 'fails', 'thr')})"
+    prove("resilience/circuit-breaker-state", "now until fails thr",
+          "(and (<= 0 now 1000000) (<= 0 until 1000000) (<= 0 fails 100) (<= 0 thr 100))",
+          f"(and (= {cb_open} (and (> until 0) (< now until))) (= {cb_trip} (and (> thr 0) (>= fails thr))))")
+
+    # 35. Fixed-window rate limiter exactness (domain/verified_kernel.k)
+    rl_op = extract("../domain/verified_kernel",
+        r"fn rl_fixed_window_admit[\s\S]*?if cur_count ([<>=!]+) limit \{ return cur_count, false; \}")
+    rl_allow = f"(or (= same 0) (not {cmp(rl_op, 'cur', 'lim')}))"
+    rl_next = f"(ite (= same 0) 1 (ite {cmp(rl_op, 'cur', 'lim')} cur (+ cur 1)))"
+    prove("middleware/fixed-window-ratelimit", "cur lim same",
+          "(and (<= 0 cur 10000) (<= 1 lim 10000) (<= 0 same 1))",
+          f"(and (= {rl_allow} (or (= same 0) (< cur lim))) (=> {rl_allow} (<= 1 {rl_next} lim)))")
+
+    # 36. IPv4 CIDR prefix range validity (domain/verified_kernel.k)
+    cidr_lo, cidr_hi = extract("../domain/verified_kernel",
+        r"fn ipv4_cidr_prefix_valid[\s\S]*?return 0 ([<>=!]+) prefix && prefix ([<>=!]+) 32;")
+    cidr_ok = f"(and {cmp(cidr_lo, 0, 'p')} {cmp(cidr_hi, 'p', 32)})"
+    prove("middleware/ipv4-cidr-prefix", "p",
+          "(<= (- 10) p 64)",
+          f"(= {cidr_ok} (and (<= 0 p) (<= p 32)))")
+
+    # 37. Inference inflight admission & pressure clamping (domain/verified_kernel.k)
+    inf_op = extract("../domain/verified_kernel",
+        r"fn inference_inflight_can_admit[\s\S]*?return active_limit < 0 \|\| active ([<>=!]+) active_limit;")
+    inf_p_op = extract("../domain/verified_kernel",
+        r"fn inference_pressure_bp_clamped[\s\S]*?if demand ([<>=!]+) 100 \{ return 10000; \}")
+    inf_ok = f"(or (< lim 0) {cmp(inf_op, 'act', 'lim')})"
+    inf_bp = f"(ite {cmp(inf_p_op, 'dem', 100)} 10000 (* dem 100))"
+    prove("inference/inflight-and-pressure", "act lim dem",
+          "(and (<= 0 act 1000) (<= (- 1) lim 1000) (<= 0 dem 1000))",
+          f"(and (= {inf_ok} (or (< lim 0) (< act lim))) (<= 0 {inf_bp} 10000))")
+
+    # 38. Control-plane budget tier reserve & non-negative refund (domain/verified_kernel.k)
+    bt_op = extract("../domain/verified_kernel",
+        r"fn budget_tier_can_reserve[\s\S]*?return used \+ units ([<>=!]+) lim;")
+    br_op = extract("../domain/verified_kernel",
+        r"fn budget_refund_checked[\s\S]*?if refund ([<>=!]+) used \{ return 0; \}")
+    bt_ok = cmp(bt_op, "(+ used units)", "lim")
+    br_res = f"(ite {cmp(br_op, 'ref', 'used')} 0 (- used ref))"
+    prove("control-plane/budget-reserve-refund", "used units lim ref",
+          "(and (<= 0 used 100000) (<= 1 units 100000) (<= 0 lim 100000) (<= 0 ref 100000))",
+          f"(and (= {bt_ok} (<= (+ used units) lim)) (<= 0 {br_res} used))")
+
+    # 39. Control-plane delegation depth/TTL/narrowing monotonicity (domain/verified_kernel.k)
+    dd_op = extract("../domain/verified_kernel",
+        r"fn delegation_depth_valid[\s\S]*?return 1 <= depth && depth ([<>=!]+) max_depth;")
+    dn_d_op, dn_e_op = extract("../domain/verified_kernel",
+        r"fn delegation_child_narrowed[\s\S]*?return child_depth >= 1 && child_depth ([<>=!]+) parent_depth && child_exp ([<>=!]+) parent_exp;")
+    dd_ok = f"(and (<= 1 d) {cmp(dd_op, 'd', 3)})"
+    dn_ok = f"(and (>= cd 1) {cmp(dn_d_op, 'cd', 'pd')} {cmp(dn_e_op, 'ce', 'pe')})"
+    prove("control-plane/delegation-narrowing", "d cd pd ce pe",
+          "(and (<= 0 d 10) (<= 0 cd 10) (<= 1 pd 3) (<= 0 ce 10000) (<= 0 pe 10000))",
+          f"(and (= {dd_ok} (and (<= 1 d) (<= d 3))) (= {dn_ok} (and (>= cd 1) (< cd pd) (<= ce pe))))")
+
+    # 40. Edge worker O(1) healthy balancer fast-skip safety (domain/verified_kernel.k)
+    eb_sc_op = extract("../domain/verified_kernel",
+        r"fn edge_balancer_fast_skip_safe[\s\S]*?return server_count ([<>=!]+) 1 && !has_custom_health && !worker_dirty;")
+    eb_ok = f"(and {cmp(eb_sc_op, 'sc', 1)} (= ch 0) (= wd 0))"
+    prove("proxy/balancer-fast-skip-safety", "sc ch wd",
+          "(and (<= 0 sc 16) (<= 0 ch 1) (<= 0 wd 1))",
+          f"(= {eb_ok} (and (= sc 1) (= ch 0) (= wd 0)))")
 
 
 def prove_inference_credit():

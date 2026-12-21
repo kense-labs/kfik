@@ -134,6 +134,10 @@ static SSL_CTX *kgw_tls_server_ctx_base(kgw_slice client_ca_path) {
     SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
     if (!ctx) return NULL;
     SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
+    SSL_CTX_set_mode(ctx, SSL_MODE_RELEASE_BUFFERS | SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
+    SSL_CTX_set_options(ctx, SSL_OP_NO_COMPRESSION | SSL_OP_CIPHER_SERVER_PREFERENCE);
+    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_SERVER);
+    SSL_CTX_sess_set_cache_size(ctx, 20480);
     if (ca[0] != '\0') {
         if (SSL_CTX_load_verify_locations(ctx, ca, NULL) != 1) {
             kgw_set_error("failed to load TLS client CA");
@@ -213,6 +217,10 @@ uint8_t kgw_tls_server_ctx_add_sni(uint64_t parent_h, kgw_slice server_name, kgw
     SSL_CTX *child = SSL_CTX_new(TLS_server_method());
     if (!child) return 0;
     SSL_CTX_set_min_proto_version(child, TLS1_2_VERSION);
+    SSL_CTX_set_mode(child, SSL_MODE_RELEASE_BUFFERS | SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
+    SSL_CTX_set_options(child, SSL_OP_NO_COMPRESSION | SSL_OP_CIPHER_SERVER_PREFERENCE);
+    SSL_CTX_set_session_cache_mode(child, SSL_SESS_CACHE_SERVER);
+    SSL_CTX_sess_set_cache_size(child, 20480);
     if (SSL_CTX_use_certificate_chain_file(child, cert) != 1 ||
         SSL_CTX_use_PrivateKey_file(child, key, SSL_FILETYPE_PEM) != 1 ||
         SSL_CTX_check_private_key(child) != 1) {

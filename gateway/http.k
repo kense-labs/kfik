@@ -281,6 +281,16 @@ root struct HttpMessage {
     h_vals: Span[>..] = [],
     body: Span,
     content_length: i64 = -1,
+    has_cl: bool = false,
+    dup_cl: bool = false,
+    has_te: bool = false,
+    dup_te: bool = false,
+    te_chunked_exact: bool = false,
+    has_expect_100: bool = false,
+    host_hdr_idx: i32 = -1,
+    cookie_hdr_idx: i32 = -1,
+    upgrade_hdr_idx: i32 = -1,
+    h2s_hdr_idx: i32 = -1,
     is_chunked: bool = false,
     keep_alive: bool = true,
     is_sse: bool = false,
@@ -308,6 +318,16 @@ fn msg_reset(m: HttpMessage&) {
     m.h_vals.clear();
     m.body = Span { .. };
     m.content_length = -1;
+    m.has_cl = false;
+    m.dup_cl = false;
+    m.has_te = false;
+    m.dup_te = false;
+    m.te_chunked_exact = false;
+    m.has_expect_100 = false;
+    m.host_hdr_idx = -1;
+    m.cookie_hdr_idx = -1;
+    m.upgrade_hdr_idx = -1;
+    m.h2s_hdr_idx = -1;
     m.is_chunked = false;
     m.keep_alive = true;
     m.is_sse = false;
@@ -359,7 +379,7 @@ fn msg_unique_header(m: HttpMessage&, name: const u8[:]) -> const u8[:], bool, b
 fn msg_remove_header(m: HttpMessage&, name: const u8[:]) {
     var kept = 0;
     for i in m.h_names.len {
-        if !ascii_eq_ignore_case(msg_str(m, m.h_names[i]), name) {
+        if !ascii_eq_ignore_case(msg_str(m, m.h_names[i]), name) { // bce:elide
             m.h_names[kept] = m.h_names[i];
             m.h_vals[kept] = m.h_vals[i];
             kept++;
@@ -457,22 +477,53 @@ fn parse_headers_common(head: const u8[:], start: i64, m: HttpMessage&) -> bool 
         let v = trim_ascii(line[colon + 1..]);
         let ks = arena_push(m.buf, k);
         let vs = arena_push(m.buf, v);
+        let hidx = m.h_names.len as! i32;
         m.h_names.push(ks);
         m.h_vals.push(vs);
-        if ascii_eq_ignore_case(k, "Content-Length") {
-            let cl, ok = parse_i64_slice(v);
-            if !ok || cl < 0 || cl > 64 * 1024 * 1024 { return false; }
-            m.content_length = cl;
-        } else if ascii_eq_ignore_case(k, "Transfer-Encoding") {
-            if find_bytes(v, "chunked") >= 0 { m.is_chunked = true; }
-        } else if ascii_eq_ignore_case(k, "Connection") {
-            forbid_keep_alive = forbid_keep_alive || header_has_token(v, "close") || header_has_token(v, "upgrade");
-            if forbid_keep_alive { m.keep_alive = false; }
-            else if header_has_token(v, "keep-alive") { m.keep_alive = true; }
-        } else if ascii_eq_ignore_case(k, "Upgrade") {
-            if ascii_eq_ignore_case(v, "websocket") { m.is_websocket = true; }
-        } else if ascii_eq_ignore_case(k, "Content-Type") {
-            if find_bytes(v, "text/event-stream") >= 0 { m.is_sse = true; }
+        let klen = k.len;
+        if klen == 4 {
+            if m.host_hdr_idx < 0 && ascii_eq_ignore_case(k, "Host") { m.host_hdr_idx = hidx; }
+        } else if klen == 6 {
+            if m.cookie_hdr_idx < 0 && ascii_eq_ignore_case(k, "Cookie") { m.cookie_hdr_idx = hidx; }
+            else if ascii_eq_ignore_case(k, "Expect") {
+                if ascii_eq_ignore_case(v, "100-continue") { m.has_expect_100 = true; }
+            }
+        } else if klen == 7 {
+            if ascii_eq_ignore_case(k, "Upgrade") {
+                if m.upgrade_hdr_idx < 0 { m.upgrade_hdr_idx = hidx; }
+                if ascii_eq_ignore_case(v, "websocket") { m.is_websocket = true; }
+            }
+        } else if klen == 10 {
+            if ascii_eq_ignore_case(k, "Connection") {
+                forbid_keep_alive = forbid_keep_alive || header_has_token(v, "close") || header_has_token(v, "upgrade");
+                if forbid_keep_alive { m.keep_alive = false; }
+                else if header_has_token(v, "keep-alive") { m.keep_alive = true; }
+            }
+        } else if klen == 12 {
+            if ascii_eq_ignore_case(k, "Content-Type") {
+                if find_bytes(v, "text/event-stream") >= 0 { m.is_sse = true; }
+            }
+        } else if klen == 14 {
+            if ascii_eq_ignore_case(k, "Content-Length") {
+                if m.has_cl { m.dup_cl = true; }
+                m.has_cl = true;
+                let cl, ok = parse_i64_slice(v);
+                if !ok || cl < 0 || cl > 64 * 1024 * 1024 { return false; }
+                m.content_length = cl;
+            } else if m.h2s_hdr_idx < 0 && ascii_eq_ignore_case(k, "HTTP2-Settings") {
+                m.h2s_hdr_idx = hidx;
+            }
+        } else if klen == 17 {
+            if ascii_eq_ignore_case(k, "Transfer-Encoding") {
+                if m.has_te { m.dup_te = true; }
+                m.has_te = true;
+                if ascii_eq_ignore_case(v, "chunked") {
+                    m.te_chunked_exact = true;
+                    m.is_chunked = true;
+                } else if find_bytes(v, "chunked") >= 0 {
+                    m.is_chunked = true;
+                }
+            }
         }
     }
     return true;
@@ -524,18 +575,17 @@ fn take_http_request_head(raw: const u8[:], req: HttpMessage&) -> i64 {
 }
 
 fn validate_http_request_framing(req: HttpMessage&) -> bool {
-    let _, has_length, unique_length = msg_unique_header(req, "Content-Length");
-    let encoding, has_encoding, unique_encoding = msg_unique_header(req, "Transfer-Encoding");
-    if !unique_length || !unique_encoding || (has_encoding && (has_length || !ascii_eq_ignore_case(encoding, "chunked"))) {
+    let cl_val = if req.has_cl { req.content_length } else { 0 };
+    if !http1_framing_is_safe(req.has_cl, req.dup_cl, cl_val, req.has_te, req.dup_te, req.te_chunked_exact) {
         return false;
     }
-    if has_encoding { req.is_chunked = true; }
+    if req.has_te { req.is_chunked = true; }
     return true;
 }
 
 fn http_request_expects_continue(req: HttpMessage&, available: i64) -> bool {
-    let expect, _ = msg_header(req, "Expect");
-    return (req.is_chunked || req.content_length > available) && ascii_eq_ignore_case(expect, "100-continue");
+    if !req.has_expect_100 { return false; }
+    return req.is_chunked || req.content_length > available;
 }
 
 fn http_read_request_buffered(
