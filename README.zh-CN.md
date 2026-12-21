@@ -15,7 +15,7 @@
 
 ---
 
-`kfik` 是采用纯 **K 语言（`klang v0.8.3`）** 按领域驱动设计（DDD）边界实现的单二进制边缘数据面与控制面。它原生支持 HTTP/1.1、HTTP/2（`h2`/`h2c`）、gRPC（流式与 Trailers）、WebSocket、SSE、L4 TCP（含 `HostSNI` TLS 透传）与 L4 UDP，并在同一原生 Linux 可执行文件中内置完整控制面子命令（`control`、`registry`、`witness`、`recovery`、`update`）。
+`kfik` 是采用纯 **K 语言（`klang v0.9.0+8365a60`）** 按领域驱动设计（DDD）边界并结合编译器原生形式化验证（`k verify`）实现的单二进制边缘数据面与控制面。它原生支持 HTTP/1.1、HTTP/2（`h2`/`h2c`）、gRPC（流式与 Trailers）、WebSocket、SSE、L4 TCP（含 `HostSNI` TLS 透传）与 L4 UDP，并在同一原生 Linux 可执行文件中内置完整控制面子命令（`control`、`registry`、`witness`、`recovery`、`update`）。
 
 ## 目录
 
@@ -33,7 +33,7 @@
 
 ## 核心特性
 
-- **全协议高吞吐数据面**：分片每线程 Edge Reactor、线程本地优先上游长连接池、主隧道双核不相交亲和性绑定、64 KiB 流水线 `splice` 与动态 4 核大流迁移、RFC 9113 HTTP/2 + HPACK、gRPC 流式与 Trailers、WebSocket、SSE、L4 TCP（`HostSNI` TLS 透传）以及 L4 UDP NAT 中继。
+- **全协议高吞吐数据面**：支持非阻塞批量 accept 的分片每线程 Edge Reactor、线程本地优先 + 16 分片锁条带上游长连接池、主隧道双核不相交亲和性绑定、L1 缓存热路径隧道转发、128 KiB 流水线 `splice` 与动态 4 核大流迁移、RFC 9113 HTTP/2 + HPACK、gRPC 流式与 Trailers、WebSocket、SSE、L4 TCP（`HostSNI` TLS 透传）以及基于 Linux `recvmmsg`/`sendmmsg` 与二进制 peer key 的 L4 UDP NAT 中继。
 - **零中断运维与边缘韧性**：OpenSSL 3.5+ TLS/mTLS 终结、多租户 SNI、ACME HTTP-01 自动证书、`SIGHUP` 与文件监听零中断热重载（路由、负载均衡器与 `SSL_CTX` 证书）、被动摘除与主动健康探测、熔断器、重试、故障转移、流量镜像、会话粘滞以及 Redis RESP2 原子限流。
 - **AI / Kense MaaS 网关**：OpenAI 兼容请求解析（`/v1/chat/completions`、`/v1/completions`、`/v1/embeddings`、`/v1/models`）、JSON 与 SSE Token 计量、预扣 TPM 限流、KV-Cache `prompt_cache_key` 亲和调度、工作池调度、三阶段分离式 Prefill-Decode 推理编排、MCP 签名会话与 A2A Ed25519 任务票据。
 - **一体化控制面**：多工作线程 SQLite WAL 控制面、Argon2id Kense Key 鉴权与吊销新鲜度 fail-closed、三级预算控制、对接独立 `witness` 的 Ed25519 哈希链审计日志、OpenAPI/ACL/Rust/Go `registry` 契约编译器，以及 `flock` 围栏保护的 X25519 `age_v1` `recovery`。
@@ -54,7 +54,7 @@ kfik --version
 或直接运行多架构 OCI 镜像：
 
 ```sh
-docker run --rm ghcr.io/kense-labs/kfik:1.2.0 --version
+docker run --rm ghcr.io/kense-labs/kfik:1.3.0 --version
 ```
 
 全部平台归档（`linux-x86_64`、`linux-arm64`、`linux-x86_64-musl`、`linux-arm64-musl`）与 `SHA256SUMS` 均发布于 [GitHub Releases](https://github.com/kense-labs/kfik/releases)。
@@ -158,6 +158,10 @@ flowchart LR
 | HTTP/1.1 并发连接容量（`64 / 256 / 512 / 1,024`） | 全档位 **0.0%** 错误率（`VmRSS` 14.1–21.2 MiB） |
 | TCP 并发连接容量（`256 / 512 / 1,024`） | 全档位 **100.0%** 成功率（`VmRSS` 24.3–30.6 MiB） |
 | 60 秒实验室 Soak（`envelope_status = "lab-soak"`） | 累计 **3,280,189** 请求，**0 KiB** RSS 漂移（`31,368 KiB`），**0** FD 泄漏（`post_idle_fds = 41`） |
+| 600 秒实验室 Soak（深度优化后 Linux ARM64，`c=64`，`envelope_status = "lab-soak"`） | 累计 **85,973,370** 请求（**143,289 rps**，P99 **3.07 ms**，**0** 错误），**-7,172 KiB** RSS 漂移，**0** FD 泄漏（`c=1,024` 吞吐提升 30–52%、P99 降低 42%；对 Traefik 3.7.19 12/12 场景中位吞吐全领先） |
+| 1,200 秒（20 分钟）实验室 Soak（`klang v0.8.5+7befd14` `-O3 --lto`，`c=64`，`envelope_status = "lab-soak"`） | 累计 **231,874,303** 请求（**193,228 rps**，P99 **2.03 ms**，**0** 错误），**-1,832 KiB** RSS 漂移（空闲回落 **9.5 MiB**），**0** FD 泄漏（`c=1,024` **153,886 rps** / P99 **18.59 ms**，+52.6% / -45.1%；对 Traefik 3.7.19 **12/12 吞吐与 12/12 P99 双维全领先**，32/36 同轮双赢） |
+| 1,800 秒（30 分钟）实验室 Soak（`klang v0.8.5+7befd14` V21–V24、106 项双层形式化证明，`c=64`，`envelope_status = "lab-soak"`） | 累计 **323,428,493** 请求（**179,682 rps**，P99 **1.92 ms**，**0** 错误），**0.0 KiB** RSS 漂移（空闲 **11.6 MiB**，365 个采样点），**0** FD 泄漏（`post_idle_fds = 607`），冷启动 P50 **6.14 ms**；对 Traefik 3.7.19 达 **34/36** 同轮双赢（11/12 场景 3/3 满贯，全 12 场景吞吐 1.10×–2.38×，0 错误） |
+| 2,700 秒（45 分钟）实验室 Soak（`klang v0.9.0+8365a60` V24、156 项双层形式化证明，`c=64`，`envelope_status = "lab-soak"`） | 累计 **254,393,121** 请求（**94,220 rps**，P99 **4.82 ms**，**0** 错误），**-652.0 KiB** RSS 漂移（空闲 **11.7 MiB**，547 个采样点），**0** FD 泄漏（`post_idle_fds = 97`），冷启动 P50 **6.15 ms**，`c=256/512/1024` 吞吐 **168.6k / 158.8k / 120.5k rps**（0 错误）；对 Traefik 3.7.19 实现 **`all_lead=True`**（**全 12/12 吞吐 1.54×–2.62× 与 12/12 P99 双维领先**，33/36 同轮双赢，0 错误） |
 
 ## Kense MaaS 与控制面
 
@@ -170,17 +174,18 @@ flowchart LR
 
 ## 源码编译与容器构建
 
-Linux 编译与 CI 锁定 [K (`klang`) v0.8.3](https://github.com/kense-labs/klang/releases/tag/v0.8.3)（提交 `05ef8cc1640684cf011a793d7e840e8e8816d4f9`），依赖 OpenSSL 3.2+（提供 `EVP_KDF` Argon2id，如 Debian Trixie 或 Alpine 3.24）、SQLite 3、zlib 与 libyaml。
+Linux 编译与 CI 锁定 [K (`klang`) v0.9.0](https://github.com/kense-labs/klang)（提交 `8365a606736561cb3c177ac435d508b4cc4114f4`，包含 V1–V24 原生 `k verify` 与 188 模块纯 K 标准库），依赖 OpenSSL 3.2+（提供 `EVP_KDF` Argon2id，如 Debian Trixie 或 Alpine 3.24）、SQLite 3、zlib 与 libyaml。
 
 ```sh
-# 1. 本地构建锁定的 K v0.8.3 编译器（或通过 K=/path/to/k 指定已有编译器）
-git clone --depth 1 --branch v0.8.3 https://github.com/kense-labs/klang.git .tools/klang-0.8.3
-test "$(git -C .tools/klang-0.8.3 rev-parse HEAD)" = 05ef8cc1640684cf011a793d7e840e8e8816d4f9
-cmake -S .tools/klang-0.8.3 -B .tools/klang-0.8.3/build -DCMAKE_BUILD_TYPE=Release
-cmake --build .tools/klang-0.8.3/build --parallel "$(nproc)"
+# 1. 本地构建锁定的最新 K 编译器（或通过 K=/path/to/k 指定已有编译器）
+git init .tools/klang-latest
+git -C .tools/klang-latest fetch --depth 1 https://github.com/kense-labs/klang.git 8365a606736561cb3c177ac435d508b4cc4114f4
+git -C .tools/klang-latest checkout --detach FETCH_HEAD
+cmake -S .tools/klang-latest -B .tools/klang-latest/build -DCMAKE_BUILD_TYPE=Release -DK_VERSION=v0.9.0
+cmake --build .tools/klang-latest/build --parallel "$(nproc)"
 
 # 2. 编译 kfik
-make build-release   # 生成可移植 -O3 二进制 build/kfik
+make build-release   # 生成可移植 -O3 --lto 二进制 build/kfik
 make build-native    # 可选：针对当前宿主机 CPU 调优的 build/kfik-native (-O3 --lto --cpu=native)
 ```
 
@@ -194,17 +199,20 @@ docker build -f Dockerfile.debian -t kfik:debian .   # Debian Trixie glibc 镜�
 ## 测试与形式化验证
 
 ```sh
-make formal                                         # 31 项 Z3 算术不变量证明 + 31 项变异检测
+make verify-native                                  # 74 项 K 原生 `k verify --cross-check` 契约证明 / 148 条义务（builtin+Z3 + 冻结锁 + 离线证书 + claims）
+make emit-bmc                                       # 导出并执行 C11 语法校验 68 函数 CBMC 桩（verification/kfik_bmc.c）
+make bce-test                                       # 强制校验热路径 // bce:elide 边界检查消除注解（-O3 --lto）
+make formal                                         # 80 项 Z3 算术不变量证明 + 80 项变异检测
 python3 -B scripts/prove-wire.py                    # 2 项 Wire Z3 证明 + 2 项变异检测
 make test                                           # 16 套 K 单元测试 + Python 与企业 GA 门禁
-make e2e                                            # 22 套实测端到端测试（含 21 阶段完整对等套件）
+make e2e                                            # 29 套实测端到端测试（含 21 阶段对等、TLS SNI、H2 合并帧、韧性限流、控制面预算委派与高并发容量）
 bash scripts/test-install.sh                        # Linux 安装脚本端到端测试
 python3 -B scripts/check-enterprise-ga-status.py    # 版本与成熟度门禁校验
 ```
 
 ## 成熟度与开放门禁
 
-当前版本 `v1.2.0` 的成熟度声明为 **`production-candidate`**（[`release.json`](release.json) · [企业 GA 准入清单](docs/ops/enterprise-ga-checklist.md)）。K 语言侧所有工程、形式化验证、双架构 CI 与 12/12 性能门禁已全部通过；在正式声明 Enterprise GA 前，以下三项外部运营门禁保持诚实开放：
+当前版本 `v1.3.0` 的成熟度声明为 **`production-candidate`**（[`release.json`](release.json) · [企业 GA 准入清单](docs/ops/enterprise-ga-checklist.md)）。K 语言侧所有工程、形式化验证、双架构 CI 与 12/12 性能门禁已全部通过；在正式声明 Enterprise GA 前，以下三项外部运营门禁保持诚实开放：
 
 1. `published-long-soak` — 外部 24 小时以上类生产长跑稳定性报告。
 2. `independent-security-review` — 第三方独立安全审计签核。

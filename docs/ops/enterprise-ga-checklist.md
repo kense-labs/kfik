@@ -9,10 +9,10 @@ Promotion to `enterprise-ga` is fail-closed: all gates below must be `Landed` wi
 
 | Gate | Status | Evidence |
 | --- | --- | --- |
-| Formal arithmetic & wire invariants | Landed | `Makefile` (`make formal`, 31/31 Z3 proofs + 31/31 mutations), `scripts/prove-wire.py` (2/2) |
+| Formal arithmetic, native K contract & wire invariants | Landed | `Makefile` (`make verify-native`: 74/74 `k verify --cross-check --stats` builtin+Z3 proofs / 148 obligations + `--check-freeze` + `--verify-cert`; `make emit-bmc`: 68-fn C11 BMC harness; `make formal`: 80/80 Z3 proofs + 80/80 mutations), `scripts/prove-wire.py` (2/2), `make bce-test` |
 | Unit & fault-injection suites | Landed | `Makefile` (`make test`: 16/16 K suites + `tests/compare_results_test.py` + `tests/enterprise_ga_status_test.py`) |
-| Native E2E & Rust parity suites | Landed | `Makefile` (`make e2e-native`: 22/22 suites incl. `tests/e2e_parity.sh` 21/21) |
-| Dual-architecture Linux verification (ARM64 + AMD64) | Landed | Linux ARM64 & AMD64 native builds (`build/kgateway`, `build/kgateway-native`) + functional E2E |
+| Native E2E & Rust parity suites | Landed | `Makefile` (`make e2e` / `make e2e-native`: 29/29 suites incl. `tests/high_concurrency_capacity.py`, `tests/multi_conn_direct_grpc.py`, `tests/compiled_router_and_smuggling.py`, `tests/tls_sni_passthrough_e2e.py`, `tests/h2_coalesced_and_flow_e2e.py`, `tests/resilience_and_ratelimit_e2e.py`, `tests/control_plane_budget_delegation_e2e.py`, and `tests/e2e_parity.sh` 21/21) |
+| Dual-architecture Linux verification (ARM64 + AMD64) | Landed | Linux ARM64 & AMD64 native builds (`build/kfik`, `build/kfik-native`, static musl) + functional E2E |
 | Enterprise capability evidence matrix | Landed | `docs/ops/enterprise-capability-matrix.md` |
 | Fail-closed Enterprise GA status verifier | Landed | `scripts/check-enterprise-ga-status.py`, `tests/enterprise_ga_status_test.py`, `release.json` |
 | Dedicated-hardware published long soak (`published-long-soak`) | Open | Requires >=24h dedicated-hardware soak envelope with RSS/FD drift bounds; local lab soak does not close this gate |

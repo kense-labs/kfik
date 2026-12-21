@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE language SYSTEM "language.dtd">
+<!-- KCL manifest & kboot.dev.kcl syntax highlighting for Pandoc (skylighting). -->
+<language name="kcl" version="1" kateversion="5.0" section="Configuration"
+          extensions="*.kcl" mimetype="text/x-kcl" priority="5">
+  <highlighting>
+    <list name="keywords">
+      <item>package</item> <item>dependencies</item> <item>service</item>
+      <item>route</item> <item>env</item> <item>proxy</item> <item>dev</item>
+      <item>workspace</item> <item>target</item> <item>build</item>
+      <item>server</item> <item>database</item> <item>profile</item>
+      <item>features</item> <item>scripts</item> <item>cluster</item>
+    </list>
+    <list name="constants">
+      <item>true</item> <item>false</item> <item>null</item>
+    </list>
+    <contexts>
+      <context name="Normal" attribute="Normal Text" lineEndContext="#stay">
+        <DetectSpaces/>
+        <Detect2Chars char="/" char1="/" attribute="Comment" context="LineComment"/>
+        <DetectChar char="#" attribute="Comment" context="LineComment"/>
+        <DetectChar char="&quot;" attribute="String" context="String"/>
+        <keyword String="keywords" attribute="Keyword"/>
+        <keyword String="constants" attribute="Constant"/>
+        <RegExpr String="[A-Za-z_][A-Za-z0-9_.-]*(?=\s*=)" attribute="Attribute"/>
+        <RegExpr String="[0-9]+(\.[0-9]+)?" attribute="DecVal"/>
+        <AnyChar String="{}()[]" attribute="Normal Text"/>
+        <AnyChar String="=:,." attribute="Operator"/>
+      </context>
+      <context name="LineComment" attribute="Comment" lineEndContext="#pop"/>
+      <context name="String" attribute="String" lineEndContext="#pop">
+        <HlCStringChar attribute="Special Char"/>
+        <DetectChar char="&quot;" attribute="String" context="#pop"/>
+      </context>
+    </contexts>
+    <itemDatas>
+      <itemData name="Normal Text" defStyleNum="dsNormal"/>
+      <itemData name="Keyword" defStyleNum="dsKeyword"/>
+      <itemData name="Attribute" defStyleNum="dsAttribute"/>
+      <itemData name="Constant" defStyleNum="dsConstant"/>
+      <itemData name="Comment" defStyleNum="dsComment"/>
+      <itemData name="String" defStyleNum="dsString"/>
+      <itemData name="Special Char" defStyleNum="dsSpecialChar"/>
+      <itemData name="DecVal" defStyleNum="dsDecVal"/>
+      <itemData name="Operator" defStyleNum="dsOperator"/>
+    </itemDatas>
+  </highlighting>
+  <general>
+    <comments>
+      <comment name="singleLine" start="#"/>
+    </comments>
+    <keywords casesensitive="1"/>
+  </general>
+</language>

@@ -3,12 +3,10 @@ name: GitHub Pages
 on:
   push:
     branches: [main]
-    paths:
-      - "website/**"
-      - "install.sh"
-      - ".github/workflows/pages.yml"
   pull_request:
     paths:
+      - "README*.md"
+      - "docs/**"
       - "website/**"
       - "install.sh"
       - ".github/workflows/pages.yml"
@@ -26,18 +24,32 @@ concurrency:
 
 jobs:
   validate:
-    name: Validate website
-    runs-on: ubuntu-latest
+    name: Build & Validate Docs Site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-      - name: Validate static files
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Install pandoc
+        run: |
+          wget -q https://github.com/jgm/pandoc/releases/download/3.6.4/pandoc-3.6.4-1-amd64.deb
+          sudo dpkg -i pandoc-3.6.4-1-amd64.deb
+          pandoc --version | head -1
+
+      - name: Build and check the kfik KUI docs site
         run: python3 website/scripts/check_site.py
+
   deploy:
-    name: Deploy website
+    name: Deploy Docs Site
     if: github.ref == 'refs/heads/main'
     needs: validate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -46,14 +58,26 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Install pandoc
+        run: |
+          wget -q https://github.com/jgm/pandoc/releases/download/3.6.4/pandoc-3.6.4-1-amd64.deb
+          sudo dpkg -i pandoc-3.6.4-1-amd64.deb
+          pandoc --version | head -1
+
       - name: Configure Pages
         id: pages
         uses: actions/configure-pages@v5
-      - name: Prepare website artifact
+
+      - name: Build and verify kfik KUI docs site
         run: |
-          mkdir _site
-          cp -R website/. _site/
-          cp install.sh _site/
+          python3 docs/site/build.py --out _site --check
+          python3 website/scripts/check_site.py --dir _site
+
       - name: Preserve published benchmark datasets
         env:
           PUBLISHED_SITE_URL: ${{ steps.pages.outputs.base_url }}
@@ -73,28 +97,15 @@ jobs:
               echo "::notice::No published ${asset} was available"
             fi
           done
+
       - name: Upload website artifact
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-pages-artifact@v3
         with:
           name: github-pages-${{ github.run_attempt }}
           path: _site
-      - name: Wait for the uploaded artifact to be listed
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
-        run: |
-          set -euo pipefail
-          for attempt in $(seq 1 30); do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
-              --paginate --jq '.artifacts[].name' | grep -Fx "$PAGES_ARTIFACT" >/dev/null; then
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "::error::Pages artifact $PAGES_ARTIFACT is absent from this run"
-          exit 1
+
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@v4
         with:
           artifact_name: github-pages-${{ github.run_attempt }}

@@ -1,7 +1,7 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "implementation": "klang",
-  "toolchain": "klang v0.6.0",
+  "toolchain": "klang v0.9.0+8365a60",
   "maturity": "production-candidate",
   "open_gates": [
     "published-long-soak",
@@ -9,13 +9,17 @@
     "production-adoption"
   ],
   "notes": [
-    "Replaces the Rust data plane and control plane with the K-language (klang v0.6.0) kfik implementation.",
-    "Ships unified Linux AMD64 and ARM64 binaries (glibc and static musl) plus multi-architecture OCI images under the kfik name.",
-    "Preserves full protocol, ACL/JSON configuration, OpenAPI registry, MaaS/control-plane, witness, and recovery parity.",
-    "Leads both the previous Rust kfik baseline and Traefik across all 12 Linux ARM64 protocol benchmark profiles."
+    "Upgrades kfik to klang v0.9.0+8365a60 with 156/156 dual-layer formal proofs (74 native k verify --cross-check contracts / 148 obligations with builtin+Z3 0 disagreements, 68-fn C11 BMC harness verification/kfik_bmc.c, 82 Z3 & mutation proofs, and --bce-test bounds-check elision).",
+    "Introduces compiled O(1) fast-path + flat RPN boolean router VM, single-pass RFC 9112 anti-smuggling framing guard, HTTP/2 HEADERS+DATA+TRAILERS single-write coalescing, 64-stream direct gRPC, and 4-worker balanced L4 tunnel spill (primary_cap=48) with 128 KiB Linux splice.",
+    "Achieves all_lead=True across all 12 Linux ARM64 protocols against Traefik 3.7.19 (1.54x-2.62x median throughput, -19.9% to -65.4% median P99 latency, 16.8-35.3 MiB RSS) and passes a 45-minute (2,700 s, 254.4M requests) zero-error, zero-leak lab soak alongside 29/29 live E2E suites.",
+    "Ships unified Linux AMD64 and ARM64 binaries (glibc and static musl), multi-arch GHCR OCI images, Helm chart v1.3.0, and the bilingual EN/ZH KUI documentation site on GitHub Pages with 6 interactive internals labs and 6 light/dark SVG architecture diagrams."
   ],
   "evidence": {
     "formal_proofs": [
+      "domain/verified_kernel.k",
+      "verification/kfik.verify.lock",
+      "verification/kfik.cert.json",
+      "verification/kfik_bmc.c",
       "verification/prove.py",
       "verification/mutations.py",
       "scripts/prove-wire.py"
@@ -61,6 +65,13 @@
       "tests/http1_active_connections.py",
       "tests/h2_idle_connections.py",
       "tests/h2_active_connections.py",
+      "tests/high_concurrency_capacity.py",
+      "tests/multi_conn_direct_grpc.py",
+      "tests/compiled_router_and_smuggling.py",
+      "tests/tls_sni_passthrough_e2e.py",
+      "tests/h2_coalesced_and_flow_e2e.py",
+      "tests/resilience_and_ratelimit_e2e.py",
+      "tests/control_plane_budget_delegation_e2e.py",
       "tests/e2e_parity.sh"
     ],
     "docs": [

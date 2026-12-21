@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="582" viewBox="0 0 1000 582" role="img" aria-labelledby="title description">
+  <title id="title">KFIK · 纯 K 单二进制 DDD 分层与模块边界</title>
+  <desc id="description">klang v0.9.0+8365a60 · 纯领域内核零副作用托底，向上编排 L4/L7 数据面与集成控制面</desc>
+  <rect width="1000" height="582" rx="14" fill="#F8F6F0"/>
+  <g font-family="Menlo, SFMono-Regular, Consolas, -apple-system, PingFang SC, sans-serif">
+    <rect x="36" y="24" width="928" height="42" rx="8" fill="#141413" stroke="none"/>
+    <text x="54" y="51" fill="#FDFCF9" font-size="18.5" text-anchor="start" font-weight="700">KFIK · 纯 K 单二进制 DDD 分层与模块边界</text>
+    <text x="36" y="90" fill="#645F56" font-size="14" text-anchor="start">klang v0.9.0+8365a60 · 纯领域内核零副作用托底，向上编排 L4/L7 数据面与集成控制面</text>
+    <g>
+      <rect x="36" y="114" width="928" height="72" rx="8" fill="#141413" stroke="#141413" stroke-width="1.2"/>
+      <text x="500.0" y="145.0" fill="#FDFCF9" font-size="14.5" text-anchor="middle" font-weight="700">cmd/main.k &amp; kgateway.k · 统一单二进制入口</text>
+      <text x="500.0" y="166.0" fill="#D4CDC0" font-size="12" text-anchor="middle">kfik 边缘数据面 · validate · config · control · registry · witness · recovery · update</text>
+    </g>
+    <path d="M260 186V218" fill="none" stroke="#141413" stroke-width="1.6" stroke-linecap="round"/>
+    <polyline points="256,211 260,218 264,211" fill="none" stroke="#141413" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M740 186V218" fill="none" stroke="#394DF2" stroke-width="1.6" stroke-linecap="round"/>
+    <polyline points="736,211 740,218 744,211" fill="none" stroke="#394DF2" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <g>
+      <rect x="36" y="218" width="452" height="146" rx="8" fill="#FDFCF9" stroke="#141413" stroke-width="1.2"/>
+      <text x="262.0" y="246.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">gateway/ · 纯 K 并发边缘数据面</text>
+      <text x="262.0" y="267.0" fill="#645F56" font-size="12" text-anchor="middle">多 Worker epoll 反应堆 · 16 分片 Keep-Alive 连接池</text>
+      <text x="262.0" y="288.0" fill="#645F56" font-size="12" text-anchor="middle">编译期 O(1)/RPN 路由 · HTTP/1.1 反走私守卫</text>
+      <text x="262.0" y="309.0" fill="#645F56" font-size="12" text-anchor="middle">RFC 9113 HTTP/2 单写合并 · 64 流直连 gRPC</text>
+      <text x="262.0" y="330.0" fill="#645F56" font-size="12" text-anchor="middle">4-Worker 均衡溢出 · 128 KiB Splice · UDP64</text>
+      <text x="262.0" y="351.0" fill="#645F56" font-size="12" text-anchor="middle">OpenAI JSON/SSE 计量 · KV-Cache 与 PD 推理调度</text>
+    </g>
+    <g>
+      <rect x="512" y="218" width="452" height="146" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.2"/>
+      <text x="738.0" y="246.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">control_plane/ · 集成 SQLite WAL 控制面</text>
+      <text x="738.0" y="267.0" fill="#645F56" font-size="12" text-anchor="middle">Argon2id Kense Key 准入 · Fail-Closed 吊销时效</text>
+      <text x="738.0" y="288.0" fill="#645F56" font-size="12" text-anchor="middle">组织 / 团队 / 密钥三层 TPM 与费用预算账本</text>
+      <text x="738.0" y="309.0" fill="#645F56" font-size="12" text-anchor="middle">子令牌单调权限收窄与策略快照同步</text>
+      <text x="738.0" y="330.0" fill="#645F56" font-size="12" text-anchor="middle">Ed25519 哈希链审计日志与独立 witness 见证</text>
+      <text x="738.0" y="351.0" fill="#645F56" font-size="12" text-anchor="middle">OpenAPI/ACL/SDK 注册编译与 X25519 age_v1 灾备</text>
+    </g>
+    <path d="M260 364V396" fill="none" stroke="#141413" stroke-width="1.6" stroke-linecap="round"/>
+    <polyline points="256,389 260,396 264,389" fill="none" stroke="#141413" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M740 364V396" fill="none" stroke="#141413" stroke-width="1.6" stroke-linecap="round"/>
+    <polyline points="736,389 740,396 744,389" fill="none" stroke="#141413" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <g>
+      <rect x="36" y="396" width="610" height="108" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.2"/>
+      <text x="341.0" y="425.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">domain/ · 零 I/O 形式化领域内核</text>
+      <text x="341.0" y="446.0" fill="#645F56" font-size="12" text-anchor="middle">verified_kernel.k：74/74 原生 k verify --cross-check 契约（148 证明义务）</text>
+      <text x="341.0" y="467.0" fill="#645F56" font-size="12" text-anchor="middle">规范 JSON · Hex/Base64/Bech32 · URN/UUID/Digest · 帧与流控数学不变量</text>
+      <text x="341.0" y="488.0" fill="#645F56" font-size="12" text-anchor="middle">零 SQLite、TLS、Socket 或文件系统副作用</text>
+    </g>
+    <g>
+      <rect x="664" y="396" width="300" height="108" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.2"/>
+      <text x="814.0" y="425.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">native/ · 极简 C11 平台绑定</text>
+      <text x="814.0" y="446.0" fill="#645F56" font-size="12" text-anchor="middle">Linux epoll / splice / recvmmsg</text>
+      <text x="814.0" y="467.0" fill="#645F56" font-size="12" text-anchor="middle">OpenSSL 3.5+ TLS/mTLS 与 Argon2id</text>
+      <text x="814.0" y="488.0" fill="#645F56" font-size="12" text-anchor="middle">SQLite 3 · zlib · libyaml</text>
+    </g>
+    <rect x="36" y="524" width="928" height="38" rx="8" fill="#394DF2" stroke="none"/>
+    <text x="500.0" y="548" fill="#FDFCF9" font-size="13.5" text-anchor="middle" font-weight="600">156/156 双层形式化验证 · 29/29 端到端测试 · 12/12 协议全面领先 Traefik 3.7.19</text>
+  </g>
+</svg>

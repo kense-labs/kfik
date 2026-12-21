@@ -1,6 +1,6 @@
 K ?= k
 
-.PHONY: formal all build build-release build-native check test e2e e2e-native bench clean
+.PHONY: formal verify-native emit-bmc bce-report bce-test all build build-release build-native check test e2e e2e-native site bench clean
 
 all: build
 
@@ -8,14 +8,30 @@ formal:
 	python3 verification/prove.py
 	python3 -B verification/mutations.py
 
+verify-native:
+	$(K) verify --cross-check --stats --timeout 15000 --check-freeze verification/kfik.verify.lock --verify-cert verification/kfik.cert.json domain/verified_kernel.k
+	$(K) claims --json domain/verified_kernel.k >/dev/null
+
+emit-bmc:
+	$(K) verify --emit-bmc verification/kfik_bmc.c domain/verified_kernel.k
+	cc -std=c11 -fsyntax-only verification/kfik_bmc.c
+
+bce-report:
+	@mkdir -p build
+	$(K) build cmd/main.k -O3 --stats --bce-lines -o build/kfik
+
+bce-test:
+	@mkdir -p build
+	$(K) build cmd/main.k -O3 --lto --bce-test -o build/kfik
+
 build:
 	@mkdir -p build
 	$(K) build cmd/main.k -o build/kfik
 
-# Portable release build with -O3 (safe across Linux CPUs of the same architecture).
+# Portable release build with -O3 --lto (safe across Linux CPUs of the same architecture).
 build-release:
 	@mkdir -p build
-	$(K) build cmd/main.k -O3 -o build/kfik
+	$(K) build cmd/main.k -O3 --lto -o build/kfik
 
 # Tune only for a compatible Linux CPU. Keep the portable artifact intact.
 build-native:
@@ -91,7 +107,18 @@ e2e e2e-native:
 	python3 tests/http1_active_connections.py $(E2E_BIN)
 	python3 tests/h2_idle_connections.py $(E2E_BIN)
 	python3 tests/h2_active_connections.py $(E2E_BIN)
+	python3 tests/high_concurrency_capacity.py $(E2E_BIN)
+	python3 tests/multi_conn_direct_grpc.py $(E2E_BIN)
+	python3 tests/compiled_router_and_smuggling.py $(E2E_BIN)
+	python3 tests/tls_sni_passthrough_e2e.py $(E2E_BIN)
+	python3 tests/h2_coalesced_and_flow_e2e.py $(E2E_BIN)
+	python3 tests/resilience_and_ratelimit_e2e.py $(E2E_BIN)
+	python3 tests/control_plane_budget_delegation_e2e.py $(E2E_BIN)
 	bash tests/e2e_parity.sh
+
+site:
+	python3 docs/diagrams/generate_diagrams.py
+	python3 website/scripts/check_site.py
 
 bench: build
 	bash tests/bench.sh

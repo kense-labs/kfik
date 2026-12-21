@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="464" viewBox="0 0 1000 464" role="img" aria-labelledby="title description">
+  <title id="title">KFIK · HTTP/2 单写合并、EDGELOCALH2 与 64 流直连 gRPC</title>
+  <desc id="description">RFC 9113 + HPACK · HEADERS + DATA + TRAILERS 单次 TLS 记录刷出，消除多余系统调用</desc>
+  <rect width="1000" height="464" rx="14" fill="#F8F6F0"/>
+  <g font-family="Menlo, SFMono-Regular, Consolas, -apple-system, PingFang SC, sans-serif">
+    <rect x="36" y="24" width="928" height="42" rx="8" fill="#141413" stroke="none"/>
+    <text x="54" y="51" fill="#FDFCF9" font-size="18.5" text-anchor="start" font-weight="700">KFIK · HTTP/2 单写合并、EDGELOCALH2 与 64 流直连 gRPC</text>
+    <text x="36" y="90" fill="#645F56" font-size="14" text-anchor="start">RFC 9113 + HPACK · HEADERS + DATA + TRAILERS 单次 TLS 记录刷出，消除多余系统调用</text>
+    <g>
+      <rect x="36" y="118" width="286" height="134" rx="8" fill="#FDFCF9" stroke="#141413" stroke-width="1.2"/>
+      <text x="179.0" y="160.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">客户端 TLS + ALPN h2</text>
+      <text x="179.0" y="181.0" fill="#645F56" font-size="12" text-anchor="middle">OpenSSL 3.5+ ALPN 协商</text>
+      <text x="179.0" y="202.0" fill="#645F56" font-size="12" text-anchor="middle">RFC 9113 流状态机</text>
+      <text x="179.0" y="223.0" fill="#645F56" font-size="12" text-anchor="middle">HPACK 静态 + 动态压缩表</text>
+    </g>
+    <path d="M322 185H358" fill="none" stroke="#141413" stroke-width="1.6" stroke-linecap="round"/>
+    <polyline points="351,181 358,185 351,189" fill="none" stroke="#141413" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <g>
+      <rect x="358" y="118" width="286" height="134" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.2"/>
+      <text x="501.0" y="160.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">单次写入合并引擎</text>
+      <text x="501.0" y="181.0" fill="#645F56" font-size="12" text-anchor="middle">合并 HEADERS + DATA + ES</text>
+      <text x="501.0" y="202.0" fill="#645F56" font-size="12" text-anchor="middle">1 次 TLS 写替代 2–3 次写</text>
+      <text x="501.0" y="223.0" fill="#645F56" font-size="12" text-anchor="middle">形式化证明流控窗口守恒</text>
+    </g>
+    <path d="M644 185H680" fill="none" stroke="#394DF2" stroke-width="1.6" stroke-linecap="round"/>
+    <polyline points="673,181 680,185 673,189" fill="none" stroke="#394DF2" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <g>
+      <rect x="680" y="118" width="284" height="134" rx="8" fill="#141413" stroke="#141413" stroke-width="1.2"/>
+      <text x="822.0" y="160.0" fill="#FDFCF9" font-size="14.5" text-anchor="middle" font-weight="700">EdgeLocalH2 与直连 gRPC</text>
+      <text x="822.0" y="181.0" fill="#D4CDC0" font-size="12" text-anchor="middle">Worker 本地 H2 上游池</text>
+      <text x="822.0" y="202.0" fill="#D4CDC0" font-size="12" text-anchor="middle">单连接 64 并发流复用</text>
+      <text x="822.0" y="223.0" fill="#D4CDC0" font-size="12" text-anchor="middle">完整保留 gRPC Trailers</text>
+    </g>
+    <g>
+      <rect x="36" y="280" width="452" height="104" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.2"/>
+      <text x="262.0" y="317.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">https-http2 实测表现</text>
+      <text x="262.0" y="338.0" fill="#645F56" font-size="12" text-anchor="middle">103,228 vs 39,339 rps（2.62× Traefik）</text>
+      <text x="262.0" y="359.0" fill="#645F56" font-size="12" text-anchor="middle">P99 4.68 vs 7.42 ms（-37.0%）· 3/3 轮全胜</text>
+    </g>
+    <g>
+      <rect x="512" y="280" width="452" height="104" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.2"/>
+      <text x="738.0" y="317.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">grpc-unary 实测表现</text>
+      <text x="738.0" y="338.0" fill="#645F56" font-size="12" text-anchor="middle">38,699 vs 18,047 rps（2.14× Traefik）</text>
+      <text x="738.0" y="359.0" fill="#645F56" font-size="12" text-anchor="middle">P99 7.21 vs 10.28 ms（-29.9%）· 3/3 轮全胜</text>
+    </g>
+    <rect x="36" y="406" width="928" height="38" rx="8" fill="#394DF2" stroke="none"/>
+    <text x="500.0" y="430" fill="#FDFCF9" font-size="13.5" text-anchor="middle" font-weight="600">tests/h2_coalesced_and_flow_e2e.py · tests/multi_conn_direct_grpc.py · tests/grpc_bridge.py 全绿</text>
+  </g>
+</svg>

@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="$doclang$" data-page-lang="$pagelang$" data-lang="$pagelang$" data-theme="light" data-accent="neutral" data-layout="<!--KUI_LAYOUT-->">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$pagetitle$$titlesuffix$</title>
+<meta name="k-page-lang" content="$pagelang$">
+$if(alt-en)$<meta name="k-alt-en" content="$alt-en$">$endif$
+$if(alt-zh)$<meta name="k-alt-zh" content="$alt-zh$">$endif$
+<link id="k-favicon-svg" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='none'%3E%3Cstyle%3E.m%7Bfill:%230B0B0F%7D@media(prefers-color-scheme:dark)%7B.m%7Bfill:%23FCFCFC%7D%7D%3C/style%3E%3Cdefs%3E%3CclipPath id='c'%3E%3Cpath d='M42.2 12.8H48.4L62.2 31.1L56.7 36.3L38.1 16.9L41.4 13.4Z'/%3E%3Cpath d='M55.3 12.8H65.1L72.9 22.8L66.5 27.9L55.3 13.5Z'/%3E%3Cpath d='M71.8 12.8H84.1L76.5 18.9L71.8 12.8Z'/%3E%3C/clipPath%3E%3C/defs%3E%3Cpath class='m' d='M33.8 14.6V46.7L47.0 35.8L52.2 41.3L38.0 54.0H57.4L85.8 86.4H57.3L34.0 61.2V72.5L17.6 86.8H14.2V34.0Z'/%3E%3Cg class='m'%3E%3Cpath d='M42.2 12.8H48.4L62.2 31.1L56.7 36.3L38.1 16.9L41.4 13.4Z'/%3E%3Cpath d='M55.3 12.8H65.1L72.9 22.8L66.5 27.9L55.3 13.5Z'/%3E%3Cpath d='M71.8 12.8H84.1L76.5 18.9L71.8 12.8Z'/%3E%3C/g%3E%3Cpath clip-path='url(%23c)' fill='%234D60FD' d='M36 11H86V14.2C83.2 14.2 81.8 14.8 79.8 14.5C77.5 14.1 76.2 13.0 74.0 15.2C71.8 17.4 69.2 17.0 66.8 15.7C64.2 14.4 62.2 16.2 60.0 20.1C57.6 24.0 54.4 16.4 50.8 17.2C47.5 17.9 45.2 21.2 41.8 21.1C39.2 21.0 37.2 18.2 36 16.5Z'/%3E%3C/svg%3E">
+<script>
+(function() {
+  try {
+    var rootEl = document.documentElement;
+    window.addEventListener('pointerdown', function() { rootEl.setAttribute('data-pointer-focus', ''); }, { passive: true });
+    window.addEventListener('keydown', function(e) {
+      if (e.key === 'Tab' || e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        rootEl.removeAttribute('data-pointer-focus');
+      }
+    }, { passive: true });
+    var t = localStorage.getItem('theme') || localStorage.getItem('k-docs-theme');
+    if (t !== 'dark' && t !== 'light') {
+      t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    rootEl.setAttribute('data-theme', t);
+    var a = localStorage.getItem('kui-accent') || localStorage.getItem('k-docs-accent') || 'neutral';
+    rootEl.setAttribute('data-accent', a);
+    if (a.charAt(0) === '#') {
+      rootEl.style.setProperty('--custom-accent', a);
+      var hex = a.slice(1);
+      if (hex.length === 3) hex = hex[0]+hex[0]+hex[1]+hex[1]+hex[2]+hex[2];
+      var n = parseInt(hex, 16);
+      if (!isNaN(n)) {
+        var chans = [(n>>16)&255, (n>>8)&255, n&255].map(function(v){
+          var c = v / 255;
+          return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        });
+        var lum = chans[0]*0.2126 + chans[1]*0.7152 + chans[2]*0.0722;
+        rootEl.style.setProperty('--custom-ink', lum > 0.179129 ? '#000000' : '#ffffff');
+      }
+    }
+    var pLang = rootEl.getAttribute('data-page-lang') || 'en';
+    var hasPair = !!document.querySelector('meta[name="k-alt-zh"]') && !!document.querySelector('meta[name="k-alt-en"]');
+    var uiLang = pLang;
+    if (pLang === 'zh') {
+      localStorage.setItem('k-docs-lang', 'zh');
+      uiLang = 'zh';
+    } else if (!hasPair) {
+      uiLang = localStorage.getItem('k-docs-lang') || 'en';
+    }
+    rootEl.setAttribute('data-lang', uiLang);
+  } catch (e) {}
+})();
+</script>
+<link rel="stylesheet" href="$root$style.css?v=$stylever$">
+<!--KUI_EXTRA_HEAD-->
+$if(highlighting-css)$
+<style>
+$highlighting-css$
+</style>
+$endif$
+</head>
+<body>
+<div class="site-shell">
+  <div class="kense-nav-veil" data-kense-nav-veil aria-hidden="true"></div>
+  <header class="topbar product" data-kense-topbar>
+    <div class="inner topbar-inner">
+      <div class="company-brand-group topbar-left">
+        <button type="button" class="mobile-nav-btn" id="k-mobile-nav" aria-label="Toggle navigation" aria-expanded="false">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/></svg>
+        </button>
+        <!--KUI_BRAND_LOCKUP-->
+      </div>
+
+      <!--KUI_TOPNAV-->
+
+      <!--KUI_ACTIONS-->
+    </div>
+  </header>
+
+  <!--KUI_LANDING-->
+
+  <div class="docs-frame">
+    <div class="aside-backdrop" id="k-aside-backdrop"></div>
+    <aside class="aside" aria-label="Documentation navigation">
+      <button type="button" class="search-trigger" id="k-search-open" aria-label="Search documentation">
+        <span class="search-trigger-left">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
+          <span data-en="Search" data-zh="搜索">Search</span>
+        </span>
+        <kbd>⌘K</kbd>
+      </button>
+      <div class="scroll">
+        <!--KUI_SIDEBAR-->
+      </div>
+    </aside>
+
+    <main class="docs-main">
+      <div class="docs-pad">
+        <article class="doc">
+          <!--KUI_HERO-->
+          <!--KUI_DOC_HEAD-->
+          <!--KUI_SPEC_OPEN-->
+          $if(toc)$
+          <details class="toc-drawer">
+            <summary>
+              <span data-en="On this page" data-zh="本页目录">On this page</span>
+              <svg class="toc-drawer-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>
+            </summary>
+            <div class="toc-drawer-body">
+              $table-of-contents$
+            </div>
+          </details>
+          $endif$
+          <div class="doc-body<!--KUI_BODY_CLASS-->">
+            $body$
+          </div>
+          <!--KUI_SPEC_CLOSE-->
+          <!--KUI_PAGER-->
+          <!--KUI_FOOTER-->
+        </article>
+      </div>
+    </main>
+
+    $if(toc)$
+    <aside class="doc-outline" aria-label="On this page">
+      <div class="doc-outline-inner">
+        <p class="doc-outline-title" data-en="On this page" data-zh="本页目录">On this page</p>
+        <div class="doc-outline-body">
+          $table-of-contents$
+        </div>
+      </div>
+    </aside>
+    $endif$
+  </div>
+</div>
+
+<!--KUI_BTT_FAB-->
+
+<!-- Command Palette Search Modal -->
+<div class="kui-cmdk-backdrop" id="k-cmdk-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="kui-cmdk">
+    <div class="kui-cmdk-head">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
+      <input type="text" id="k-cmdk-input" class="kui-cmdk-input" placeholder="Search kfik docs, protocols, ACL/JSON, AI/MaaS, formal proofs..." data-en-placeholder="Search kfik docs, protocols, ACL/JSON, AI/MaaS, formal proofs..." data-zh-placeholder="搜索 kfik 文档、协议、ACL/JSON 配置、AI/MaaS 与形式化验证..." autocomplete="off">
+      <kbd class="kui-cmdk-esc" id="k-cmdk-close">ESC</kbd>
+    </div>
+    <div class="kui-cmdk-results" id="k-cmdk-results"></div>
+    <div class="kui-cmdk-foot">
+      <span data-en="↑↓ navigate · Enter open · Esc close" data-zh="↑↓ 选择 · Enter 打开 · Esc 关闭">↑↓ navigate · Enter open · Esc close</span>
+      <span id="k-cmdk-count"></span>
+    </div>
+  </div>
+</div>
+
+<!-- Diagram Lightbox Modal -->
+<div class="kui-lightbox" id="k-lightbox" role="dialog" aria-modal="true" aria-label="Diagram viewer">
+  <div class="kui-lightbox-card">
+    <div class="kui-lightbox-head">
+      <span class="kui-lightbox-title" id="k-lightbox-title">kfik Architecture Diagram</span>
+      <div style="display:flex;gap:0.4rem;align-items:center;">
+        <a class="stage-chip" id="k-lightbox-open" href="#" target="_blank" rel="noopener" data-en="Open SVG" data-zh="打开 SVG">Open SVG</a>
+        <button type="button" class="stage-chip" id="k-lightbox-close" data-en="Close" data-zh="关闭">Close</button>
+      </div>
+    </div>
+    <div class="kui-lightbox-body">
+      <img id="k-lightbox-img" src="" alt="">
+    </div>
+  </div>
+</div>
+
+<script>var root = '$root$', searchFile = '$searchfile$';</script>
+<script src="$root$site.js?v=$sitever$"></script>
+<script src="$root$search.js?v=$searchver$"></script>
+<!--KUI_EXTRA_SCRIPTS-->
+</body>
+</html>
