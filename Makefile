@@ -1,4 +1,4 @@
-K ?= $(or $(wildcard $(abspath .tools/klang-0.6.0/build/k)),$(wildcard $(abspath ../klang/build/k)),k)
+K ?= k
 
 .PHONY: formal all build build-release build-native check test e2e e2e-native bench clean
 

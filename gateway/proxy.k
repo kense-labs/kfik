@@ -3396,8 +3396,9 @@ fn edge_local_step_conn_cfg(
     } else if probing {
         1
     } else if use_h2 {
+        var grpc_origin_decoder = HpackDynTable { .. };
         h2_serve_with_scratch(t, init_buf, true, cfg, balancer, mw_state, pa, spool, worker_stats, up_pool, ep_scratch,
-            h2_decoder, edge_request, http1_response, null, h2_resume, h2_park, conn.client_ip,
+            h2_decoder, grpc_origin_decoder, edge_request, http1_response, null, h2_resume, h2_park, conn.client_ip,
             init.inbox.reader, other_conns, conn.cancel, init.shared_stats)
     } else {
         relay_used = true;
