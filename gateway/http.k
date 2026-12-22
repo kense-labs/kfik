@@ -925,8 +925,9 @@ fn read_http_response_head(upstream: Transport, raw: u8[>..]&, resp: HttpMessage
         if deadline_ns > 0 && clock_ns() >= deadline_ns { return -4; }
         let head = take_http_response_head(raw, resp);
         if head != 0 { return head; }
-        let n = if h2_conn && deadline_ns > 0 { relay_upstream_read(upstream, client, raw, 8192, deadline_ns, h2_conn) }
-            else { upstream_read_until(upstream, raw, 8192, deadline_ns) };
+        let chunk: i64 = if raw.len == 0 { 32768 } else { 8192 };
+        let n = if h2_conn && deadline_ns > 0 { relay_upstream_read(upstream, client, raw, chunk, deadline_ns, h2_conn) }
+            else { upstream_read_until(upstream, raw, chunk, deadline_ns) };
         if n <= 0 { return if n == -4 { -4 } else { -1 }; }
     }
 }

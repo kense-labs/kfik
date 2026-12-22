@@ -266,7 +266,42 @@ fn test_sticky_cookie_and_upstream_keepalive() {
     assert(accept_cnt == 1);
 }
 
+fn test_idle_origin_expiry() {
+    let listener = net::listen_tcp("127.0.0.1", 0);
+    assert(listener > 0);
+    defer net::close(listener);
+    let cache = kgateway::upstream_cache_new(4);
+    assert(cache != 0);
+    defer kgateway::upstream_cache_free(cache);
+    var pool = kgateway::UpstreamPool { shared: cache, revision: 1, .. };
+    defer kgateway::upstream_pool_close_local(pool);
+    var peers: i64[18] = [0; 18];
+    // Fill all 16 local slots, then put two more sockets in the shared cache.
+    for i in 18 {
+        let fd = net::connect_tcp("127.0.0.1", net::local_port(listener), 2000);
+        assert(fd > 0);
+        peers[i] = net::accept(listener, 2000);
+        assert(peers[i] > 0);
+        let used: i64 = if i % 2 == 0 { 1000 } else { 1001 };
+        kgateway::upstream_pool_put(pool, 0, 1, kgateway::Transport { net_fd: fd, .. }, 0, used);
+    }
+    kgateway::upstream_pool_expire(pool, 30001001);
+    assert(pool.count == 8);
+    for i in 18 {
+        if i % 2 == 0 { assert(net::poll_read(peers[i], 1000) != 0); }
+        assert(kgateway::socket_peer_closed(peers[i]) == (i % 2 == 0));
+    }
+    kgateway::upstream_pool_expire(pool, 30001002);
+    assert(pool.count == 0);
+    for i in 18 {
+        assert(net::poll_read(peers[i], 1000) != 0);
+        assert(kgateway::socket_peer_closed(peers[i]));
+        net::close(peers[i]);
+    }
+}
+
 fn main() {
+    test_idle_origin_expiry();
     test_static_hosting();
     test_openai_inference_and_token_ingest();
     test_sticky_cookie_and_upstream_keepalive();

@@ -223,6 +223,7 @@ uint8_t kgw_upstream_cache_take(uint64_t cache, int64_t revision, int64_t servic
                                 int64_t *socket, uint64_t *ssl, uint64_t *ctx);
 void kgw_upstream_cache_put(uint64_t cache, int64_t revision, int64_t service, uint64_t url_hash,
                             int64_t socket, uint64_t ssl, uint64_t ctx, int64_t now);
+void kgw_upstream_cache_remove_before(uint64_t cache, int64_t cutoff_us);
 void kgw_upstream_cache_purge(uint64_t cache, int64_t revision);
 void kgw_upstream_cache_free(uint64_t cache);
 

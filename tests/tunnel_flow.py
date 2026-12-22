@@ -48,6 +48,30 @@ def verify(src, dst, body):
     assert src.recv(1) == b""
 
 
+def idle_epoll_workers(pid):
+    result = {}
+    for task in (Path("/proc") / str(pid) / "task").iterdir():
+        if "epoll" in (task / "wchan").read_text():
+            line, = (line for line in (task / "status").read_text().splitlines()
+                     if line.startswith("voluntary_ctxt_switches:"))
+            result[task.name] = int(line.split()[1])
+    return result
+
+
+def verify_idle(pid):
+    # No connections yet. The tunnel inbox has a wakeup fd for new work.
+    time.sleep(1)
+    before = idle_epoll_workers(pid)
+    start = time.monotonic()
+    time.sleep(3)
+    after = idle_epoll_workers(pid)
+    elapsed = time.monotonic() - start
+    rates = [(after[t] - before[t]) / elapsed for t in after.keys() & before.keys()]
+    if not rates or max(rates) >= 3:
+        raise RuntimeError(f"idle epoll worker wakeups/s {sorted(rates)}")
+    print("idle epoll worker peak wakeups/s", max(rates))
+
+
 def main(binary):
     with tempfile.TemporaryDirectory() as work, socket.socket() as server:
         server.bind(("127.0.0.1", 0))
@@ -62,6 +86,8 @@ services "echo" {{ load_balancer {{ servers = [{{ url = "tcp://127.0.0.1:{server
 """)
         process = subprocess.Popen([binary, "--config", str(config)], cwd=work)
         try:
+            verify_idle(process.pid)
+
             def connect():
                 try:
                     return socket.create_connection(("127.0.0.1", port), timeout=10)

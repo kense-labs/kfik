@@ -346,13 +346,16 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
                 }
             }
         }
+        // Handoff and shutdown both signal inbox.reader. Only live sockets
+        // need the short cancellation and deadline sweep.
+        let active_socks = sockets.len - free_slots.len;
+        let wait_ms: i32 = if closed || incoming { 0 } else if active_socks == 0 { EDGE_EMPTY_WAIT_MS } else { 50 };
         if ep > 0 {
-            let active_socks = sockets.len - free_slots.len;
             let spin: i32 = if closed || incoming { 0 }
                 else if ws_count > 0 { if prev_active_ev { -10 } else { 0 } }
                 else if !had_batch { 0 }
                 else if active_socks > 48 { 8 } else { 24 };
-            let nev = epoll_wait_fast(ep, ev_data, ev_events, if closed || incoming { 0 } else { 50 }, spin);
+            let nev = epoll_wait_fast(ep, ev_data, ev_events, wait_ms, spin);
             prev_active_ev = nev > 0;
             had_batch = false;
             clock_tick++;
@@ -538,7 +541,7 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
         }
         ready.clear();
         ready.resize(handles.len, 0);
-        let polled = socket_poll_wait(handles, interests, ready, if closed || incoming { 0 } else { 50 });
+        let polled = socket_poll_wait(handles, interests, ready, wait_ms);
         incoming = incoming || ready[0] != 0;
         now = clock_ns();
         var wi: i64 = 1;

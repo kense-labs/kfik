@@ -1596,6 +1596,17 @@ void kgw_upstream_cache_put(uint64_t handle, int64_t revision, int64_t service, 
     pthread_mutex_unlock(&cache->lock);
 }
 
+void kgw_upstream_cache_remove_before(uint64_t handle, int64_t cutoff_us) {
+    struct kgw_upstream_cache *cache = (void *)(uintptr_t)handle;
+    pthread_mutex_lock(&cache->lock);
+    for (int i = cache->count - 1; i >= 0; --i) {
+        if (cache->entries[i].stored_us < cutoff_us) {
+            kgw_upstream_cache_close(kgw_upstream_cache_remove(cache, i));
+        }
+    }
+    pthread_mutex_unlock(&cache->lock);
+}
+
 void kgw_upstream_cache_purge(uint64_t handle, int64_t revision) {
     struct kgw_upstream_cache *cache = (void *)(uintptr_t)handle;
     pthread_mutex_lock(&cache->lock);
