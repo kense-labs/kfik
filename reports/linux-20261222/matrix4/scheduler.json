@@ -1,0 +1,7542 @@
+{
+  "http1-small": {
+    "kfik": {
+      "trials": [
+        {
+          "elapsedMs": 5077.674145,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 4931.010539,
+          "runnableMs": 3309.0728690000005,
+          "slices": 32744,
+          "busiestThreads": [
+            {
+              "tid": 133466,
+              "runMs": 1242.203735,
+              "runnableMs": 583.095519,
+              "slices": 7370
+            },
+            {
+              "tid": 133464,
+              "runMs": 1214.284422,
+              "runnableMs": 741.697767,
+              "slices": 7504
+            },
+            {
+              "tid": 133465,
+              "runMs": 1189.295678,
+              "runnableMs": 707.363894,
+              "slices": 7391
+            },
+            {
+              "tid": 133463,
+              "runMs": 1186.253113,
+              "runnableMs": 807.284518,
+              "slices": 7498
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                121,
+                0,
+                37,
+                250,
+                0,
+                0,
+                36,
+                0
+              ],
+              "idleFraction": 0.5630630630630631,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                101,
+                0,
+                53,
+                218,
+                0,
+                0,
+                41,
+                0
+              ],
+              "idleFraction": 0.5278450363196125,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                72,
+                0,
+                45,
+                274,
+                0,
+                0,
+                38,
+                0
+              ],
+              "idleFraction": 0.6386946386946387,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                393,
+                0,
+                4,
+                4,
+                0,
+                0,
+                0,
+                0
+              ],
+              "idleFraction": 0.00997506234413965,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5058.554225,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 7835.157067000001,
+          "runnableMs": 2404.514324999999,
+          "slices": 83736,
+          "busiestThreads": [
+            {
+              "tid": 137918,
+              "runMs": 1979.668575,
+              "runnableMs": 471.636997,
+              "slices": 19487
+            },
+            {
+              "tid": 137916,
+              "runMs": 1962.224699,
+              "runnableMs": 542.57966,
+              "slices": 19889
+            },
+            {
+              "tid": 137917,
+              "runMs": 1961.259489,
+              "runnableMs": 535.209478,
+              "slices": 20738
+            },
+            {
+              "tid": 137919,
+              "runMs": 1887.007115,
+              "runnableMs": 699.668404,
+              "slices": 20512
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                118,
+                0,
+                52,
+                278,
+                0,
+                0,
+                50,
+                0
+              ],
+              "idleFraction": 0.5582329317269076,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                130,
+                0,
+                62,
+                256,
+                0,
+                0,
+                47,
+                0
+              ],
+              "idleFraction": 0.5171717171717172,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                143,
+                0,
+                65,
+                260,
+                0,
+                0,
+                34,
+                0
+              ],
+              "idleFraction": 0.5179282868525896,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                189,
+                0,
+                51,
+                225,
+                0,
+                0,
+                35,
+                0
+              ],
+              "idleFraction": 0.45,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5039.432189,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 5547.564685999999,
+          "runnableMs": 1555.423471,
+          "slices": 44981,
+          "busiestThreads": [
+            {
+              "tid": 140060,
+              "runMs": 1398.954966,
+              "runnableMs": 436.48826,
+              "slices": 10739
+            },
+            {
+              "tid": 140059,
+              "runMs": 1383.628942,
+              "runnableMs": 254.919613,
+              "slices": 10000
+            },
+            {
+              "tid": 140058,
+              "runMs": 1365.254251,
+              "runnableMs": 337.648774,
+              "slices": 10558
+            },
+            {
+              "tid": 140061,
+              "runMs": 1340.359012,
+              "runnableMs": 384.276395,
+              "slices": 10634
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                87,
+                0,
+                48,
+                301,
+                0,
+                0,
+                39,
+                0
+              ],
+              "idleFraction": 0.6336842105263157,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                61,
+                0,
+                30,
+                365,
+                0,
+                0,
+                26,
+                0
+              ],
+              "idleFraction": 0.7572614107883817,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                56,
+                0,
+                79,
+                326,
+                0,
+                0,
+                22,
+                0
+              ],
+              "idleFraction": 0.6749482401656315,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                80,
+                0,
+                45,
+                324,
+                0,
+                0,
+                29,
+                0
+              ],
+              "idleFraction": 0.6778242677824268,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 5547.564685999999,
+        "runnableMs": 2404.514324999999,
+        "slices": 44981,
+        "elapsedMs": 5058.554225
+      }
+    },
+    "traefik": {
+      "trials": [
+        {
+          "elapsedMs": 5031.761631,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 2,
+          "cpuMs": 4371.344158,
+          "runnableMs": 5937.044405999999,
+          "slices": 24941,
+          "busiestThreads": [
+            {
+              "tid": 133569,
+              "runMs": 1174.40032,
+              "runnableMs": 1267.58148,
+              "slices": 4156
+            },
+            {
+              "tid": 133566,
+              "runMs": 971.589859,
+              "runnableMs": 1065.649391,
+              "slices": 3634
+            },
+            {
+              "tid": 133563,
+              "runMs": 802.982878,
+              "runnableMs": 920.963639,
+              "slices": 2838
+            },
+            {
+              "tid": 133567,
+              "runMs": 671.409534,
+              "runnableMs": 797.023283,
+              "slices": 2532
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                477,
+                0,
+                12,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "idleFraction": 0.0,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                217,
+                0,
+                32,
+                146,
+                0,
+                0,
+                26,
+                0
+              ],
+              "idleFraction": 0.34679334916864607,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                205,
+                0,
+                36,
+                149,
+                0,
+                0,
+                21,
+                0
+              ],
+              "idleFraction": 0.36253041362530414,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                373,
+                0,
+                25,
+                57,
+                0,
+                0,
+                5,
+                0
+              ],
+              "idleFraction": 0.12391304347826088,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5037.492638,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 10138.284521000001,
+          "runnableMs": 3101.233647,
+          "slices": 28807,
+          "busiestThreads": [
+            {
+              "tid": 137880,
+              "runMs": 2062.812485,
+              "runnableMs": 567.463656,
+              "slices": 5305
+            },
+            {
+              "tid": 137892,
+              "runMs": 1960.217255,
+              "runnableMs": 493.7279,
+              "slices": 4691
+            },
+            {
+              "tid": 137894,
+              "runMs": 1859.87822,
+              "runnableMs": 420.086593,
+              "slices": 4038
+            },
+            {
+              "tid": 137877,
+              "runMs": 1817.134112,
+              "runnableMs": 504.503385,
+              "slices": 4380
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                219,
+                0,
+                38,
+                159,
+                1,
+                0,
+                33,
+                0
+              ],
+              "idleFraction": 0.35333333333333333,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                223,
+                0,
+                29,
+                159,
+                0,
+                0,
+                34,
+                0
+              ],
+              "idleFraction": 0.35730337078651686,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                223,
+                0,
+                31,
+                163,
+                0,
+                0,
+                31,
+                0
+              ],
+              "idleFraction": 0.3638392857142857,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                224,
+                0,
+                32,
+                167,
+                0,
+                0,
+                33,
+                0
+              ],
+              "idleFraction": 0.36622807017543857,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5046.631776,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 11452.773881,
+          "runnableMs": 2893.3199640000003,
+          "slices": 27038,
+          "busiestThreads": [
+            {
+              "tid": 140157,
+              "runMs": 2301.067075,
+              "runnableMs": 525.630014,
+              "slices": 4865
+            },
+            {
+              "tid": 140155,
+              "runMs": 2220.370255,
+              "runnableMs": 529.252603,
+              "slices": 4445
+            },
+            {
+              "tid": 140154,
+              "runMs": 2154.880382,
+              "runnableMs": 501.980759,
+              "slices": 4326
+            },
+            {
+              "tid": 140158,
+              "runMs": 2046.854054,
+              "runnableMs": 448.227159,
+              "slices": 4307
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                219,
+                0,
+                37,
+                161,
+                0,
+                0,
+                37,
+                0
+              ],
+              "idleFraction": 0.35462555066079293,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                207,
+                0,
+                34,
+                181,
+                0,
+                0,
+                29,
+                0
+              ],
+              "idleFraction": 0.401330376940133,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                222,
+                0,
+                35,
+                180,
+                0,
+                0,
+                26,
+                0
+              ],
+              "idleFraction": 0.38876889848812096,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                228,
+                0,
+                32,
+                163,
+                0,
+                0,
+                32,
+                0
+              ],
+              "idleFraction": 0.35824175824175825,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 10138.284521000001,
+        "runnableMs": 3101.233647,
+        "slices": 27038,
+        "elapsedMs": 5037.492638
+      }
+    }
+  },
+  "https-http1": {
+    "kfik": {
+      "trials": [
+        {
+          "elapsedMs": 5127.074185,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 4172.316669999999,
+          "runnableMs": 3367.2504419999996,
+          "slices": 24601,
+          "busiestThreads": [
+            {
+              "tid": 133606,
+              "runMs": 1055.106389,
+              "runnableMs": 674.173422,
+              "slices": 5176
+            },
+            {
+              "tid": 133604,
+              "runMs": 1041.553093,
+              "runnableMs": 767.054546,
+              "slices": 5518
+            },
+            {
+              "tid": 133605,
+              "runMs": 1016.457863,
+              "runnableMs": 811.889078,
+              "slices": 5556
+            },
+            {
+              "tid": 133607,
+              "runMs": 994.405932,
+              "runnableMs": 804.813445,
+              "slices": 5342
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                114,
+                0,
+                48,
+                228,
+                2,
+                0,
+                31,
+                0
+              ],
+              "idleFraction": 0.5390070921985816,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                430,
+                0,
+                24,
+                28,
+                4,
+                0,
+                1,
+                0
+              ],
+              "idleFraction": 0.057494866529774126,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                125,
+                0,
+                43,
+                237,
+                0,
+                0,
+                27,
+                0
+              ],
+              "idleFraction": 0.5486111111111112,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                352,
+                0,
+                19,
+                87,
+                0,
+                0,
+                4,
+                0
+              ],
+              "idleFraction": 0.18831168831168832,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5079.986613,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 8378.190777999998,
+          "runnableMs": 1766.788359,
+          "slices": 58827,
+          "busiestThreads": [
+            {
+              "tid": 135758,
+              "runMs": 2118.862987,
+              "runnableMs": 365.993875,
+              "slices": 13410
+            },
+            {
+              "tid": 135759,
+              "runMs": 2085.494639,
+              "runnableMs": 367.165806,
+              "slices": 13955
+            },
+            {
+              "tid": 135761,
+              "runMs": 2084.763668,
+              "runnableMs": 378.72069,
+              "slices": 13963
+            },
+            {
+              "tid": 135760,
+              "runMs": 2045.064917,
+              "runnableMs": 511.437473,
+              "slices": 14355
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                125,
+                0,
+                50,
+                284,
+                0,
+                0,
+                42,
+                0
+              ],
+              "idleFraction": 0.5668662674650699,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                105,
+                0,
+                39,
+                321,
+                0,
+                0,
+                36,
+                0
+              ],
+              "idleFraction": 0.6407185628742516,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                131,
+                0,
+                51,
+                278,
+                0,
+                0,
+                37,
+                0
+              ],
+              "idleFraction": 0.5593561368209256,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                141,
+                0,
+                51,
+                270,
+                0,
+                0,
+                38,
+                0
+              ],
+              "idleFraction": 0.54,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5070.704317,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 7056.079171,
+          "runnableMs": 1480.813493,
+          "slices": 44016,
+          "busiestThreads": [
+            {
+              "tid": 140197,
+              "runMs": 1791.712697,
+              "runnableMs": 291.083372,
+              "slices": 10245
+            },
+            {
+              "tid": 140194,
+              "runMs": 1748.924546,
+              "runnableMs": 279.773443,
+              "slices": 10182
+            },
+            {
+              "tid": 140195,
+              "runMs": 1739.272794,
+              "runnableMs": 342.170864,
+              "slices": 10303
+            },
+            {
+              "tid": 140196,
+              "runMs": 1719.891574,
+              "runnableMs": 404.242495,
+              "slices": 10211
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                116,
+                0,
+                41,
+                295,
+                0,
+                0,
+                35,
+                0
+              ],
+              "idleFraction": 0.6057494866529775,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                109,
+                0,
+                38,
+                306,
+                0,
+                0,
+                34,
+                0
+              ],
+              "idleFraction": 0.6283367556468172,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                107,
+                0,
+                37,
+                318,
+                0,
+                0,
+                28,
+                0
+              ],
+              "idleFraction": 0.6489795918367347,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                112,
+                0,
+                38,
+                305,
+                0,
+                0,
+                31,
+                0
+              ],
+              "idleFraction": 0.6275720164609053,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 7056.079171,
+        "runnableMs": 1766.788359,
+        "slices": 44016,
+        "elapsedMs": 5079.986613
+      }
+    },
+    "traefik": {
+      "trials": [
+        {
+          "elapsedMs": 5075.205738,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 2,
+          "cpuMs": 6888.374879000001,
+          "runnableMs": 5580.686906,
+          "slices": 25319,
+          "busiestThreads": [
+            {
+              "tid": 133719,
+              "runMs": 1519.423824,
+              "runnableMs": 1067.137545,
+              "slices": 3625
+            },
+            {
+              "tid": 133707,
+              "runMs": 1414.236713,
+              "runnableMs": 999.585313,
+              "slices": 3700
+            },
+            {
+              "tid": 133701,
+              "runMs": 1351.529819,
+              "runnableMs": 819.119353,
+              "slices": 3812
+            },
+            {
+              "tid": 133702,
+              "runMs": 1341.729814,
+              "runnableMs": 906.525013,
+              "slices": 3992
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                176,
+                0,
+                29,
+                190,
+                16,
+                0,
+                32,
+                0
+              ],
+              "idleFraction": 0.4288939051918736,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                232,
+                0,
+                36,
+                155,
+                0,
+                0,
+                26,
+                0
+              ],
+              "idleFraction": 0.34521158129175944,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                196,
+                0,
+                35,
+                160,
+                0,
+                0,
+                22,
+                0
+              ],
+              "idleFraction": 0.387409200968523,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                422,
+                0,
+                27,
+                33,
+                0,
+                0,
+                3,
+                0
+              ],
+              "idleFraction": 0.06804123711340206,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5065.803964,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 8919.635794,
+          "runnableMs": 2663.924696,
+          "slices": 29107,
+          "busiestThreads": [
+            {
+              "tid": 135718,
+              "runMs": 1826.66058,
+              "runnableMs": 432.158652,
+              "slices": 5102
+            },
+            {
+              "tid": 135737,
+              "runMs": 1788.000523,
+              "runnableMs": 458.641815,
+              "slices": 4621
+            },
+            {
+              "tid": 135724,
+              "runMs": 1524.30215,
+              "runnableMs": 454.694888,
+              "slices": 4231
+            },
+            {
+              "tid": 135722,
+              "runMs": 1518.027061,
+              "runnableMs": 427.938666,
+              "slices": 3865
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                181,
+                0,
+                27,
+                216,
+                1,
+                0,
+                23,
+                0
+              ],
+              "idleFraction": 0.48214285714285715,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                182,
+                0,
+                27,
+                218,
+                0,
+                0,
+                23,
+                0
+              ],
+              "idleFraction": 0.48444444444444446,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                179,
+                0,
+                29,
+                208,
+                0,
+                0,
+                22,
+                0
+              ],
+              "idleFraction": 0.4748858447488584,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                177,
+                0,
+                27,
+                220,
+                0,
+                0,
+                19,
+                0
+              ],
+              "idleFraction": 0.4966139954853273,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5088.939222,
+          "commonThreads": 11,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 8207.084394999998,
+          "runnableMs": 2713.494993,
+          "slices": 22097,
+          "busiestThreads": [
+            {
+              "tid": 140293,
+              "runMs": 1787.084194,
+              "runnableMs": 422.577046,
+              "slices": 3616
+            },
+            {
+              "tid": 140308,
+              "runMs": 1662.361242,
+              "runnableMs": 452.268583,
+              "slices": 2783
+            },
+            {
+              "tid": 140291,
+              "runMs": 1415.608681,
+              "runnableMs": 334.260291,
+              "slices": 2968
+            },
+            {
+              "tid": 140295,
+              "runMs": 1272.47249,
+              "runnableMs": 324.170573,
+              "slices": 2882
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                189,
+                0,
+                27,
+                202,
+                1,
+                0,
+                27,
+                0
+              ],
+              "idleFraction": 0.452914798206278,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                191,
+                0,
+                28,
+                215,
+                0,
+                0,
+                22,
+                0
+              ],
+              "idleFraction": 0.47149122807017546,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                183,
+                0,
+                28,
+                214,
+                0,
+                0,
+                22,
+                0
+              ],
+              "idleFraction": 0.47874720357941836,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                186,
+                0,
+                26,
+                227,
+                0,
+                0,
+                22,
+                0
+              ],
+              "idleFraction": 0.4924078091106291,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 8207.084394999998,
+        "runnableMs": 2713.494993,
+        "slices": 25319,
+        "elapsedMs": 5075.205738
+      }
+    }
+  },
+  "https-http2": {
+    "kfik": {
+      "trials": [
+        {
+          "elapsedMs": 5086.48644,
+          "commonThreads": 40,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 3352.0854820000004,
+          "runnableMs": 2467.8115010000006,
+          "slices": 21154,
+          "busiestThreads": [
+            {
+              "tid": 133751,
+              "runMs": 904.251471,
+              "runnableMs": 293.672839,
+              "slices": 4565
+            },
+            {
+              "tid": 133749,
+              "runMs": 808.886452,
+              "runnableMs": 522.316804,
+              "slices": 4445
+            },
+            {
+              "tid": 133748,
+              "runMs": 788.856501,
+              "runnableMs": 595.98709,
+              "slices": 4574
+            },
+            {
+              "tid": 133750,
+              "runMs": 780.354987,
+              "runnableMs": 625.21032,
+              "slices": 4559
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                76,
+                0,
+                27,
+                278,
+                6,
+                0,
+                31,
+                0
+              ],
+              "idleFraction": 0.6650717703349283,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                57,
+                0,
+                34,
+                311,
+                1,
+                0,
+                15,
+                0
+              ],
+              "idleFraction": 0.7440191387559809,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                211,
+                0,
+                44,
+                163,
+                4,
+                0,
+                16,
+                0
+              ],
+              "idleFraction": 0.3721461187214612,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                260,
+                0,
+                30,
+                150,
+                0,
+                0,
+                10,
+                0
+              ],
+              "idleFraction": 0.3333333333333333,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5060.348626,
+          "commonThreads": 43,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 5056.695515,
+          "runnableMs": 1195.8387999999995,
+          "slices": 37694,
+          "busiestThreads": [
+            {
+              "tid": 135897,
+              "runMs": 1269.218332,
+              "runnableMs": 224.504264,
+              "slices": 8790
+            },
+            {
+              "tid": 135898,
+              "runMs": 1263.48778,
+              "runnableMs": 286.417529,
+              "slices": 8701
+            },
+            {
+              "tid": 135896,
+              "runMs": 1240.988934,
+              "runnableMs": 248.44728,
+              "slices": 8559
+            },
+            {
+              "tid": 135895,
+              "runMs": 1240.966579,
+              "runnableMs": 310.056376,
+              "slices": 8569
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                101,
+                0,
+                32,
+                352,
+                0,
+                0,
+                25,
+                0
+              ],
+              "idleFraction": 0.6901960784313725,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                67,
+                0,
+                20,
+                403,
+                0,
+                0,
+                16,
+                0
+              ],
+              "idleFraction": 0.7964426877470355,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                91,
+                0,
+                28,
+                356,
+                0,
+                0,
+                19,
+                0
+              ],
+              "idleFraction": 0.7206477732793523,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                78,
+                0,
+                25,
+                371,
+                0,
+                0,
+                19,
+                0
+              ],
+              "idleFraction": 0.7525354969574036,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5071.770955,
+          "commonThreads": 47,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 6611.835493000002,
+          "runnableMs": 1966.251379,
+          "slices": 49406,
+          "busiestThreads": [
+            {
+              "tid": 138031,
+              "runMs": 1656.843676,
+              "runnableMs": 442.63938,
+              "slices": 11507
+            },
+            {
+              "tid": 138030,
+              "runMs": 1645.508241,
+              "runnableMs": 457.339665,
+              "slices": 11620
+            },
+            {
+              "tid": 138033,
+              "runMs": 1634.483605,
+              "runnableMs": 470.238509,
+              "slices": 11567
+            },
+            {
+              "tid": 138032,
+              "runMs": 1632.275673,
+              "runnableMs": 459.029686,
+              "slices": 11602
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                96,
+                0,
+                31,
+                348,
+                0,
+                0,
+                37,
+                0
+              ],
+              "idleFraction": 0.6796875,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                98,
+                0,
+                34,
+                315,
+                0,
+                0,
+                34,
+                0
+              ],
+              "idleFraction": 0.6548856548856549,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                119,
+                0,
+                43,
+                286,
+                0,
+                0,
+                39,
+                0
+              ],
+              "idleFraction": 0.5872689938398358,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                102,
+                0,
+                33,
+                331,
+                0,
+                0,
+                26,
+                0
+              ],
+              "idleFraction": 0.6727642276422764,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 5056.695515,
+        "runnableMs": 1966.251379,
+        "slices": 37694,
+        "elapsedMs": 5071.770955
+      }
+    },
+    "traefik": {
+      "trials": [
+        {
+          "elapsedMs": 5096.530981,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 5100.331047999999,
+          "runnableMs": 5260.204081999999,
+          "slices": 22093,
+          "busiestThreads": [
+            {
+              "tid": 133806,
+              "runMs": 1071.651483,
+              "runnableMs": 901.98488,
+              "slices": 3062
+            },
+            {
+              "tid": 133805,
+              "runMs": 1014.796787,
+              "runnableMs": 818.70561,
+              "slices": 3083
+            },
+            {
+              "tid": 133807,
+              "runMs": 840.119789,
+              "runnableMs": 792.892368,
+              "slices": 2402
+            },
+            {
+              "tid": 133804,
+              "runMs": 761.895156,
+              "runnableMs": 576.425436,
+              "slices": 2088
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                211,
+                0,
+                23,
+                132,
+                0,
+                0,
+                26,
+                0
+              ],
+              "idleFraction": 0.336734693877551,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                205,
+                0,
+                23,
+                132,
+                0,
+                0,
+                24,
+                0
+              ],
+              "idleFraction": 0.34375,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                307,
+                0,
+                22,
+                97,
+                0,
+                0,
+                12,
+                0
+              ],
+              "idleFraction": 0.22146118721461186,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                451,
+                0,
+                17,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "idleFraction": 0.0,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5056.050539,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 9673.454398,
+          "runnableMs": 3012.8706349999998,
+          "slices": 27724,
+          "busiestThreads": [
+            {
+              "tid": 135856,
+              "runMs": 2194.426817,
+              "runnableMs": 609.891093,
+              "slices": 4527
+            },
+            {
+              "tid": 135873,
+              "runMs": 1901.16759,
+              "runnableMs": 463.867071,
+              "slices": 4196
+            },
+            {
+              "tid": 135860,
+              "runMs": 1704.029584,
+              "runnableMs": 457.258602,
+              "slices": 3782
+            },
+            {
+              "tid": 135858,
+              "runMs": 1662.297575,
+              "runnableMs": 463.42355,
+              "slices": 3900
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                233,
+                0,
+                22,
+                192,
+                0,
+                0,
+                22,
+                0
+              ],
+              "idleFraction": 0.4093816631130064,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                207,
+                0,
+                19,
+                235,
+                0,
+                0,
+                20,
+                0
+              ],
+              "idleFraction": 0.4885654885654886,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                247,
+                0,
+                26,
+                179,
+                0,
+                0,
+                19,
+                0
+              ],
+              "idleFraction": 0.38004246284501064,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                244,
+                0,
+                21,
+                192,
+                0,
+                0,
+                20,
+                0
+              ],
+              "idleFraction": 0.4025157232704403,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5059.862965,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 11874.744997000002,
+          "runnableMs": 3112.863419,
+          "slices": 25836,
+          "busiestThreads": [
+            {
+              "tid": 138094,
+              "runMs": 2369.608491,
+              "runnableMs": 625.561067,
+              "slices": 4743
+            },
+            {
+              "tid": 138100,
+              "runMs": 2358.544046,
+              "runnableMs": 550.198456,
+              "slices": 4669
+            },
+            {
+              "tid": 138113,
+              "runMs": 2229.986828,
+              "runnableMs": 526.878027,
+              "slices": 4222
+            },
+            {
+              "tid": 138096,
+              "runMs": 2138.809614,
+              "runnableMs": 503.432037,
+              "slices": 4175
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                238,
+                0,
+                23,
+                196,
+                0,
+                0,
+                23,
+                0
+              ],
+              "idleFraction": 0.4083333333333333,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                242,
+                0,
+                24,
+                188,
+                0,
+                0,
+                26,
+                0
+              ],
+              "idleFraction": 0.39166666666666666,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                257,
+                0,
+                25,
+                171,
+                0,
+                0,
+                25,
+                0
+              ],
+              "idleFraction": 0.3577405857740586,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                253,
+                0,
+                25,
+                179,
+                0,
+                0,
+                22,
+                0
+              ],
+              "idleFraction": 0.3736951983298539,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 9673.454398,
+        "runnableMs": 3112.863419,
+        "slices": 25836,
+        "elapsedMs": 5059.862965
+      }
+    }
+  },
+  "https-http3": {
+    "kfik": {
+      "trials": [
+        {
+          "elapsedMs": 5025.787697,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 3792.460512999999,
+          "runnableMs": 1358.635144,
+          "slices": 15732,
+          "busiestThreads": [
+            {
+              "tid": 133840,
+              "runMs": 1483.99562,
+              "runnableMs": 286.414392,
+              "slices": 3726
+            },
+            {
+              "tid": 133842,
+              "runMs": 1092.679245,
+              "runnableMs": 422.27825,
+              "slices": 3973
+            },
+            {
+              "tid": 133839,
+              "runMs": 607.715524,
+              "runnableMs": 186.548165,
+              "slices": 3285
+            },
+            {
+              "tid": 133841,
+              "runMs": 589.517007,
+              "runnableMs": 410.071708,
+              "slices": 3624
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                455,
+                0,
+                13,
+                0,
+                0,
+                0,
+                1,
+                0
+              ],
+              "idleFraction": 0.0,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                70,
+                0,
+                20,
+                245,
+                0,
+                0,
+                14,
+                0
+              ],
+              "idleFraction": 0.7020057306590258,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                65,
+                0,
+                19,
+                251,
+                0,
+                0,
+                13,
+                0
+              ],
+              "idleFraction": 0.7212643678160919,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                111,
+                0,
+                35,
+                209,
+                0,
+                0,
+                19,
+                0
+              ],
+              "idleFraction": 0.5588235294117647,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5009.37903,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 7861.334557000001,
+          "runnableMs": 867.38547,
+          "slices": 35233,
+          "busiestThreads": [
+            {
+              "tid": 136016,
+              "runMs": 3037.197536,
+              "runnableMs": 110.50608,
+              "slices": 6337
+            },
+            {
+              "tid": 136013,
+              "runMs": 2005.082226,
+              "runnableMs": 246.187116,
+              "slices": 9083
+            },
+            {
+              "tid": 136014,
+              "runMs": 1607.060562,
+              "runnableMs": 246.624517,
+              "slices": 9501
+            },
+            {
+              "tid": 136015,
+              "runMs": 1197.0766,
+              "runnableMs": 217.339721,
+              "slices": 9153
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                116,
+                0,
+                33,
+                303,
+                0,
+                0,
+                26,
+                0
+              ],
+              "idleFraction": 0.6338912133891214,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                145,
+                0,
+                39,
+                258,
+                0,
+                0,
+                32,
+                0
+              ],
+              "idleFraction": 0.5443037974683544,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                150,
+                0,
+                39,
+                261,
+                0,
+                0,
+                29,
+                0
+              ],
+              "idleFraction": 0.5448851774530271,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                120,
+                0,
+                39,
+                289,
+                0,
+                0,
+                24,
+                0
+              ],
+              "idleFraction": 0.6122881355932204,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5008.112241,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 5952.730237000001,
+          "runnableMs": 753.3298270000001,
+          "slices": 54960,
+          "busiestThreads": [
+            {
+              "tid": 138126,
+              "runMs": 1763.736978,
+              "runnableMs": 223.199648,
+              "slices": 16444
+            },
+            {
+              "tid": 138125,
+              "runMs": 1580.741883,
+              "runnableMs": 192.45425,
+              "slices": 12448
+            },
+            {
+              "tid": 138124,
+              "runMs": 1502.669785,
+              "runnableMs": 158.561718,
+              "slices": 13519
+            },
+            {
+              "tid": 138127,
+              "runMs": 1096.082128,
+              "runnableMs": 152.278048,
+              "slices": 11386
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                119,
+                0,
+                22,
+                320,
+                0,
+                0,
+                61,
+                0
+              ],
+              "idleFraction": 0.6130268199233716,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                111,
+                0,
+                22,
+                336,
+                0,
+                0,
+                43,
+                0
+              ],
+              "idleFraction": 0.65625,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                117,
+                0,
+                26,
+                319,
+                0,
+                0,
+                37,
+                0
+              ],
+              "idleFraction": 0.6392785571142284,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                77,
+                0,
+                17,
+                393,
+                0,
+                0,
+                17,
+                0
+              ],
+              "idleFraction": 0.7797619047619048,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 5952.730237000001,
+        "runnableMs": 867.38547,
+        "slices": 35233,
+        "elapsedMs": 5009.37903
+      }
+    },
+    "traefik": {
+      "trials": [
+        {
+          "elapsedMs": 5024.716619,
+          "commonThreads": 11,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 5031.610122000001,
+          "runnableMs": 6779.5170069999995,
+          "slices": 19741,
+          "busiestThreads": [
+            {
+              "tid": 134002,
+              "runMs": 1058.376349,
+              "runnableMs": 1209.853053,
+              "slices": 2658
+            },
+            {
+              "tid": 133980,
+              "runMs": 1024.846679,
+              "runnableMs": 1203.75989,
+              "slices": 2617
+            },
+            {
+              "tid": 133975,
+              "runMs": 916.362976,
+              "runnableMs": 1296.883392,
+              "slices": 2616
+            },
+            {
+              "tid": 134003,
+              "runMs": 806.908914,
+              "runnableMs": 826.125562,
+              "slices": 2081
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                421,
+                0,
+                16,
+                0,
+                0,
+                0,
+                2,
+                0
+              ],
+              "idleFraction": 0.0,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                220,
+                0,
+                24,
+                103,
+                0,
+                0,
+                17,
+                0
+              ],
+              "idleFraction": 0.28296703296703296,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                227,
+                0,
+                25,
+                94,
+                0,
+                0,
+                20,
+                0
+              ],
+              "idleFraction": 0.2568306010928962,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                416,
+                0,
+                23,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "idleFraction": 0.0,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5010.522145,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 10772.569572,
+          "runnableMs": 4475.443672,
+          "slices": 21965,
+          "busiestThreads": [
+            {
+              "tid": 135988,
+              "runMs": 2049.591972,
+              "runnableMs": 840.198663,
+              "slices": 3706
+            },
+            {
+              "tid": 135961,
+              "runMs": 2047.18065,
+              "runnableMs": 741.393437,
+              "slices": 3352
+            },
+            {
+              "tid": 135962,
+              "runMs": 1810.226406,
+              "runnableMs": 725.437312,
+              "slices": 3172
+            },
+            {
+              "tid": 135963,
+              "runMs": 1639.98813,
+              "runnableMs": 648.866145,
+              "slices": 2760
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                243,
+                0,
+                27,
+                174,
+                0,
+                0,
+                20,
+                0
+              ],
+              "idleFraction": 0.375,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                230,
+                0,
+                20,
+                203,
+                0,
+                0,
+                17,
+                0
+              ],
+              "idleFraction": 0.4319148936170213,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                241,
+                0,
+                26,
+                173,
+                0,
+                0,
+                18,
+                0
+              ],
+              "idleFraction": 0.3777292576419214,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                202,
+                0,
+                20,
+                234,
+                0,
+                0,
+                15,
+                0
+              ],
+              "idleFraction": 0.4968152866242038,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5010.506556,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 7889.205551,
+          "runnableMs": 3762.866849,
+          "slices": 20411,
+          "busiestThreads": [
+            {
+              "tid": 138271,
+              "runMs": 1873.525346,
+              "runnableMs": 725.985634,
+              "slices": 3976
+            },
+            {
+              "tid": 138265,
+              "runMs": 1665.162735,
+              "runnableMs": 735.35917,
+              "slices": 3556
+            },
+            {
+              "tid": 138268,
+              "runMs": 1449.61644,
+              "runnableMs": 681.584318,
+              "slices": 3187
+            },
+            {
+              "tid": 138267,
+              "runMs": 1324.694049,
+              "runnableMs": 554.546359,
+              "slices": 2688
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                185,
+                0,
+                17,
+                234,
+                0,
+                0,
+                21,
+                0
+              ],
+              "idleFraction": 0.5120350109409191,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                213,
+                0,
+                19,
+                210,
+                0,
+                0,
+                14,
+                0
+              ],
+              "idleFraction": 0.4605263157894737,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                205,
+                0,
+                19,
+                207,
+                0,
+                0,
+                16,
+                0
+              ],
+              "idleFraction": 0.46308724832214765,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                191,
+                0,
+                19,
+                226,
+                0,
+                0,
+                15,
+                0
+              ],
+              "idleFraction": 0.5011086474501109,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 7889.205551,
+        "runnableMs": 4475.443672,
+        "slices": 20411,
+        "elapsedMs": 5010.522145
+      }
+    }
+  },
+  "grpc-unary": {
+    "kfik": {
+      "trials": [
+        {
+          "elapsedMs": 5091.298962,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 2254.2343579999997,
+          "runnableMs": 1223.0263399999997,
+          "slices": 14677,
+          "busiestThreads": [
+            {
+              "tid": 134037,
+              "runMs": 592.785219,
+              "runnableMs": 205.439722,
+              "slices": 2983
+            },
+            {
+              "tid": 134040,
+              "runMs": 543.368697,
+              "runnableMs": 241.068215,
+              "slices": 2909
+            },
+            {
+              "tid": 134039,
+              "runMs": 527.374616,
+              "runnableMs": 253.440495,
+              "slices": 3007
+            },
+            {
+              "tid": 134038,
+              "runMs": 520.260413,
+              "runnableMs": 280.52365,
+              "slices": 2852
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                51,
+                0,
+                21,
+                275,
+                0,
+                0,
+                19,
+                0
+              ],
+              "idleFraction": 0.7513661202185792,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                32,
+                0,
+                13,
+                324,
+                0,
+                0,
+                17,
+                0
+              ],
+              "idleFraction": 0.8393782383419689,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                54,
+                0,
+                19,
+                286,
+                0,
+                0,
+                12,
+                0
+              ],
+              "idleFraction": 0.77088948787062,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                417,
+                0,
+                10,
+                0,
+                0,
+                0,
+                1,
+                0
+              ],
+              "idleFraction": 0.0,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5051.310496,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 4653.013782000001,
+          "runnableMs": 303.756202,
+          "slices": 16131,
+          "busiestThreads": [
+            {
+              "tid": 136199,
+              "runMs": 2298.823978,
+              "runnableMs": 43.600545,
+              "slices": 6393
+            },
+            {
+              "tid": 136201,
+              "runMs": 2268.369738,
+              "runnableMs": 65.404447,
+              "slices": 6589
+            },
+            {
+              "tid": 136202,
+              "runMs": 20.586245,
+              "runnableMs": 16.862835,
+              "slices": 48
+            },
+            {
+              "tid": 136200,
+              "runMs": 15.658,
+              "runnableMs": 19.243959,
+              "slices": 63
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                80,
+                0,
+                20,
+                332,
+                0,
+                0,
+                44,
+                0
+              ],
+              "idleFraction": 0.6974789915966386,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                99,
+                0,
+                20,
+                330,
+                0,
+                0,
+                25,
+                0
+              ],
+              "idleFraction": 0.6962025316455697,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                105,
+                0,
+                26,
+                313,
+                0,
+                0,
+                20,
+                0
+              ],
+              "idleFraction": 0.6745689655172413,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                57,
+                0,
+                13,
+                377,
+                0,
+                0,
+                9,
+                0
+              ],
+              "idleFraction": 0.8267543859649122,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5055.469832,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 4299.877150000001,
+          "runnableMs": 1061.8767840000003,
+          "slices": 49055,
+          "busiestThreads": [
+            {
+              "tid": 138327,
+              "runMs": 1087.497594,
+              "runnableMs": 200.041086,
+              "slices": 11475
+            },
+            {
+              "tid": 138326,
+              "runMs": 1072.110853,
+              "runnableMs": 218.920801,
+              "slices": 11684
+            },
+            {
+              "tid": 138325,
+              "runMs": 1056.824755,
+              "runnableMs": 273.424508,
+              "slices": 11435
+            },
+            {
+              "tid": 138324,
+              "runMs": 1036.97527,
+              "runnableMs": 250.470042,
+              "slices": 11399
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                77,
+                0,
+                21,
+                355,
+                1,
+                0,
+                42,
+                0
+              ],
+              "idleFraction": 0.7157258064516129,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                58,
+                0,
+                19,
+                390,
+                0,
+                0,
+                23,
+                0
+              ],
+              "idleFraction": 0.7959183673469388,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                72,
+                0,
+                24,
+                371,
+                0,
+                0,
+                20,
+                0
+              ],
+              "idleFraction": 0.7618069815195072,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                80,
+                0,
+                27,
+                342,
+                0,
+                0,
+                18,
+                0
+              ],
+              "idleFraction": 0.7323340471092077,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 4299.877150000001,
+        "runnableMs": 1061.8767840000003,
+        "slices": 16131,
+        "elapsedMs": 5055.469832
+      }
+    },
+    "traefik": {
+      "trials": [
+        {
+          "elapsedMs": 5069.692262,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 4703.63998,
+          "runnableMs": 3748.035796,
+          "slices": 18199,
+          "busiestThreads": [
+            {
+              "tid": 134092,
+              "runMs": 1109.705842,
+              "runnableMs": 767.588289,
+              "slices": 3363
+            },
+            {
+              "tid": 134090,
+              "runMs": 960.455214,
+              "runnableMs": 754.708078,
+              "slices": 2982
+            },
+            {
+              "tid": 134089,
+              "runMs": 879.837673,
+              "runnableMs": 547.324952,
+              "slices": 2332
+            },
+            {
+              "tid": 134087,
+              "runMs": 818.188547,
+              "runnableMs": 627.869436,
+              "slices": 2499
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                125,
+                0,
+                17,
+                187,
+                0,
+                0,
+                15,
+                0
+              ],
+              "idleFraction": 0.5436046511627907,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                106,
+                0,
+                16,
+                222,
+                0,
+                0,
+                16,
+                0
+              ],
+              "idleFraction": 0.6166666666666667,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                115,
+                0,
+                18,
+                208,
+                0,
+                0,
+                16,
+                0
+              ],
+              "idleFraction": 0.5826330532212886,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                114,
+                0,
+                14,
+                216,
+                0,
+                0,
+                12,
+                0
+              ],
+              "idleFraction": 0.6067415730337079,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5045.818961,
+          "commonThreads": 11,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 7483.391711,
+          "runnableMs": 3362.071064,
+          "slices": 46992,
+          "busiestThreads": [
+            {
+              "tid": 136171,
+              "runMs": 1415.249214,
+              "runnableMs": 499.128968,
+              "slices": 6881
+            },
+            {
+              "tid": 136173,
+              "runMs": 1338.505928,
+              "runnableMs": 520.87458,
+              "slices": 6308
+            },
+            {
+              "tid": 136152,
+              "runMs": 1192.414002,
+              "runnableMs": 471.975175,
+              "slices": 5357
+            },
+            {
+              "tid": 136157,
+              "runMs": 957.259103,
+              "runnableMs": 379.737572,
+              "slices": 4941
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                177,
+                0,
+                19,
+                212,
+                0,
+                0,
+                21,
+                0
+              ],
+              "idleFraction": 0.49417249417249415,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                161,
+                0,
+                17,
+                245,
+                0,
+                0,
+                13,
+                0
+              ],
+              "idleFraction": 0.5619266055045872,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                153,
+                0,
+                18,
+                264,
+                0,
+                0,
+                14,
+                0
+              ],
+              "idleFraction": 0.5879732739420935,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                182,
+                0,
+                20,
+                225,
+                0,
+                0,
+                13,
+                0
+              ],
+              "idleFraction": 0.5113636363636364,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5047.912099,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 7102.743598999999,
+          "runnableMs": 2816.1051500000003,
+          "slices": 40916,
+          "busiestThreads": [
+            {
+              "tid": 138379,
+              "runMs": 1328.81961,
+              "runnableMs": 451.300817,
+              "slices": 5786
+            },
+            {
+              "tid": 138383,
+              "runMs": 1319.253148,
+              "runnableMs": 444.644358,
+              "slices": 5440
+            },
+            {
+              "tid": 138381,
+              "runMs": 1239.243563,
+              "runnableMs": 352.106779,
+              "slices": 4991
+            },
+            {
+              "tid": 138377,
+              "runMs": 1198.544585,
+              "runnableMs": 337.955842,
+              "slices": 5098
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                163,
+                0,
+                16,
+                247,
+                0,
+                0,
+                18,
+                0
+              ],
+              "idleFraction": 0.5563063063063063,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                166,
+                0,
+                20,
+                244,
+                0,
+                0,
+                13,
+                0
+              ],
+              "idleFraction": 0.5507900677200903,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                170,
+                0,
+                16,
+                251,
+                0,
+                0,
+                11,
+                0
+              ],
+              "idleFraction": 0.5602678571428571,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                166,
+                0,
+                19,
+                240,
+                0,
+                0,
+                13,
+                0
+              ],
+              "idleFraction": 0.547945205479452,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 7102.743598999999,
+        "runnableMs": 3362.071064,
+        "slices": 40916,
+        "elapsedMs": 5047.912099
+      }
+    }
+  },
+  "sse-finite": {
+    "kfik": {
+      "trials": [
+        {
+          "elapsedMs": 5076.796336,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 4181.256179000001,
+          "runnableMs": 5636.429448000002,
+          "slices": 25821,
+          "busiestThreads": [
+            {
+              "tid": 134131,
+              "runMs": 1045.304592,
+              "runnableMs": 1051.392695,
+              "slices": 5820
+            },
+            {
+              "tid": 134132,
+              "runMs": 1030.217714,
+              "runnableMs": 993.947568,
+              "slices": 5657
+            },
+            {
+              "tid": 134133,
+              "runMs": 1023.155715,
+              "runnableMs": 1082.827916,
+              "slices": 5754
+            },
+            {
+              "tid": 134134,
+              "runMs": 928.101008,
+              "runnableMs": 1088.197336,
+              "slices": 5790
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                41,
+                0,
+                204,
+                103,
+                0,
+                0,
+                18,
+                0
+              ],
+              "idleFraction": 0.2814207650273224,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                88,
+                0,
+                54,
+                191,
+                0,
+                0,
+                37,
+                0
+              ],
+              "idleFraction": 0.5162162162162162,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                328,
+                0,
+                5,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "idleFraction": 0.0,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                196,
+                0,
+                29,
+                115,
+                0,
+                0,
+                18,
+                0
+              ],
+              "idleFraction": 0.32122905027932963,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5056.007788,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 8924.012028999996,
+          "runnableMs": 2949.9803679999995,
+          "slices": 99481,
+          "busiestThreads": [
+            {
+              "tid": 136285,
+              "runMs": 2274.332878,
+              "runnableMs": 638.667556,
+              "slices": 23960
+            },
+            {
+              "tid": 136284,
+              "runMs": 2231.201202,
+              "runnableMs": 694.959636,
+              "slices": 24470
+            },
+            {
+              "tid": 136283,
+              "runMs": 2193.072965,
+              "runnableMs": 683.88941,
+              "slices": 23972
+            },
+            {
+              "tid": 136286,
+              "runMs": 2178.687925,
+              "runnableMs": 712.358409,
+              "slices": 23986
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                129,
+                0,
+                67,
+                237,
+                0,
+                0,
+                56,
+                0
+              ],
+              "idleFraction": 0.48466257668711654,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                132,
+                0,
+                62,
+                253,
+                0,
+                0,
+                52,
+                0
+              ],
+              "idleFraction": 0.5070140280561122,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                109,
+                0,
+                53,
+                296,
+                0,
+                0,
+                40,
+                0
+              ],
+              "idleFraction": 0.5943775100401606,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                126,
+                0,
+                54,
+                288,
+                0,
+                0,
+                39,
+                0
+              ],
+              "idleFraction": 0.5680473372781065,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5054.152926,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 7881.297557000002,
+          "runnableMs": 2101.684756,
+          "slices": 89493,
+          "busiestThreads": [
+            {
+              "tid": 138418,
+              "runMs": 1966.559359,
+              "runnableMs": 502.407099,
+              "slices": 21548
+            },
+            {
+              "tid": 138420,
+              "runMs": 1961.823426,
+              "runnableMs": 423.51574,
+              "slices": 21754
+            },
+            {
+              "tid": 138419,
+              "runMs": 1953.479452,
+              "runnableMs": 508.237966,
+              "slices": 21586
+            },
+            {
+              "tid": 138417,
+              "runMs": 1953.124309,
+              "runnableMs": 527.719072,
+              "slices": 21525
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                117,
+                0,
+                60,
+                271,
+                0,
+                0,
+                52,
+                0
+              ],
+              "idleFraction": 0.542,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                112,
+                0,
+                55,
+                288,
+                0,
+                0,
+                43,
+                0
+              ],
+              "idleFraction": 0.5783132530120482,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                98,
+                0,
+                44,
+                321,
+                0,
+                0,
+                34,
+                0
+              ],
+              "idleFraction": 0.6458752515090543,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                109,
+                0,
+                54,
+                291,
+                0,
+                0,
+                41,
+                0
+              ],
+              "idleFraction": 0.5878787878787879,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 7881.297557000002,
+        "runnableMs": 2949.9803679999995,
+        "slices": 89493,
+        "elapsedMs": 5056.007788
+      }
+    },
+    "traefik": {
+      "trials": [
+        {
+          "elapsedMs": 5023.8461,
+          "commonThreads": 11,
+          "goneThreads": 0,
+          "newThreads": 2,
+          "cpuMs": 4944.192550000001,
+          "runnableMs": 4356.174542,
+          "slices": 16498,
+          "busiestThreads": [
+            {
+              "tid": 134233,
+              "runMs": 931.867032,
+              "runnableMs": 755.088418,
+              "slices": 1981
+            },
+            {
+              "tid": 134231,
+              "runMs": 853.471278,
+              "runnableMs": 644.335247,
+              "slices": 2373
+            },
+            {
+              "tid": 134245,
+              "runMs": 819.159356,
+              "runnableMs": 587.86856,
+              "slices": 1940
+            },
+            {
+              "tid": 134230,
+              "runMs": 816.09594,
+              "runnableMs": 521.622002,
+              "slices": 1636
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                132,
+                0,
+                26,
+                145,
+                0,
+                0,
+                28,
+                0
+              ],
+              "idleFraction": 0.4380664652567976,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                128,
+                0,
+                27,
+                150,
+                0,
+                0,
+                28,
+                0
+              ],
+              "idleFraction": 0.45045045045045046,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                362,
+                0,
+                10,
+                10,
+                0,
+                0,
+                2,
+                0
+              ],
+              "idleFraction": 0.026041666666666668,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                130,
+                0,
+                26,
+                141,
+                0,
+                0,
+                26,
+                0
+              ],
+              "idleFraction": 0.43653250773993807,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5037.020538,
+          "commonThreads": 11,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 11128.928430999998,
+          "runnableMs": 3216.811623,
+          "slices": 28890,
+          "busiestThreads": [
+            {
+              "tid": 136242,
+              "runMs": 2302.795083,
+              "runnableMs": 492.206825,
+              "slices": 4849
+            },
+            {
+              "tid": 136243,
+              "runMs": 1943.815914,
+              "runnableMs": 473.379812,
+              "slices": 4304
+            },
+            {
+              "tid": 136244,
+              "runMs": 1892.139767,
+              "runnableMs": 506.37704,
+              "slices": 3678
+            },
+            {
+              "tid": 136246,
+              "runMs": 1363.512844,
+              "runnableMs": 369.773762,
+              "slices": 3019
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                219,
+                0,
+                38,
+                164,
+                0,
+                0,
+                32,
+                0
+              ],
+              "idleFraction": 0.3620309050772627,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                218,
+                0,
+                36,
+                163,
+                0,
+                0,
+                32,
+                0
+              ],
+              "idleFraction": 0.36302895322939865,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                195,
+                0,
+                28,
+                208,
+                0,
+                0,
+                27,
+                0
+              ],
+              "idleFraction": 0.45414847161572053,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                220,
+                0,
+                35,
+                167,
+                0,
+                0,
+                32,
+                0
+              ],
+              "idleFraction": 0.36784140969163,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5036.02993,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 11702.764091000001,
+          "runnableMs": 2484.451908,
+          "slices": 28453,
+          "busiestThreads": [
+            {
+              "tid": 138521,
+              "runMs": 2341.065829,
+              "runnableMs": 420.297765,
+              "slices": 4572
+            },
+            {
+              "tid": 138523,
+              "runMs": 2227.601211,
+              "runnableMs": 428.144671,
+              "slices": 4414
+            },
+            {
+              "tid": 138520,
+              "runMs": 2203.830964,
+              "runnableMs": 371.478613,
+              "slices": 4724
+            },
+            {
+              "tid": 138518,
+              "runMs": 1682.881182,
+              "runnableMs": 316.742765,
+              "slices": 3746
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                221,
+                0,
+                40,
+                153,
+                0,
+                0,
+                34,
+                0
+              ],
+              "idleFraction": 0.34151785714285715,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                219,
+                0,
+                38,
+                155,
+                0,
+                0,
+                35,
+                0
+              ],
+              "idleFraction": 0.34675615212527966,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                232,
+                0,
+                32,
+                154,
+                0,
+                0,
+                32,
+                0
+              ],
+              "idleFraction": 0.3422222222222222,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                224,
+                0,
+                39,
+                153,
+                0,
+                0,
+                32,
+                0
+              ],
+              "idleFraction": 0.34151785714285715,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 11128.928430999998,
+        "runnableMs": 3216.811623,
+        "slices": 28453,
+        "elapsedMs": 5036.02993
+      }
+    }
+  },
+  "openai-json": {
+    "kfik": {
+      "trials": [
+        {
+          "elapsedMs": 5036.146881,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 3385.932528,
+          "runnableMs": 2233.9896479999998,
+          "slices": 25910,
+          "busiestThreads": [
+            {
+              "tid": 134272,
+              "runMs": 863.704961,
+              "runnableMs": 405.54316,
+              "slices": 5779
+            },
+            {
+              "tid": 134270,
+              "runMs": 847.122199,
+              "runnableMs": 592.921069,
+              "slices": 5767
+            },
+            {
+              "tid": 134269,
+              "runMs": 816.081185,
+              "runnableMs": 346.198768,
+              "slices": 5659
+            },
+            {
+              "tid": 134271,
+              "runMs": 791.449725,
+              "runnableMs": 561.463104,
+              "slices": 5824
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                66,
+                0,
+                39,
+                245,
+                1,
+                0,
+                26,
+                0
+              ],
+              "idleFraction": 0.649867374005305,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                52,
+                0,
+                29,
+                287,
+                0,
+                0,
+                20,
+                0
+              ],
+              "idleFraction": 0.7396907216494846,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                20,
+                0,
+                184,
+                221,
+                0,
+                0,
+                8,
+                0
+              ],
+              "idleFraction": 0.5103926096997691,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                35,
+                0,
+                18,
+                322,
+                0,
+                0,
+                18,
+                0
+              ],
+              "idleFraction": 0.8193384223918575,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5038.998146,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 6621.455988000001,
+          "runnableMs": 1499.311554,
+          "slices": 55651,
+          "busiestThreads": [
+            {
+              "tid": 136420,
+              "runMs": 1677.701498,
+              "runnableMs": 276.721782,
+              "slices": 13066
+            },
+            {
+              "tid": 136422,
+              "runMs": 1638.051289,
+              "runnableMs": 319.476446,
+              "slices": 13074
+            },
+            {
+              "tid": 136419,
+              "runMs": 1636.763187,
+              "runnableMs": 391.350569,
+              "slices": 13406
+            },
+            {
+              "tid": 136421,
+              "runMs": 1611.161001,
+              "runnableMs": 372.482768,
+              "slices": 13041
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                86,
+                0,
+                82,
+                270,
+                0,
+                0,
+                46,
+                0
+              ],
+              "idleFraction": 0.5578512396694215,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                95,
+                0,
+                45,
+                313,
+                0,
+                0,
+                35,
+                0
+              ],
+              "idleFraction": 0.6413934426229508,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                89,
+                0,
+                45,
+                316,
+                0,
+                0,
+                32,
+                0
+              ],
+              "idleFraction": 0.6556016597510373,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                103,
+                0,
+                46,
+                296,
+                0,
+                0,
+                36,
+                0
+              ],
+              "idleFraction": 0.6153846153846154,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5049.691497,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 7193.542892,
+          "runnableMs": 1879.807132,
+          "slices": 72404,
+          "busiestThreads": [
+            {
+              "tid": 138559,
+              "runMs": 1807.833671,
+              "runnableMs": 352.878657,
+              "slices": 17410
+            },
+            {
+              "tid": 138561,
+              "runMs": 1792.311503,
+              "runnableMs": 443.094875,
+              "slices": 17477
+            },
+            {
+              "tid": 138560,
+              "runMs": 1782.759206,
+              "runnableMs": 440.332055,
+              "slices": 17055
+            },
+            {
+              "tid": 138562,
+              "runMs": 1761.484191,
+              "runnableMs": 509.706192,
+              "slices": 17366
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                102,
+                0,
+                47,
+                312,
+                0,
+                0,
+                41,
+                0
+              ],
+              "idleFraction": 0.6215139442231076,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                103,
+                0,
+                48,
+                305,
+                0,
+                0,
+                35,
+                0
+              ],
+              "idleFraction": 0.6211812627291242,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                117,
+                0,
+                51,
+                292,
+                0,
+                0,
+                38,
+                0
+              ],
+              "idleFraction": 0.5863453815261044,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                95,
+                0,
+                40,
+                326,
+                0,
+                0,
+                29,
+                0
+              ],
+              "idleFraction": 0.6653061224489796,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 6621.455988000001,
+        "runnableMs": 1879.807132,
+        "slices": 55651,
+        "elapsedMs": 5038.998146
+      }
+    },
+    "traefik": {
+      "trials": [
+        {
+          "elapsedMs": 5021.887275,
+          "commonThreads": 11,
+          "goneThreads": 0,
+          "newThreads": 2,
+          "cpuMs": 5404.548322999999,
+          "runnableMs": 5087.0063359999995,
+          "slices": 21717,
+          "busiestThreads": [
+            {
+              "tid": 134386,
+              "runMs": 1101.776688,
+              "runnableMs": 939.919484,
+              "slices": 2896
+            },
+            {
+              "tid": 134385,
+              "runMs": 1013.954902,
+              "runnableMs": 866.689717,
+              "slices": 2911
+            },
+            {
+              "tid": 134367,
+              "runMs": 912.105195,
+              "runnableMs": 686.148379,
+              "slices": 2444
+            },
+            {
+              "tid": 134372,
+              "runMs": 904.866111,
+              "runnableMs": 710.625207,
+              "slices": 2576
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                138,
+                0,
+                24,
+                150,
+                0,
+                0,
+                27,
+                0
+              ],
+              "idleFraction": 0.4424778761061947,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                125,
+                0,
+                28,
+                158,
+                0,
+                0,
+                24,
+                0
+              ],
+              "idleFraction": 0.4716417910447761,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                178,
+                0,
+                32,
+                143,
+                0,
+                0,
+                34,
+                0
+              ],
+              "idleFraction": 0.3695090439276486,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                470,
+                0,
+                4,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "idleFraction": 0.0,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5034.41931,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 7887.497114000001,
+          "runnableMs": 3193.4414859999997,
+          "slices": 28136,
+          "busiestThreads": [
+            {
+              "tid": 136381,
+              "runMs": 1893.203602,
+              "runnableMs": 508.245115,
+              "slices": 4974
+            },
+            {
+              "tid": 136385,
+              "runMs": 1671.809907,
+              "runnableMs": 509.821138,
+              "slices": 4158
+            },
+            {
+              "tid": 136379,
+              "runMs": 1547.883414,
+              "runnableMs": 439.39465,
+              "slices": 3892
+            },
+            {
+              "tid": 136397,
+              "runMs": 1463.545299,
+              "runnableMs": 559.00989,
+              "slices": 3947
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                181,
+                0,
+                32,
+                197,
+                0,
+                0,
+                30,
+                0
+              ],
+              "idleFraction": 0.44772727272727275,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                184,
+                0,
+                32,
+                206,
+                0,
+                0,
+                26,
+                0
+              ],
+              "idleFraction": 0.45982142857142855,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                179,
+                0,
+                29,
+                221,
+                0,
+                0,
+                27,
+                0
+              ],
+              "idleFraction": 0.48464912280701755,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                187,
+                0,
+                28,
+                204,
+                0,
+                0,
+                28,
+                0
+              ],
+              "idleFraction": 0.4563758389261745,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5035.209183,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 9094.90866,
+          "runnableMs": 3213.7023790000003,
+          "slices": 37279,
+          "busiestThreads": [
+            {
+              "tid": 138664,
+              "runMs": 2099.752226,
+              "runnableMs": 598.387596,
+              "slices": 7025
+            },
+            {
+              "tid": 138665,
+              "runMs": 1624.44834,
+              "runnableMs": 511.639141,
+              "slices": 5277
+            },
+            {
+              "tid": 138680,
+              "runMs": 1470.000092,
+              "runnableMs": 407.089618,
+              "slices": 5000
+            },
+            {
+              "tid": 138668,
+              "runMs": 1460.687025,
+              "runnableMs": 409.226959,
+              "slices": 4475
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                193,
+                0,
+                31,
+                196,
+                0,
+                0,
+                33,
+                0
+              ],
+              "idleFraction": 0.4326710816777042,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                202,
+                0,
+                33,
+                188,
+                0,
+                0,
+                28,
+                0
+              ],
+              "idleFraction": 0.41685144124168516,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                201,
+                0,
+                30,
+                184,
+                0,
+                0,
+                27,
+                0
+              ],
+              "idleFraction": 0.416289592760181,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                198,
+                0,
+                33,
+                181,
+                0,
+                0,
+                28,
+                0
+              ],
+              "idleFraction": 0.4113636363636364,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 7887.497114000001,
+        "runnableMs": 3213.7023790000003,
+        "slices": 28136,
+        "elapsedMs": 5034.41931
+      }
+    }
+  },
+  "openai-stream": {
+    "kfik": {
+      "trials": [
+        {
+          "elapsedMs": 5037.598167,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 3230.516952999999,
+          "runnableMs": 1990.5940269999999,
+          "slices": 25469,
+          "busiestThreads": [
+            {
+              "tid": 134409,
+              "runMs": 802.455483,
+              "runnableMs": 356.708045,
+              "slices": 5794
+            },
+            {
+              "tid": 134410,
+              "runMs": 789.290562,
+              "runnableMs": 558.649713,
+              "slices": 5620
+            },
+            {
+              "tid": 134411,
+              "runMs": 785.857093,
+              "runnableMs": 407.00438,
+              "slices": 5657
+            },
+            {
+              "tid": 134408,
+              "runMs": 780.167289,
+              "runnableMs": 407.542567,
+              "slices": 5538
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                66,
+                0,
+                35,
+                245,
+                0,
+                0,
+                31,
+                0
+              ],
+              "idleFraction": 0.649867374005305,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                52,
+                0,
+                29,
+                272,
+                0,
+                0,
+                24,
+                0
+              ],
+              "idleFraction": 0.7214854111405835,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                53,
+                0,
+                30,
+                275,
+                0,
+                0,
+                20,
+                0
+              ],
+              "idleFraction": 0.7275132275132276,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                451,
+                0,
+                2,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "idleFraction": 0.0,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5045.39434,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 6681.518740000001,
+          "runnableMs": 2204.0156790000005,
+          "slices": 68126,
+          "busiestThreads": [
+            {
+              "tid": 136559,
+              "runMs": 1673.939766,
+              "runnableMs": 479.086936,
+              "slices": 16218
+            },
+            {
+              "tid": 136560,
+              "runMs": 1655.939099,
+              "runnableMs": 576.138678,
+              "slices": 16377
+            },
+            {
+              "tid": 136562,
+              "runMs": 1651.182259,
+              "runnableMs": 484.127557,
+              "slices": 16164
+            },
+            {
+              "tid": 136561,
+              "runMs": 1646.944873,
+              "runnableMs": 509.689051,
+              "slices": 16263
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                125,
+                0,
+                52,
+                270,
+                9,
+                0,
+                43,
+                0
+              ],
+              "idleFraction": 0.5410821643286573,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                104,
+                0,
+                51,
+                307,
+                0,
+                0,
+                37,
+                0
+              ],
+              "idleFraction": 0.6152304609218436,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                110,
+                0,
+                55,
+                288,
+                0,
+                0,
+                35,
+                0
+              ],
+              "idleFraction": 0.5901639344262295,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                93,
+                0,
+                43,
+                305,
+                0,
+                0,
+                36,
+                0
+              ],
+              "idleFraction": 0.639412997903564,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5056.237069,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 9282.151335000002,
+          "runnableMs": 2693.2268200000008,
+          "slices": 104068,
+          "busiestThreads": [
+            {
+              "tid": 138707,
+              "runMs": 2339.285326,
+              "runnableMs": 580.635994,
+              "slices": 25499
+            },
+            {
+              "tid": 138705,
+              "runMs": 2331.457912,
+              "runnableMs": 590.841074,
+              "slices": 24891
+            },
+            {
+              "tid": 138706,
+              "runMs": 2326.810844,
+              "runnableMs": 622.507888,
+              "slices": 25302
+            },
+            {
+              "tid": 138708,
+              "runMs": 2240.471738,
+              "runnableMs": 712.633291,
+              "slices": 25244
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                128,
+                0,
+                57,
+                257,
+                0,
+                0,
+                54,
+                0
+              ],
+              "idleFraction": 0.5181451612903226,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                141,
+                0,
+                63,
+                248,
+                0,
+                0,
+                46,
+                0
+              ],
+              "idleFraction": 0.4979919678714859,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                125,
+                0,
+                55,
+                272,
+                0,
+                0,
+                44,
+                0
+              ],
+              "idleFraction": 0.5483870967741935,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                132,
+                0,
+                62,
+                252,
+                0,
+                0,
+                44,
+                0
+              ],
+              "idleFraction": 0.5142857142857142,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 6681.518740000001,
+        "runnableMs": 2204.0156790000005,
+        "slices": 68126,
+        "elapsedMs": 5045.39434
+      }
+    },
+    "traefik": {
+      "trials": [
+        {
+          "elapsedMs": 5049.096868,
+          "commonThreads": 11,
+          "goneThreads": 0,
+          "newThreads": 2,
+          "cpuMs": 4522.152381999999,
+          "runnableMs": 6673.188657,
+          "slices": 18942,
+          "busiestThreads": [
+            {
+              "tid": 134507,
+              "runMs": 857.979798,
+              "runnableMs": 1142.092335,
+              "slices": 2338
+            },
+            {
+              "tid": 134506,
+              "runMs": 845.173932,
+              "runnableMs": 934.247866,
+              "slices": 2240
+            },
+            {
+              "tid": 134511,
+              "runMs": 716.630104,
+              "runnableMs": 916.289979,
+              "slices": 1995
+            },
+            {
+              "tid": 134523,
+              "runMs": 702.022329,
+              "runnableMs": 676.459015,
+              "slices": 2191
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                261,
+                0,
+                19,
+                96,
+                0,
+                0,
+                22,
+                0
+              ],
+              "idleFraction": 0.24120603015075376,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                136,
+                0,
+                69,
+                112,
+                0,
+                0,
+                40,
+                0
+              ],
+              "idleFraction": 0.3137254901960784,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                148,
+                0,
+                31,
+                108,
+                0,
+                0,
+                43,
+                0
+              ],
+              "idleFraction": 0.32727272727272727,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                430,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "idleFraction": 0.0,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5047.366447,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 10537.026807,
+          "runnableMs": 2890.4700119999998,
+          "slices": 23206,
+          "busiestThreads": [
+            {
+              "tid": 136520,
+              "runMs": 2122.34302,
+              "runnableMs": 654.890811,
+              "slices": 4086
+            },
+            {
+              "tid": 136537,
+              "runMs": 2007.790434,
+              "runnableMs": 446.327468,
+              "slices": 3530
+            },
+            {
+              "tid": 136519,
+              "runMs": 1980.742218,
+              "runnableMs": 459.966019,
+              "slices": 3951
+            },
+            {
+              "tid": 136525,
+              "runMs": 1851.264725,
+              "runnableMs": 427.909046,
+              "slices": 3462
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                220,
+                0,
+                38,
+                162,
+                0,
+                0,
+                40,
+                0
+              ],
+              "idleFraction": 0.3521739130434783,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                224,
+                0,
+                42,
+                164,
+                0,
+                0,
+                32,
+                0
+              ],
+              "idleFraction": 0.354978354978355,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                240,
+                0,
+                38,
+                155,
+                0,
+                0,
+                35,
+                0
+              ],
+              "idleFraction": 0.3311965811965812,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                241,
+                0,
+                41,
+                152,
+                0,
+                0,
+                34,
+                0
+              ],
+              "idleFraction": 0.3247863247863248,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5040.620682,
+          "commonThreads": 10,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 12488.924557000002,
+          "runnableMs": 3300.6699269999995,
+          "slices": 30312,
+          "busiestThreads": [
+            {
+              "tid": 138806,
+              "runMs": 2300.531088,
+              "runnableMs": 489.817121,
+              "slices": 4546
+            },
+            {
+              "tid": 138812,
+              "runMs": 2206.94852,
+              "runnableMs": 520.463476,
+              "slices": 4950
+            },
+            {
+              "tid": 138802,
+              "runMs": 2177.293588,
+              "runnableMs": 467.444563,
+              "slices": 4709
+            },
+            {
+              "tid": 138805,
+              "runMs": 2146.667929,
+              "runnableMs": 498.133343,
+              "slices": 4533
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                225,
+                0,
+                41,
+                166,
+                0,
+                0,
+                36,
+                0
+              ],
+              "idleFraction": 0.3547008547008547,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                237,
+                0,
+                41,
+                155,
+                0,
+                0,
+                37,
+                0
+              ],
+              "idleFraction": 0.32978723404255317,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                237,
+                0,
+                41,
+                148,
+                0,
+                0,
+                37,
+                0
+              ],
+              "idleFraction": 0.31965442764578833,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                245,
+                0,
+                43,
+                135,
+                0,
+                0,
+                37,
+                0
+              ],
+              "idleFraction": 0.29347826086956524,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 10537.026807,
+        "runnableMs": 3300.6699269999995,
+        "slices": 23206,
+        "elapsedMs": 5047.366447
+      }
+    }
+  },
+  "websocket64": {
+    "kfik": {
+      "trials": [
+        {
+          "elapsedMs": 5089.81107,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 1736.819404,
+          "runnableMs": 332.97211400000003,
+          "slices": 14231,
+          "busiestThreads": [
+            {
+              "tid": 134549,
+              "runMs": 852.3449,
+              "runnableMs": 68.220131,
+              "slices": 5633
+            },
+            {
+              "tid": 134550,
+              "runMs": 809.549294,
+              "runnableMs": 77.462342,
+              "slices": 5671
+            },
+            {
+              "tid": 134546,
+              "runMs": 17.544731,
+              "runnableMs": 32.14188,
+              "slices": 463
+            },
+            {
+              "tid": 134544,
+              "runMs": 14.692207,
+              "runnableMs": 28.038258,
+              "slices": 461
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                8,
+                0,
+                45,
+                292,
+                0,
+                0,
+                38,
+                0
+              ],
+              "idleFraction": 0.762402088772846,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                8,
+                0,
+                40,
+                290,
+                0,
+                0,
+                35,
+                0
+              ],
+              "idleFraction": 0.7774798927613941,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                471,
+                0,
+                19,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "idleFraction": 0.0,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                481,
+                0,
+                13,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "idleFraction": 0.0,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5083.920227,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 3908.6836690000005,
+          "runnableMs": 223.51017300000004,
+          "slices": 36004,
+          "busiestThreads": [
+            {
+              "tid": 136702,
+              "runMs": 1940.898996,
+              "runnableMs": 76.90488,
+              "slices": 16440
+            },
+            {
+              "tid": 136703,
+              "runMs": 1895.511974,
+              "runnableMs": 55.115246,
+              "slices": 16562
+            },
+            {
+              "tid": 136697,
+              "runMs": 15.814375,
+              "runnableMs": 10.690591,
+              "slices": 485
+            },
+            {
+              "tid": 136699,
+              "runMs": 13.046952,
+              "runnableMs": 15.087051,
+              "slices": 483
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                43,
+                0,
+                57,
+                294,
+                10,
+                0,
+                75,
+                0
+              ],
+              "idleFraction": 0.6137787056367432,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                12,
+                0,
+                58,
+                371,
+                0,
+                0,
+                52,
+                0
+              ],
+              "idleFraction": 0.7525354969574036,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                14,
+                0,
+                63,
+                357,
+                0,
+                0,
+                53,
+                0
+              ],
+              "idleFraction": 0.7330595482546202,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                19,
+                0,
+                48,
+                347,
+                1,
+                0,
+                36,
+                0
+              ],
+              "idleFraction": 0.7694013303769401,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5132.924991,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 7489.295702000002,
+          "runnableMs": 148.610729,
+          "slices": 36237,
+          "busiestThreads": [
+            {
+              "tid": 138844,
+              "runMs": 3727.068181,
+              "runnableMs": 10.497243,
+              "slices": 16282
+            },
+            {
+              "tid": 138843,
+              "runMs": 3710.601837,
+              "runnableMs": 42.948056,
+              "slices": 16854
+            },
+            {
+              "tid": 138841,
+              "runMs": 9.879615,
+              "runnableMs": 13.167751,
+              "slices": 491
+            },
+            {
+              "tid": 138839,
+              "runMs": 9.750868,
+              "runnableMs": 16.100092,
+              "slices": 491
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                14,
+                0,
+                93,
+                298,
+                0,
+                0,
+                88,
+                0
+              ],
+              "idleFraction": 0.6044624746450304,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                20,
+                0,
+                117,
+                248,
+                0,
+                0,
+                105,
+                0
+              ],
+              "idleFraction": 0.5061224489795918,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                17,
+                0,
+                110,
+                225,
+                0,
+                0,
+                111,
+                0
+              ],
+              "idleFraction": 0.48596112311015116,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                11,
+                0,
+                64,
+                375,
+                0,
+                0,
+                57,
+                0
+              ],
+              "idleFraction": 0.7396449704142012,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 3908.6836690000005,
+        "runnableMs": 223.51017300000004,
+        "slices": 36004,
+        "elapsedMs": 5089.81107
+      }
+    },
+    "traefik": {
+      "trials": [
+        {
+          "elapsedMs": 5077.974203,
+          "commonThreads": 13,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 3019.822667,
+          "runnableMs": 5317.85178,
+          "slices": 39213,
+          "busiestThreads": [
+            {
+              "tid": 134715,
+              "runMs": 495.127506,
+              "runnableMs": 694.114494,
+              "slices": 4930
+            },
+            {
+              "tid": 134716,
+              "runMs": 465.005565,
+              "runnableMs": 655.761904,
+              "slices": 4882
+            },
+            {
+              "tid": 134714,
+              "runMs": 449.006364,
+              "runnableMs": 691.890727,
+              "slices": 4652
+            },
+            {
+              "tid": 134734,
+              "runMs": 427.43591,
+              "runnableMs": 659.619425,
+              "slices": 4542
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                37,
+                0,
+                53,
+                259,
+                0,
+                0,
+                45,
+                0
+              ],
+              "idleFraction": 0.6573604060913706,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                40,
+                0,
+                55,
+                269,
+                0,
+                0,
+                39,
+                0
+              ],
+              "idleFraction": 0.6674937965260546,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                300,
+                0,
+                34,
+                94,
+                0,
+                0,
+                13,
+                0
+              ],
+              "idleFraction": 0.21315192743764172,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                475,
+                0,
+                16,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "idleFraction": 0.0,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5127.095567,
+          "commonThreads": 12,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 8993.936236000001,
+          "runnableMs": 6224.762966,
+          "slices": 86026,
+          "busiestThreads": [
+            {
+              "tid": 136659,
+              "runMs": 1406.244148,
+              "runnableMs": 817.186386,
+              "slices": 11146
+            },
+            {
+              "tid": 136658,
+              "runMs": 1381.516416,
+              "runnableMs": 723.199028,
+              "slices": 10945
+            },
+            {
+              "tid": 136662,
+              "runMs": 1355.369416,
+              "runnableMs": 812.908792,
+              "slices": 10987
+            },
+            {
+              "tid": 136660,
+              "runMs": 1229.21096,
+              "runnableMs": 919.92758,
+              "slices": 10263
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                67,
+                0,
+                99,
+                242,
+                0,
+                0,
+                79,
+                0
+              ],
+              "idleFraction": 0.49691991786447637,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                70,
+                0,
+                100,
+                229,
+                0,
+                0,
+                86,
+                0
+              ],
+              "idleFraction": 0.47216494845360824,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                72,
+                0,
+                108,
+                234,
+                0,
+                0,
+                84,
+                0
+              ],
+              "idleFraction": 0.46987951807228917,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                66,
+                0,
+                101,
+                247,
+                0,
+                0,
+                85,
+                0
+              ],
+              "idleFraction": 0.49498997995991983,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5098.620838,
+          "commonThreads": 12,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 8251.61228,
+          "runnableMs": 5378.8079419999995,
+          "slices": 97725,
+          "busiestThreads": [
+            {
+              "tid": 139016,
+              "runMs": 1291.550566,
+              "runnableMs": 652.945493,
+              "slices": 12405
+            },
+            {
+              "tid": 139033,
+              "runMs": 1274.19408,
+              "runnableMs": 706.954574,
+              "slices": 12874
+            },
+            {
+              "tid": 139018,
+              "runMs": 1211.691323,
+              "runnableMs": 623.477461,
+              "slices": 11333
+            },
+            {
+              "tid": 139031,
+              "runMs": 1169.706727,
+              "runnableMs": 693.072742,
+              "slices": 11643
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                64,
+                0,
+                95,
+                265,
+                0,
+                0,
+                74,
+                0
+              ],
+              "idleFraction": 0.5321285140562249,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                63,
+                0,
+                90,
+                256,
+                0,
+                0,
+                73,
+                0
+              ],
+              "idleFraction": 0.5311203319502075,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                55,
+                0,
+                76,
+                268,
+                0,
+                0,
+                62,
+                0
+              ],
+              "idleFraction": 0.5813449023861171,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                60,
+                0,
+                87,
+                279,
+                0,
+                0,
+                67,
+                0
+              ],
+              "idleFraction": 0.565922920892495,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 8251.61228,
+        "runnableMs": 5378.8079419999995,
+        "slices": 86026,
+        "elapsedMs": 5098.620838
+      }
+    }
+  },
+  "udp64": {
+    "kfik": {
+      "trials": [
+        {
+          "elapsedMs": 5070.185611,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 2717.5819929999993,
+          "runnableMs": 215.77091500000003,
+          "slices": 11407,
+          "busiestThreads": [
+            {
+              "tid": 134748,
+              "runMs": 2661.609259,
+              "runnableMs": 33.588205,
+              "slices": 8892
+            },
+            {
+              "tid": 134744,
+              "runMs": 16.453118,
+              "runnableMs": 26.361595,
+              "slices": 481
+            },
+            {
+              "tid": 134747,
+              "runMs": 9.688913,
+              "runnableMs": 23.116087,
+              "slices": 452
+            },
+            {
+              "tid": 134745,
+              "runMs": 9.352296,
+              "runnableMs": 25.594537,
+              "slices": 452
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                65,
+                0,
+                52,
+                337,
+                0,
+                0,
+                34,
+                0
+              ],
+              "idleFraction": 0.6905737704918032,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                19,
+                0,
+                166,
+                243,
+                0,
+                0,
+                52,
+                0
+              ],
+              "idleFraction": 0.50625,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                4,
+                0,
+                17,
+                380,
+                0,
+                0,
+                17,
+                0
+              ],
+              "idleFraction": 0.9090909090909091,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                339,
+                0,
+                24,
+                123,
+                7,
+                0,
+                0,
+                0
+              ],
+              "idleFraction": 0.24949290060851928,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5101.518069,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 3601.65708,
+          "runnableMs": 154.981758,
+          "slices": 11898,
+          "busiestThreads": [
+            {
+              "tid": 136907,
+              "runMs": 3536.614579,
+              "runnableMs": 47.305462,
+              "slices": 9361
+            },
+            {
+              "tid": 136905,
+              "runMs": 15.262381,
+              "runnableMs": 12.104956,
+              "slices": 468
+            },
+            {
+              "tid": 136903,
+              "runMs": 13.940499,
+              "runnableMs": 17.616168,
+              "slices": 460
+            },
+            {
+              "tid": 136906,
+              "runMs": 12.969006,
+              "runnableMs": 16.671877,
+              "slices": 458
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                68,
+                0,
+                113,
+                239,
+                6,
+                0,
+                66,
+                0
+              ],
+              "idleFraction": 0.48577235772357724,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                17,
+                0,
+                71,
+                331,
+                2,
+                0,
+                53,
+                0
+              ],
+              "idleFraction": 0.6983122362869199,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                12,
+                0,
+                38,
+                304,
+                0,
+                0,
+                24,
+                0
+              ],
+              "idleFraction": 0.8042328042328042,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                17,
+                0,
+                26,
+                344,
+                1,
+                0,
+                11,
+                0
+              ],
+              "idleFraction": 0.8621553884711779,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5091.733165,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 3962.975715,
+          "runnableMs": 107.49540100000003,
+          "slices": 11233,
+          "busiestThreads": [
+            {
+              "tid": 139051,
+              "runMs": 3906.000684,
+              "runnableMs": 23.630125,
+              "slices": 8649
+            },
+            {
+              "tid": 139047,
+              "runMs": 14.266045,
+              "runnableMs": 18.576361,
+              "slices": 483
+            },
+            {
+              "tid": 139048,
+              "runMs": 11.784784,
+              "runnableMs": 10.098211,
+              "slices": 476
+            },
+            {
+              "tid": 139050,
+              "runMs": 11.592629,
+              "runnableMs": 15.94717,
+              "slices": 473
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                6,
+                0,
+                17,
+                363,
+                0,
+                0,
+                56,
+                0
+              ],
+              "idleFraction": 0.8212669683257918,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                23,
+                0,
+                128,
+                254,
+                0,
+                0,
+                67,
+                0
+              ],
+              "idleFraction": 0.538135593220339,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                6,
+                0,
+                35,
+                440,
+                0,
+                0,
+                17,
+                0
+              ],
+              "idleFraction": 0.8835341365461847,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                10,
+                0,
+                64,
+                371,
+                0,
+                0,
+                25,
+                0
+              ],
+              "idleFraction": 0.7893617021276595,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 3601.65708,
+        "runnableMs": 154.981758,
+        "slices": 11407,
+        "elapsedMs": 5091.733165
+      }
+    },
+    "traefik": {
+      "trials": [
+        {
+          "elapsedMs": 5068.80416,
+          "commonThreads": 11,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 5364.228652000001,
+          "runnableMs": 7303.287489999999,
+          "slices": 79479,
+          "busiestThreads": [
+            {
+              "tid": 134789,
+              "runMs": 836.069893,
+              "runnableMs": 907.224451,
+              "slices": 10330
+            },
+            {
+              "tid": 134792,
+              "runMs": 792.460803,
+              "runnableMs": 1067.793724,
+              "slices": 10895
+            },
+            {
+              "tid": 134790,
+              "runMs": 792.04872,
+              "runnableMs": 988.50528,
+              "slices": 11182
+            },
+            {
+              "tid": 134793,
+              "runMs": 768.052532,
+              "runnableMs": 928.259639,
+              "slices": 9795
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                99,
+                0,
+                81,
+                235,
+                0,
+                0,
+                43,
+                0
+              ],
+              "idleFraction": 0.5131004366812227,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                81,
+                0,
+                42,
+                219,
+                0,
+                0,
+                20,
+                0
+              ],
+              "idleFraction": 0.6049723756906077,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                97,
+                0,
+                70,
+                218,
+                0,
+                0,
+                39,
+                0
+              ],
+              "idleFraction": 0.5141509433962265,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                438,
+                0,
+                23,
+                39,
+                0,
+                0,
+                3,
+                0
+              ],
+              "idleFraction": 0.0775347912524851,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5093.660269,
+          "commonThreads": 11,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 6754.947904,
+          "runnableMs": 6082.97107,
+          "slices": 84132,
+          "busiestThreads": [
+            {
+              "tid": 136866,
+              "runMs": 1178.257001,
+              "runnableMs": 900.812073,
+              "slices": 12765
+            },
+            {
+              "tid": 136870,
+              "runMs": 1023.914095,
+              "runnableMs": 874.664413,
+              "slices": 11434
+            },
+            {
+              "tid": 136887,
+              "runMs": 1015.967988,
+              "runnableMs": 824.396113,
+              "slices": 10550
+            },
+            {
+              "tid": 136868,
+              "runMs": 946.886092,
+              "runnableMs": 761.739667,
+              "slices": 11088
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                82,
+                0,
+                61,
+                270,
+                0,
+                0,
+                35,
+                0
+              ],
+              "idleFraction": 0.6026785714285714,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                100,
+                0,
+                72,
+                232,
+                0,
+                0,
+                37,
+                0
+              ],
+              "idleFraction": 0.5260770975056689,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                79,
+                0,
+                52,
+                272,
+                0,
+                0,
+                33,
+                0
+              ],
+              "idleFraction": 0.6238532110091743,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                82,
+                0,
+                56,
+                258,
+                0,
+                0,
+                30,
+                0
+              ],
+              "idleFraction": 0.6056338028169014,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5111.47102,
+          "commonThreads": 12,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 8713.471484999998,
+          "runnableMs": 6316.956494,
+          "slices": 69098,
+          "busiestThreads": [
+            {
+              "tid": 139089,
+              "runMs": 1415.493395,
+              "runnableMs": 920.735322,
+              "slices": 10867
+            },
+            {
+              "tid": 139105,
+              "runMs": 1359.247973,
+              "runnableMs": 1036.906504,
+              "slices": 10382
+            },
+            {
+              "tid": 139108,
+              "runMs": 1348.675143,
+              "runnableMs": 863.192691,
+              "slices": 9343
+            },
+            {
+              "tid": 139107,
+              "runMs": 1299.793106,
+              "runnableMs": 955.533606,
+              "slices": 10271
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                101,
+                0,
+                71,
+                242,
+                0,
+                0,
+                46,
+                0
+              ],
+              "idleFraction": 0.5260869565217391,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                108,
+                0,
+                78,
+                213,
+                0,
+                0,
+                42,
+                0
+              ],
+              "idleFraction": 0.48299319727891155,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                101,
+                0,
+                79,
+                234,
+                0,
+                0,
+                41,
+                0
+              ],
+              "idleFraction": 0.5142857142857142,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                85,
+                0,
+                68,
+                260,
+                0,
+                0,
+                40,
+                0
+              ],
+              "idleFraction": 0.5739514348785872,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 6754.947904,
+        "runnableMs": 6316.956494,
+        "slices": 79479,
+        "elapsedMs": 5093.660269
+      }
+    }
+  },
+  "tcp64": {
+    "kfik": {
+      "trials": [
+        {
+          "elapsedMs": 5092.141769,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 4229.836775,
+          "runnableMs": 221.152782,
+          "slices": 31343,
+          "busiestThreads": [
+            {
+              "tid": 134825,
+              "runMs": 2078.165396,
+              "runnableMs": 27.184245,
+              "slices": 14141
+            },
+            {
+              "tid": 134824,
+              "runMs": 2076.533028,
+              "runnableMs": 86.540387,
+              "slices": 14202
+            },
+            {
+              "tid": 134819,
+              "runMs": 19.181621,
+              "runnableMs": 13.941718,
+              "slices": 476
+            },
+            {
+              "tid": 134820,
+              "runMs": 15.488788,
+              "runnableMs": 14.668808,
+              "slices": 491
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                11,
+                0,
+                60,
+                301,
+                20,
+                0,
+                84,
+                0
+              ],
+              "idleFraction": 0.6323529411764706,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                14,
+                0,
+                83,
+                334,
+                0,
+                0,
+                69,
+                0
+              ],
+              "idleFraction": 0.668,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                12,
+                0,
+                54,
+                346,
+                0,
+                0,
+                59,
+                0
+              ],
+              "idleFraction": 0.7346072186836518,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                6,
+                0,
+                24,
+                435,
+                0,
+                0,
+                22,
+                0
+              ],
+              "idleFraction": 0.893223819301848,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5123.122932,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 6254.953207000001,
+          "runnableMs": 157.51068300000006,
+          "slices": 35832,
+          "busiestThreads": [
+            {
+              "tid": 136990,
+              "runMs": 3108.935281,
+              "runnableMs": 35.812406,
+              "slices": 16453
+            },
+            {
+              "tid": 136991,
+              "runMs": 3078.895421,
+              "runnableMs": 24.059626,
+              "slices": 16395
+            },
+            {
+              "tid": 136987,
+              "runMs": 14.306472,
+              "runnableMs": 18.088407,
+              "slices": 476
+            },
+            {
+              "tid": 136986,
+              "runMs": 12.790955,
+              "runnableMs": 14.694501,
+              "slices": 486
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                17,
+                0,
+                99,
+                288,
+                0,
+                0,
+                96,
+                0
+              ],
+              "idleFraction": 0.576,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                15,
+                0,
+                78,
+                344,
+                0,
+                0,
+                70,
+                0
+              ],
+              "idleFraction": 0.6785009861932939,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                13,
+                0,
+                60,
+                288,
+                0,
+                0,
+                81,
+                0
+              ],
+              "idleFraction": 0.6515837104072398,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                13,
+                0,
+                80,
+                307,
+                0,
+                0,
+                68,
+                0
+              ],
+              "idleFraction": 0.655982905982906,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5111.733811,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 6653.747473999999,
+          "runnableMs": 129.407953,
+          "slices": 39350,
+          "busiestThreads": [
+            {
+              "tid": 139141,
+              "runMs": 3306.972462,
+              "runnableMs": 22.328568,
+              "slices": 18051
+            },
+            {
+              "tid": 139142,
+              "runMs": 3294.478233,
+              "runnableMs": 31.807188,
+              "slices": 18175
+            },
+            {
+              "tid": 139139,
+              "runMs": 12.061956,
+              "runnableMs": 7.603401,
+              "slices": 476
+            },
+            {
+              "tid": 139137,
+              "runMs": 10.361793,
+              "runnableMs": 14.328628,
+              "slices": 485
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                14,
+                0,
+                62,
+                321,
+                0,
+                0,
+                88,
+                0
+              ],
+              "idleFraction": 0.6618556701030928,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                22,
+                0,
+                124,
+                234,
+                1,
+                0,
+                108,
+                0
+              ],
+              "idleFraction": 0.4785276073619632,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                17,
+                0,
+                105,
+                283,
+                0,
+                0,
+                91,
+                0
+              ],
+              "idleFraction": 0.5705645161290323,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                8,
+                0,
+                45,
+                355,
+                0,
+                0,
+                34,
+                0
+              ],
+              "idleFraction": 0.8031674208144797,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 6254.953207000001,
+        "runnableMs": 157.51068300000006,
+        "slices": 35832,
+        "elapsedMs": 5111.733811
+      }
+    },
+    "traefik": {
+      "trials": [
+        {
+          "elapsedMs": 5074.750259,
+          "commonThreads": 12,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 5891.143858,
+          "runnableMs": 5458.645646,
+          "slices": 69869,
+          "busiestThreads": [
+            {
+              "tid": 135000,
+              "runMs": 895.118583,
+              "runnableMs": 750.273487,
+              "slices": 8931
+            },
+            {
+              "tid": 134993,
+              "runMs": 882.944736,
+              "runnableMs": 735.150186,
+              "slices": 9343
+            },
+            {
+              "tid": 135009,
+              "runMs": 850.794845,
+              "runnableMs": 673.29289,
+              "slices": 8554
+            },
+            {
+              "tid": 134994,
+              "runMs": 782.019025,
+              "runnableMs": 654.778295,
+              "slices": 7839
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                41,
+                0,
+                63,
+                251,
+                21,
+                0,
+                94,
+                0
+              ],
+              "idleFraction": 0.5340425531914894,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                40,
+                0,
+                55,
+                289,
+                1,
+                0,
+                38,
+                0
+              ],
+              "idleFraction": 0.6832151300236406,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                63,
+                0,
+                88,
+                280,
+                1,
+                0,
+                67,
+                0
+              ],
+              "idleFraction": 0.561122244488978,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                45,
+                0,
+                58,
+                302,
+                1,
+                0,
+                44,
+                0
+              ],
+              "idleFraction": 0.6711111111111111,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5100.640487,
+          "commonThreads": 13,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 8444.955627000001,
+          "runnableMs": 6254.845449,
+          "slices": 98416,
+          "busiestThreads": [
+            {
+              "tid": 136958,
+              "runMs": 1211.851981,
+              "runnableMs": 782.218366,
+              "slices": 11932
+            },
+            {
+              "tid": 136953,
+              "runMs": 1187.064962,
+              "runnableMs": 664.106487,
+              "slices": 11183
+            },
+            {
+              "tid": 136969,
+              "runMs": 1164.803926,
+              "runnableMs": 741.476474,
+              "slices": 10935
+            },
+            {
+              "tid": 136975,
+              "runMs": 1120.854233,
+              "runnableMs": 727.90992,
+              "slices": 11099
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                52,
+                0,
+                80,
+                249,
+                0,
+                0,
+                53,
+                0
+              ],
+              "idleFraction": 0.5737327188940092,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                66,
+                0,
+                97,
+                244,
+                0,
+                0,
+                76,
+                0
+              ],
+              "idleFraction": 0.505175983436853,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                69,
+                0,
+                93,
+                259,
+                0,
+                0,
+                80,
+                0
+              ],
+              "idleFraction": 0.5169660678642715,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                54,
+                0,
+                85,
+                294,
+                0,
+                0,
+                59,
+                0
+              ],
+              "idleFraction": 0.5975609756097561,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5131.288958,
+          "commonThreads": 13,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 8804.76245,
+          "runnableMs": 5581.846073,
+          "slices": 97088,
+          "busiestThreads": [
+            {
+              "tid": 139314,
+              "runMs": 1265.839828,
+              "runnableMs": 760.737907,
+              "slices": 11840
+            },
+            {
+              "tid": 139317,
+              "runMs": 1258.01688,
+              "runnableMs": 709.954369,
+              "slices": 11859
+            },
+            {
+              "tid": 139319,
+              "runMs": 1192.893942,
+              "runnableMs": 672.904077,
+              "slices": 11293
+            },
+            {
+              "tid": 139343,
+              "runMs": 1065.907082,
+              "runnableMs": 562.590446,
+              "slices": 9976
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                65,
+                0,
+                92,
+                273,
+                0,
+                0,
+                71,
+                0
+              ],
+              "idleFraction": 0.5449101796407185,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                57,
+                0,
+                79,
+                263,
+                0,
+                0,
+                66,
+                0
+              ],
+              "idleFraction": 0.5655913978494623,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                58,
+                0,
+                83,
+                277,
+                0,
+                0,
+                67,
+                0
+              ],
+              "idleFraction": 0.5711340206185567,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                67,
+                0,
+                98,
+                260,
+                0,
+                0,
+                77,
+                0
+              ],
+              "idleFraction": 0.5179282868525896,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 8444.955627000001,
+        "runnableMs": 5581.846073,
+        "slices": 97088,
+        "elapsedMs": 5100.640487
+      }
+    }
+  },
+  "tcp-large": {
+    "kfik": {
+      "trials": [
+        {
+          "elapsedMs": 5013.450894,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 5693.755047,
+          "runnableMs": 1037.482509,
+          "slices": 49608,
+          "busiestThreads": [
+            {
+              "tid": 135034,
+              "runMs": 1426.915042,
+              "runnableMs": 196.672025,
+              "slices": 11589
+            },
+            {
+              "tid": 135035,
+              "runMs": 1397.604424,
+              "runnableMs": 261.81943,
+              "slices": 11975
+            },
+            {
+              "tid": 135032,
+              "runMs": 1396.757876,
+              "runnableMs": 188.299982,
+              "slices": 11596
+            },
+            {
+              "tid": 135033,
+              "runMs": 1389.958514,
+              "runnableMs": 253.385147,
+              "slices": 11705
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                5,
+                0,
+                113,
+                331,
+                0,
+                0,
+                36,
+                0
+              ],
+              "idleFraction": 0.6824742268041237,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                7,
+                0,
+                99,
+                352,
+                0,
+                0,
+                23,
+                0
+              ],
+              "idleFraction": 0.7318087318087318,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                6,
+                0,
+                118,
+                337,
+                0,
+                0,
+                22,
+                0
+              ],
+              "idleFraction": 0.6977225672877847,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                4,
+                0,
+                137,
+                321,
+                0,
+                0,
+                26,
+                0
+              ],
+              "idleFraction": 0.6577868852459017,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5013.399533,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 7931.466397,
+          "runnableMs": 1703.110088,
+          "slices": 91036,
+          "busiestThreads": [
+            {
+              "tid": 137201,
+              "runMs": 1975.273874,
+              "runnableMs": 365.248,
+              "slices": 22161
+            },
+            {
+              "tid": 137202,
+              "runMs": 1973.622107,
+              "runnableMs": 429.604397,
+              "slices": 22050
+            },
+            {
+              "tid": 137204,
+              "runMs": 1963.821047,
+              "runnableMs": 427.239036,
+              "slices": 21954
+            },
+            {
+              "tid": 137203,
+              "runMs": 1961.046171,
+              "runnableMs": 385.177665,
+              "slices": 22098
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                6,
+                0,
+                176,
+                282,
+                2,
+                0,
+                39,
+                0
+              ],
+              "idleFraction": 0.5584158415841585,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                5,
+                0,
+                175,
+                288,
+                0,
+                0,
+                33,
+                0
+              ],
+              "idleFraction": 0.5748502994011976,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                6,
+                0,
+                168,
+                292,
+                0,
+                0,
+                34,
+                0
+              ],
+              "idleFraction": 0.584,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                6,
+                0,
+                149,
+                306,
+                0,
+                0,
+                35,
+                0
+              ],
+              "idleFraction": 0.6169354838709677,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5015.69802,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 7009.006688,
+          "runnableMs": 1145.0409130000003,
+          "slices": 79719,
+          "busiestThreads": [
+            {
+              "tid": 139361,
+              "runMs": 1747.218032,
+              "runnableMs": 289.403398,
+              "slices": 19152
+            },
+            {
+              "tid": 139363,
+              "runMs": 1743.674996,
+              "runnableMs": 285.856409,
+              "slices": 19331
+            },
+            {
+              "tid": 139364,
+              "runMs": 1733.649513,
+              "runnableMs": 249.46405,
+              "slices": 19222
+            },
+            {
+              "tid": 139362,
+              "runMs": 1728.549041,
+              "runnableMs": 246.139412,
+              "slices": 19250
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                5,
+                0,
+                145,
+                320,
+                0,
+                0,
+                29,
+                0
+              ],
+              "idleFraction": 0.6412825651302605,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                7,
+                0,
+                145,
+                316,
+                0,
+                0,
+                32,
+                0
+              ],
+              "idleFraction": 0.632,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                5,
+                0,
+                140,
+                317,
+                0,
+                0,
+                34,
+                0
+              ],
+              "idleFraction": 0.6391129032258065,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                6,
+                0,
+                134,
+                320,
+                0,
+                0,
+                31,
+                0
+              ],
+              "idleFraction": 0.6517311608961304,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 7009.006688,
+        "runnableMs": 1145.0409130000003,
+        "slices": 79719,
+        "elapsedMs": 5013.450894
+      }
+    },
+    "traefik": {
+      "trials": [
+        {
+          "elapsedMs": 5012.715772,
+          "commonThreads": 11,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 5635.765231,
+          "runnableMs": 4793.9354539999995,
+          "slices": 47155,
+          "busiestThreads": [
+            {
+              "tid": 135090,
+              "runMs": 1167.183711,
+              "runnableMs": 849.727724,
+              "slices": 8038
+            },
+            {
+              "tid": 135106,
+              "runMs": 1147.312875,
+              "runnableMs": 904.952029,
+              "slices": 8463
+            },
+            {
+              "tid": 135088,
+              "runMs": 961.370407,
+              "runnableMs": 689.227999,
+              "slices": 6944
+            },
+            {
+              "tid": 135091,
+              "runMs": 867.38905,
+              "runnableMs": 723.512964,
+              "slices": 6104
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                16,
+                0,
+                118,
+                311,
+                0,
+                0,
+                28,
+                0
+              ],
+              "idleFraction": 0.6575052854122622,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                9,
+                0,
+                73,
+                255,
+                0,
+                0,
+                17,
+                0
+              ],
+              "idleFraction": 0.7203389830508474,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                16,
+                0,
+                120,
+                314,
+                0,
+                0,
+                27,
+                0
+              ],
+              "idleFraction": 0.6582809224318659,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                14,
+                0,
+                111,
+                312,
+                0,
+                0,
+                22,
+                0
+              ],
+              "idleFraction": 0.6797385620915033,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5012.255042,
+          "commonThreads": 11,
+          "goneThreads": 0,
+          "newThreads": 1,
+          "cpuMs": 7089.002131999999,
+          "runnableMs": 6230.390585,
+          "slices": 99007,
+          "busiestThreads": [
+            {
+              "tid": 137163,
+              "runMs": 1248.383054,
+              "runnableMs": 1035.520042,
+              "slices": 15922
+            },
+            {
+              "tid": 137167,
+              "runMs": 1220.836775,
+              "runnableMs": 912.997498,
+              "slices": 14871
+            },
+            {
+              "tid": 137161,
+              "runMs": 1193.592187,
+              "runnableMs": 967.620876,
+              "slices": 14769
+            },
+            {
+              "tid": 137179,
+              "runMs": 1030.301742,
+              "runnableMs": 822.249546,
+              "slices": 12382
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                23,
+                0,
+                156,
+                252,
+                0,
+                0,
+                39,
+                0
+              ],
+              "idleFraction": 0.5361702127659574,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                18,
+                0,
+                142,
+                256,
+                0,
+                0,
+                33,
+                0
+              ],
+              "idleFraction": 0.5701559020044543,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                17,
+                0,
+                121,
+                279,
+                0,
+                0,
+                28,
+                0
+              ],
+              "idleFraction": 0.6269662921348315,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                20,
+                0,
+                129,
+                249,
+                0,
+                0,
+                30,
+                0
+              ],
+              "idleFraction": 0.5817757009345794,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5017.111013,
+          "commonThreads": 12,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 8562.516263,
+          "runnableMs": 7600.11168,
+          "slices": 90975,
+          "busiestThreads": [
+            {
+              "tid": 139420,
+              "runMs": 1418.646049,
+              "runnableMs": 1117.002374,
+              "slices": 12540
+            },
+            {
+              "tid": 139434,
+              "runMs": 1256.39028,
+              "runnableMs": 956.308654,
+              "slices": 11308
+            },
+            {
+              "tid": 139422,
+              "runMs": 1218.765362,
+              "runnableMs": 925.59857,
+              "slices": 11172
+            },
+            {
+              "tid": 139439,
+              "runMs": 1036.083816,
+              "runnableMs": 854.253176,
+              "slices": 9512
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                21,
+                0,
+                140,
+                220,
+                0,
+                0,
+                35,
+                0
+              ],
+              "idleFraction": 0.5288461538461539,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                18,
+                0,
+                151,
+                252,
+                0,
+                0,
+                39,
+                0
+              ],
+              "idleFraction": 0.5478260869565217,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                23,
+                0,
+                177,
+                246,
+                0,
+                0,
+                37,
+                0
+              ],
+              "idleFraction": 0.5093167701863354,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                22,
+                0,
+                162,
+                237,
+                0,
+                0,
+                40,
+                0
+              ],
+              "idleFraction": 0.5140997830802603,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 7089.002131999999,
+        "runnableMs": 6230.390585,
+        "slices": 90975,
+        "elapsedMs": 5012.715772
+      }
+    }
+  },
+  "tcp256": {
+    "kfik": {
+      "trials": [
+        {
+          "elapsedMs": 5180.229395,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 8043.359931,
+          "runnableMs": 313.300674,
+          "slices": 40031,
+          "busiestThreads": [
+            {
+              "tid": 135126,
+              "runMs": 2008.176895,
+              "runnableMs": 55.436142,
+              "slices": 9245
+            },
+            {
+              "tid": 135127,
+              "runMs": 1998.511932,
+              "runnableMs": 29.884079,
+              "slices": 9002
+            },
+            {
+              "tid": 135129,
+              "runMs": 1981.782982,
+              "runnableMs": 68.16833,
+              "slices": 9461
+            },
+            {
+              "tid": 135128,
+              "runMs": 1973.014798,
+              "runnableMs": 40.368782,
+              "slices": 9262
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                15,
+                0,
+                102,
+                290,
+                0,
+                0,
+                93,
+                0
+              ],
+              "idleFraction": 0.58,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                13,
+                0,
+                105,
+                298,
+                0,
+                0,
+                87,
+                0
+              ],
+              "idleFraction": 0.5924453280318092,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                13,
+                0,
+                104,
+                298,
+                0,
+                0,
+                86,
+                0
+              ],
+              "idleFraction": 0.5948103792415169,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                16,
+                0,
+                108,
+                295,
+                0,
+                0,
+                83,
+                0
+              ],
+              "idleFraction": 0.5876494023904383,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5264.715918,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 12974.524759000002,
+          "runnableMs": 388.60557700000004,
+          "slices": 81148,
+          "busiestThreads": [
+            {
+              "tid": 137312,
+              "runMs": 3244.337668,
+              "runnableMs": 57.561017,
+              "slices": 19403
+            },
+            {
+              "tid": 137313,
+              "runMs": 3236.239692,
+              "runnableMs": 54.518531,
+              "slices": 20006
+            },
+            {
+              "tid": 137311,
+              "runMs": 3225.130857,
+              "runnableMs": 46.140234,
+              "slices": 19606
+            },
+            {
+              "tid": 137310,
+              "runMs": 3186.038492,
+              "runnableMs": 116.209067,
+              "slices": 18781
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                31,
+                0,
+                165,
+                181,
+                3,
+                0,
+                133,
+                0
+              ],
+              "idleFraction": 0.35282651072124754,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                27,
+                0,
+                161,
+                192,
+                0,
+                0,
+                134,
+                0
+              ],
+              "idleFraction": 0.3735408560311284,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                27,
+                0,
+                161,
+                187,
+                0,
+                0,
+                135,
+                0
+              ],
+              "idleFraction": 0.36666666666666664,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                26,
+                0,
+                164,
+                195,
+                1,
+                0,
+                129,
+                0
+              ],
+              "idleFraction": 0.3786407766990291,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5147.804456,
+          "commonThreads": 18,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 7165.616977000001,
+          "runnableMs": 271.8721989999999,
+          "slices": 41811,
+          "busiestThreads": [
+            {
+              "tid": 139465,
+              "runMs": 1798.203681,
+              "runnableMs": 37.629548,
+              "slices": 9706
+            },
+            {
+              "tid": 139468,
+              "runMs": 1781.418059,
+              "runnableMs": 43.85354,
+              "slices": 9858
+            },
+            {
+              "tid": 139466,
+              "runMs": 1763.241558,
+              "runnableMs": 46.821923,
+              "slices": 9689
+            },
+            {
+              "tid": 139467,
+              "runMs": 1759.784192,
+              "runnableMs": 20.63513,
+              "slices": 9448
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                14,
+                0,
+                91,
+                315,
+                0,
+                0,
+                79,
+                0
+              ],
+              "idleFraction": 0.6312625250501002,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                14,
+                0,
+                88,
+                315,
+                0,
+                0,
+                76,
+                0
+              ],
+              "idleFraction": 0.6389452332657201,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                13,
+                0,
+                90,
+                322,
+                0,
+                0,
+                72,
+                0
+              ],
+              "idleFraction": 0.647887323943662,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                13,
+                0,
+                94,
+                315,
+                0,
+                0,
+                73,
+                0
+              ],
+              "idleFraction": 0.6363636363636364,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 8043.359931,
+        "runnableMs": 313.300674,
+        "slices": 41811,
+        "elapsedMs": 5180.229395
+      }
+    },
+    "traefik": {
+      "trials": [
+        {
+          "elapsedMs": 5138.452406,
+          "commonThreads": 14,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 10241.766428,
+          "runnableMs": 5968.874433,
+          "slices": 40215,
+          "busiestThreads": [
+            {
+              "tid": 135702,
+              "runMs": 1489.350287,
+              "runnableMs": 666.420218,
+              "slices": 3637
+            },
+            {
+              "tid": 135704,
+              "runMs": 1436.52009,
+              "runnableMs": 708.939341,
+              "slices": 3914
+            },
+            {
+              "tid": 135705,
+              "runMs": 1435.662287,
+              "runnableMs": 591.85877,
+              "slices": 4024
+            },
+            {
+              "tid": 135683,
+              "runMs": 1304.599259,
+              "runnableMs": 616.12858,
+              "slices": 3529
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                74,
+                0,
+                104,
+                167,
+                0,
+                0,
+                135,
+                0
+              ],
+              "idleFraction": 0.34791666666666665,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                62,
+                0,
+                96,
+                185,
+                0,
+                0,
+                112,
+                0
+              ],
+              "idleFraction": 0.4065934065934066,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                72,
+                0,
+                111,
+                167,
+                0,
+                0,
+                133,
+                0
+              ],
+              "idleFraction": 0.34575569358178054,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                79,
+                0,
+                109,
+                169,
+                0,
+                0,
+                133,
+                0
+              ],
+              "idleFraction": 0.3448979591836735,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5115.356201,
+          "commonThreads": 13,
+          "goneThreads": 0,
+          "newThreads": 3,
+          "cpuMs": 9287.346493,
+          "runnableMs": 5650.227333,
+          "slices": 36334,
+          "busiestThreads": [
+            {
+              "tid": 137277,
+              "runMs": 1477.955818,
+              "runnableMs": 490.448433,
+              "slices": 4020
+            },
+            {
+              "tid": 137262,
+              "runMs": 1390.006672,
+              "runnableMs": 596.610245,
+              "slices": 3485
+            },
+            {
+              "tid": 137259,
+              "runMs": 1250.6176,
+              "runnableMs": 545.917451,
+              "slices": 3123
+            },
+            {
+              "tid": 137279,
+              "runMs": 1232.689185,
+              "runnableMs": 597.020719,
+              "slices": 3094
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                72,
+                0,
+                107,
+                149,
+                0,
+                0,
+                134,
+                0
+              ],
+              "idleFraction": 0.3225108225108225,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                76,
+                0,
+                105,
+                161,
+                0,
+                0,
+                132,
+                0
+              ],
+              "idleFraction": 0.339662447257384,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                66,
+                0,
+                129,
+                163,
+                0,
+                0,
+                114,
+                0
+              ],
+              "idleFraction": 0.3453389830508475,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                68,
+                0,
+                101,
+                175,
+                0,
+                0,
+                128,
+                0
+              ],
+              "idleFraction": 0.3707627118644068,
+              "stealFraction": 0.0
+            }
+          }
+        },
+        {
+          "elapsedMs": 5182.167735,
+          "commonThreads": 13,
+          "goneThreads": 0,
+          "newThreads": 0,
+          "cpuMs": 12090.208124,
+          "runnableMs": 6125.559085,
+          "slices": 39094,
+          "busiestThreads": [
+            {
+              "tid": 140035,
+              "runMs": 1844.899286,
+              "runnableMs": 811.263776,
+              "slices": 4459
+            },
+            {
+              "tid": 140018,
+              "runMs": 1575.935045,
+              "runnableMs": 664.996732,
+              "slices": 4058
+            },
+            {
+              "tid": 140036,
+              "runMs": 1563.936246,
+              "runnableMs": 742.578226,
+              "slices": 3496
+            },
+            {
+              "tid": 140032,
+              "runMs": 1562.819432,
+              "runnableMs": 685.990474,
+              "slices": 4277
+            }
+          ],
+          "cores": {
+            "cpu0": {
+              "ticks": [
+                83,
+                0,
+                131,
+                160,
+                0,
+                0,
+                131,
+                0
+              ],
+              "idleFraction": 0.31683168316831684,
+              "stealFraction": 0.0
+            },
+            "cpu1": {
+              "ticks": [
+                79,
+                0,
+                122,
+                170,
+                0,
+                0,
+                119,
+                0
+              ],
+              "idleFraction": 0.3469387755102041,
+              "stealFraction": 0.0
+            },
+            "cpu2": {
+              "ticks": [
+                81,
+                0,
+                109,
+                181,
+                0,
+                0,
+                118,
+                0
+              ],
+              "idleFraction": 0.37014314928425357,
+              "stealFraction": 0.0
+            },
+            "cpu3": {
+              "ticks": [
+                89,
+                0,
+                125,
+                161,
+                0,
+                0,
+                126,
+                0
+              ],
+              "idleFraction": 0.3213572854291417,
+              "stealFraction": 0.0
+            }
+          }
+        }
+      ],
+      "medians": {
+        "cpuMs": 10241.766428,
+        "runnableMs": 5968.874433,
+        "slices": 39094,
+        "elapsedMs": 5138.452406
+      }
+    }
+  }
+}

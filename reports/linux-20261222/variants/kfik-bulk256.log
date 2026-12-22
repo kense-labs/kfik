@@ -1,0 +1,17 @@
+    let min_idx = tunnel_select_worker(loads[..n_tunnels], seed, 48);
+    let rc = tcp_forward_chunk(src, dst, fwd_buf, if flow.large { 262144 } else { 131072 }, scratch, moved);
+                        let reply_first = tunnel_reply_first_enabled(bn, 24);
+f5a59fa693e52794c36a31bb74f3df47d5e3236f036cbe3125933f3371337a2f  gateway/edge_tunnel.k
+k check cmd/main.k
+bce-test: all annotations verified
+building the package kgateway's C with CMake
+built /tmp/kfik-bulk256
+7ba909017df3505684db42a9e3dabfed389b7e9854536b64f4806e256209b63f  /tmp/kfik-bulk256
+PASS 256 simultaneous tunnels, 1,016 sibling exchanges under bidirectional backpressure
+PASS 16 MiB backpressure and TCP half-close in both directions, active tunnel shutdown
+HTTP/3 SSE body TTFB 0.010s, first complete event in 0.010s before upstream completion
+HTTP/3 8 interleaved SSE streams, 32 gated events in 32 DATA frames
+HTTP/3 4 MiB first payload in 0.003s before release, 513 DATA frames
+HTTP/3 OpenAI body TTFB 0.012s, first complete event in 0.012s before upstream completion
+HTTP/3 sibling completed in 0.003s before upstream headers
+http3_quic_e2e passed (dual-stack Alt-Svc, GET/POST 64KiB SHA-256/HEAD/404, 8x mux, gated SSE and OpenAI, parallel headers, STOP_SENDING, RESET_STREAM, 4 MiB, OpenAI JSON+SSE+403+429, SNI, SIGHUP reload, Prometheus /metrics, GOAWAY shutdown, standalone UDP-only, fail-closed CLI)

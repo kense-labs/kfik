@@ -253,7 +253,7 @@ int64_t kgw_counter_add(uint64_t handle, int64_t delta);
 int64_t kgw_counter_get(uint64_t handle);
 void kgw_raw_buf_slice(uint64_t handle, int64_t off, int64_t len, k_rref out);
 void kgw_tunnel_forward_batch(int32_t count, kgw_socket_handles src_fds, kgw_socket_handles dst_fds,
-                              kgw_socket_events dirs, uint64_t buf_handle,
+                              kgw_socket_events dirs, uint8_t reply_first, uint64_t buf_handle,
                               kgw_socket_events out_rc, kgw_i64_mut out_lens);
 int32_t kgw_epoll_wait_fast(int64_t ep_handle, kgw_i64_mut out_data, kgw_socket_events out_events,
                             int32_t timeout_ms, int32_t spin_iters);
@@ -268,6 +268,7 @@ uint64_t kgw_quic_server_ctx_from_pem(kgw_slice cert_pem, kgw_slice key_pem, kgw
 uint8_t kgw_quic_server_ctx_add_sni(uint64_t parent_h, kgw_slice server_name, kgw_slice cert_path, kgw_slice key_path);
 uint64_t kgw_quic_listener_new(uint64_t ctx_h, kgw_slice host_s, int32_t port);
 int32_t kgw_quic_listener_port(uint64_t listener_h);
+int64_t kgw_quic_listener_wait_fd(uint64_t listener_h, int32_t *timeout_ms);
 int32_t kgw_quic_listener_poll(uint64_t listener_h, int32_t timeout_ms);
 uint64_t kgw_quic_listener_accept(uint64_t listener_h);
 void kgw_quic_listener_free(uint64_t listener_h);
@@ -277,6 +278,7 @@ uint64_t kgw_quic_conn_open_uni_stream(uint64_t conn_h);
 int64_t kgw_quic_stream_read(uint64_t st_h, k_rref out, int64_t max_bytes);
 int64_t kgw_quic_stream_write(uint64_t st_h, kgw_slice data);
 uint8_t kgw_quic_stream_conclude(uint64_t st_h);
+uint8_t kgw_quic_stream_cancelled(uint64_t st_h);
 uint8_t kgw_quic_stream_reset(uint64_t st_h, uint64_t app_err);
 void kgw_quic_stream_free(uint64_t st_h);
 void kgw_quic_conn_close(uint64_t conn_h, uint64_t app_err);

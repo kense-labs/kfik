@@ -125,6 +125,7 @@ e2e e2e-native:
 	python3 tests/sighup_live_multiplex_reload_e2e.py $(E2E_BIN)
 	python3 tests/http1_security_limits_e2e.py $(E2E_BIN)
 	python3 tests/http3_quic_e2e.py $(E2E_BIN)
+	python3 tests/http3_managed_e2e.py $(E2E_BIN)
 	bash tests/e2e_parity.sh
 
 site:

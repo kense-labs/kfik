@@ -1430,6 +1430,23 @@ fn h2_direct_grpc_start_one(conn: H2Connection&, dg: H2DirectGrpc&, stream: H2Re
     return true;
 }
 
+// The first stream dials and waits for the origin's SETTINGS. Leave siblings
+// parked on the same connection until its advertised limit is known. A cold
+// connection's provisional limit of one must not fan out a burst into one
+// worker and socket per RPC.
+fn h2_grpc_wait_settings(dg: H2DirectGrpc&, stream: const H2RelayStream&) -> bool {
+    if !dg.enabled || dg.received_settings || dg.goaway_received || dg.active_count <= 0 || stream.cancelled {
+        return false;
+    }
+    let plan = stream.grpc_request;
+    let matching = if dg.dial.worker > 0 {
+        dg.dial_revision == plan.revision && dg.dial_service == stream.account.service
+    } else {
+        dg.fd > 0 && dg.revision == plan.revision && dg.service == stream.account.service
+    };
+    return matching && clock_ns() < plan.first_deadline;
+}
+
 fn h2_direct_grpc_start_pending(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, cfg: GatewayConfig&,
     balancer: BalancerPool&, idle: channel::Channel<H2HttpWorkerSlot>,
 ) -> bool {
@@ -1437,6 +1454,7 @@ fn h2_direct_grpc_start_pending(t: Transport, conn: H2Connection&, dg: H2DirectG
     for i in conn.relay_streams.len {
         let stream: H2RelayStream& = conn.relay_streams[i];
         if stream.id == 0 || !stream.direct_grpc_pending { continue; }
+        if h2_grpc_wait_settings(dg, stream) { continue; }
         stream.direct_grpc_pending = false;
         if stream.cancelled { continue; }
         if h2_direct_grpc_start_one(conn, dg, stream, cfg, balancer) {
@@ -2871,7 +2889,8 @@ fn h2_relay_finish(conn: H2Connection&, slot: i64, cfg: GatewayConfig&,
     } else {
         settle_maas_tokens(mw_state, stats, span_slice(bytes, account.tpm_key), account.tpm_reserved, result.status,
             result.prompt_tokens, result.completion_tokens);
-        record_relay_outcome(cfg, mw_state, spool, stats, account.service, account.route, account.start_us,
+        record_relay_outcome(cfg, mw_state, spool, stats, cfg_str(cfg, cfg.services[account.service].name),
+            cfg_str(cfg, cfg.routers[account.route].name), account.start_us,
             account.concurrency_acquired, result.status, bytes_sent, ok, span_slice(bytes, account.method),
             span_slice(bytes, account.path), span_slice(bytes, account.client_ip), span_slice(bytes, account.tenant),
             span_slice(bytes, account.project), span_slice(bytes, account.environment), span_slice(bytes, account.operation),
@@ -3189,7 +3208,10 @@ fn h2_relay_runnable(conn: H2Connection&, dg: H2DirectGrpc? = null) -> bool {
     if dg && dg.dial.worker > 0 && channel::is_closed(dg.dial.result) { return true; }
     for stream in conn.relay_streams {
         if stream.id == 0 { continue; }
-        if stream.direct_grpc_pending { return true; }
+        if stream.direct_grpc_pending {
+            if dg && h2_grpc_wait_settings(dg, stream) { continue; }
+            return true;
+        }
         if !stream.cancelled && stream.http_request.restart_at > 0 && clock_ns() >= stream.http_request.restart_at { return true; }
         if stream.direct_grpc_slot >= 0 {
             if stream.cancelled || !dg { return true; }
@@ -3260,6 +3282,8 @@ fn h2_relay_next_wake(conn: H2Connection&, dg: H2DirectGrpc? = null) -> i64 {
             next = min(next, min(poll_at, admission.deadline));
         } else if stream.http_request.restart_at > 0 {
             next = min(next, stream.http_request.restart_at);
+        } else if stream.direct_grpc_pending {
+            next = min(next, stream.grpc_request.first_deadline);
         } else if stream.direct_grpc_slot >= 0 {
             var d = stream.deadline;
             if dg && stream.direct_grpc_slot < dg.streams.len && dg.streams[stream.direct_grpc_slot].active {

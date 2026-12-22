@@ -67,6 +67,9 @@ class MultiConnOrigin(socketserver.BaseRequestHandler):
             self.server.errors.put(exc)
 
     def _reply(self, conn, sid, body):
+        if body[5:].startswith(b"burst-stream="):
+            with self.server.burst_lock:
+                self.server.burst_peers.add(conn.getpeername())
         h2.send_frame(conn, 1, 4, sid, b"\x88\x5f\x10application/grpc")
         h2.send_frame(conn, 0, 0, sid, body)
         h2.send_frame(conn, 1, 5, sid, h2.GRPC_TRAILERS)
@@ -163,11 +166,13 @@ def run_burst_48_streams(port):
             assert rsid in expected, f"burst: unexpected sid {rsid}"
             if kind == 1:
                 if rsid not in got_hdr:
+                    assert not flags & 1, f"burst sid {rsid}: response ended before body"
                     got_hdr.add(rsid)
                     if flags & 1:
                         done.add(rsid)
                 else:
                     assert flags & 1, f"burst sid {rsid}: trailers missing END_STREAM"
+                    assert b"grpc-status" in data or data == h2.GRPC_TRAILERS, data
                     done.add(rsid)
             elif kind == 0:
                 bodies[rsid].extend(data)
@@ -182,6 +187,8 @@ def main():
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), MultiConnOrigin) as server:
         server.daemon_threads = True
         server.errors = Queue()
+        server.burst_lock = threading.Lock()
+        server.burst_peers = set()
         t = threading.Thread(target=server.serve_forever, daemon=True)
         t.start()
         try:
@@ -192,7 +199,13 @@ def main():
                     futs = [pool.submit(run_client, port, i, barrier) for i in range(CONNS)]
                     for f in futs:
                         f.result()
-                run_burst_48_streams(port)
+                try:
+                    run_burst_48_streams(port)
+                finally:
+                    with server.burst_lock:
+                        burst_connections = len(server.burst_peers)
+                    print(f"48-stream burst used {burst_connections} origin connections", flush=True)
+                assert burst_connections == 1, "cold streams did not share the 64-stream origin connection"
                 assert server.errors.empty(), f"origin error: {server.errors.get()}"
         finally:
             server.shutdown()

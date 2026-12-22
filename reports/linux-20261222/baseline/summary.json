@@ -1,0 +1,261 @@
+{
+  "samples": 156,
+  "failed_samples": [
+    "0-kfik-https-http3-trial.json",
+    "1-traefik-https-http1-warmup.json",
+    "1-kfik-https-http3-warmup.json"
+  ],
+  "dual_wins": 17,
+  "passed": false,
+  "profiles": {
+    "http1-small": {
+      "winning_rounds": [],
+      "medians": {
+        "kfik": {
+          "operations_per_second": 7956.704552798095,
+          "p50_latency_us": 4752.298,
+          "p99_latency_us": 52956.821,
+          "rss_kib": 35740
+        },
+        "traefik": {
+          "operations_per_second": 8714.96344556944,
+          "p50_latency_us": 5578.174,
+          "p99_latency_us": 35607.548,
+          "rss_kib": 102492
+        }
+      }
+    },
+    "https-http1": {
+      "winning_rounds": [
+        1,
+        2
+      ],
+      "medians": {
+        "kfik": {
+          "operations_per_second": 9508.532333542797,
+          "p50_latency_us": 4997.048,
+          "p99_latency_us": 38126.343,
+          "rss_kib": 21648
+        },
+        "traefik": {
+          "operations_per_second": 6651.426235839994,
+          "p50_latency_us": 6064.712,
+          "p99_latency_us": 66656.338,
+          "rss_kib": 124208
+        }
+      }
+    },
+    "https-http2": {
+      "winning_rounds": [
+        1,
+        2
+      ],
+      "medians": {
+        "kfik": {
+          "operations_per_second": 8903.320358890589,
+          "p50_latency_us": 5316.631,
+          "p99_latency_us": 38891.501,
+          "rss_kib": 24064
+        },
+        "traefik": {
+          "operations_per_second": 4474.000195956271,
+          "p50_latency_us": 9383.012,
+          "p99_latency_us": 94564.543,
+          "rss_kib": 122280
+        }
+      }
+    },
+    "https-http3": {
+      "winning_rounds": [],
+      "medians": {
+        "kfik": {
+          "operations_per_second": 2866.826,
+          "p50_latency_us": 20125,
+          "p99_latency_us": 89232,
+          "rss_kib": 27084
+        },
+        "traefik": {
+          "operations_per_second": 3056.769,
+          "p50_latency_us": 12682,
+          "p99_latency_us": 145592,
+          "rss_kib": 125184
+        }
+      }
+    },
+    "grpc-unary": {
+      "winning_rounds": [
+        0
+      ],
+      "medians": {
+        "kfik": {
+          "operations_per_second": 6245.854576413851,
+          "p50_latency_us": 7549.883,
+          "p99_latency_us": 72850.538,
+          "rss_kib": 33560
+        },
+        "traefik": {
+          "operations_per_second": 4647.69660180378,
+          "p50_latency_us": 10555.731,
+          "p99_latency_us": 61028.464,
+          "rss_kib": 126912
+        }
+      }
+    },
+    "sse-finite": {
+      "winning_rounds": [
+        0,
+        1,
+        2
+      ],
+      "medians": {
+        "kfik": {
+          "operations_per_second": 8620.051480964967,
+          "p50_latency_us": 5436.714,
+          "p99_latency_us": 45912.758,
+          "rss_kib": 33876
+        },
+        "traefik": {
+          "operations_per_second": 7647.496800893363,
+          "p50_latency_us": 5885.883,
+          "p99_latency_us": 51570.027,
+          "rss_kib": 127740
+        }
+      }
+    },
+    "openai-json": {
+      "winning_rounds": [
+        1,
+        2
+      ],
+      "medians": {
+        "kfik": {
+          "operations_per_second": 8924.018159785272,
+          "p50_latency_us": 4845.463,
+          "p99_latency_us": 49087.345,
+          "rss_kib": 33908
+        },
+        "traefik": {
+          "operations_per_second": 6208.774569399865,
+          "p50_latency_us": 6835.509,
+          "p99_latency_us": 65417.713,
+          "rss_kib": 124656
+        }
+      }
+    },
+    "openai-stream": {
+      "winning_rounds": [
+        0,
+        1
+      ],
+      "medians": {
+        "kfik": {
+          "operations_per_second": 8403.513182962339,
+          "p50_latency_us": 5245.422,
+          "p99_latency_us": 48630.22,
+          "rss_kib": 33908
+        },
+        "traefik": {
+          "operations_per_second": 5220.2638614081,
+          "p50_latency_us": 8562.602,
+          "p99_latency_us": 71615.153,
+          "rss_kib": 129896
+        }
+      }
+    },
+    "websocket64": {
+      "winning_rounds": [
+        0
+      ],
+      "medians": {
+        "kfik": {
+          "operations_per_second": 19769.92341648693,
+          "p50_latency_us": 2035.877,
+          "p99_latency_us": 24376.764,
+          "rss_kib": 35668
+        },
+        "traefik": {
+          "operations_per_second": 16065.834345742378,
+          "p50_latency_us": 2725.67,
+          "p99_latency_us": 22177.988,
+          "rss_kib": 107240
+        }
+      }
+    },
+    "udp64": {
+      "winning_rounds": [
+        0
+      ],
+      "medians": {
+        "kfik": {
+          "operations_per_second": 17152.97250903496,
+          "p50_latency_us": 2126.547,
+          "p99_latency_us": 22093.232,
+          "rss_kib": 36752
+        },
+        "traefik": {
+          "operations_per_second": 18938.965284841877,
+          "p50_latency_us": 2113.587,
+          "p99_latency_us": 18545.525,
+          "rss_kib": 111656
+        }
+      }
+    },
+    "tcp64": {
+      "winning_rounds": [
+        0
+      ],
+      "medians": {
+        "kfik": {
+          "operations_per_second": 14322.327586065965,
+          "p50_latency_us": 2165.211,
+          "p99_latency_us": 32385.335,
+          "rss_kib": 36812
+        },
+        "traefik": {
+          "operations_per_second": 13626.825990490963,
+          "p50_latency_us": 3057.254,
+          "p99_latency_us": 24490.491,
+          "rss_kib": 111808
+        }
+      }
+    },
+    "tcp-large": {
+      "winning_rounds": [
+        0
+      ],
+      "medians": {
+        "kfik": {
+          "operations_per_second": 1339.7154564944797,
+          "p50_latency_us": 3956.838,
+          "p99_latency_us": 42192.515,
+          "rss_kib": 37432
+        },
+        "traefik": {
+          "operations_per_second": 1326.5639294861533,
+          "p50_latency_us": 4448.964,
+          "p99_latency_us": 28960.456,
+          "rss_kib": 111872
+        }
+      }
+    },
+    "tcp256": {
+      "winning_rounds": [
+        0
+      ],
+      "medians": {
+        "kfik": {
+          "operations_per_second": 23961.29355994584,
+          "p50_latency_us": 4839.303,
+          "p99_latency_us": 87389.16,
+          "rss_kib": 40188
+        },
+        "traefik": {
+          "operations_per_second": 33809.13811979331,
+          "p50_latency_us": 5621.924,
+          "p99_latency_us": 32748.085,
+          "rss_kib": 89840
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "requests": 1001,
+  "readinessProbes": 4,
+  "getpid": 1095,
+  "sha256": "1acd7eac81a12d6744b36160ef96ab254c9431bdc1a76d61b8479d56d5d0bcfe"
+}

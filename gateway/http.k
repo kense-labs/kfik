@@ -836,10 +836,9 @@ fn stream_body_next(body: StreamBodyDecoder&, wire: const u8[:], eof: bool, data
 
 fn stream_body_compact(body: StreamBodyDecoder&, wire: u8[>..]&) {
     if body.offset == 0 { return; }
-    var unread: u8[>..] = [];
-    unread.append(wire[body.offset..]);
-    wire.clear();
-    wire.append(unread);
+    let unread = wire.len - body.offset;
+    if unread > 0 { wire[..unread].move_from(wire[body.offset..]); }
+    wire.resize(unread, 0);
     body.offset = 0;
 }
 
@@ -1025,7 +1024,8 @@ fn http_read_response_and_maybe_stream_ex(
         if raw.len > body_off { resp.keep_alive = false; }
         return 1, false;
     }
-    if (client.net_fd > 0 || h2_has_output_relay(client) || client.http1_relay_out.id != 0) && (stream_error_responses || resp.status_code < 500) &&
+    if (client.net_fd > 0 || h2_has_output_relay(client) || client.http1_relay_out.id != 0 ||
+        (http1_relay && http1_relay.h3_stream != 0)) && (stream_error_responses || resp.status_code < 500) &&
         ((stream_sse && resp.is_sse) ||
         (relay_http_body && can_relay_http_body(resp, raw.len - body_off))) {
         if http1_relay {

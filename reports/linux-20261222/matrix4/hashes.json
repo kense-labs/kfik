@@ -1,0 +1,8 @@
+{
+  "/tmp/kfik-release3": "30ed68d14bf82bfe12dfc0043c270573640193c8a7185dbbff50a4d5be9aadc8",
+  "/tmp/http3_load_v3": "5cde154349987b7c526e9882d6addaa6d15ee7a495792cee852729b3dd1587be",
+  "traefik": "6e7923cce0b8a969221063952159abfdd9d6fed09eac0726caf3ccf42c4b158c",
+  "bench_load": "ea6681c7c3a60b8e16b09b50b8bb56057fb5d00864b00677d48502efb5af1945",
+  "bench_upstream": "c58cdda5f214be5814f0f71a3dc69b9399f005d6ebc56dc98c5d91136f4a2802",
+  "paired_protocols.py": "27ef613d66470307094ef2ed334138c06a266f58c908bcb38d65d5b499ade514"
+}

@@ -1,5 +1,6 @@
 import kgateway from "..";
 import std;
+import slice_pool;
 
 fn test_quic_varint_roundtrip() {
     let vals: u64[10] = [
@@ -164,6 +165,13 @@ fn test_qpack_response_encode() {
     resp.status_code = 429;
     kgateway::h3_qpack_encode_response(resp, "", out, true, -1);
     assert(kgateway::find_bytes(out, "429", 0) >= 0);
+    assert(kgateway::find_bytes(out, "\x03429", 0) >= 0);
+    kgateway::h3_qpack_encode_response(resp, "Content-Length: 999\r\n", out, false, 4194304);
+    assert(kgateway::find_bytes(out, "999", 0) < 0);
+    assert(kgateway::find_bytes(out, "\x54\x074194304", 0) >= 0);
+    out.clear();
+    kgateway::h3_qpack_encode_decimal(out, 9223372036854775807);
+    assert(out.len == 20 && out[0] == 19 && kgateway::bytes_eq(out[1..], "9223372036854775807"));
 }
 
 fn test_h3_config_validation() {
@@ -209,7 +217,65 @@ fn test_h3_config_validation() {
     assert(cfg.entrypoints[0].http3);
 }
 
+fn test_h3_connection_hints() {
+    var pool = slice_pool<u8> { .. };
+    var ws = kgateway::H3WorkerState { pool: pool, .. };
+    ws.conns.push(kgateway::H3Conn { id: 5, .. });
+    ws.conns.push(kgateway::H3Conn { id: 9, .. });
+    ws.conns.push(kgateway::H3Conn { id: 12, .. });
+    assert(kgateway::h3_find_conn(ws, 9, 1) == 1);
+    assert(kgateway::h3_find_conn(ws, 12, 0) == 2);
+    assert(kgateway::h3_find_conn(ws, 5, -1) == 0);
+    ws.conns[1] = ws.conns[2];
+    let _ = ws.conns.pop();
+    assert(kgateway::h3_find_conn(ws, 12, 2) == 1);
+    assert(kgateway::h3_find_conn(ws, 9, 1) == -1);
+}
+
+fn test_streamed_origin_splits() {
+    let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let chunks = "5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\nX-Note: end\r\n\r\n";
+    for cut in (chunks.len + 1) {
+        var wire: u8[>..] = [];
+        wire.append(head);
+        wire.append(chunks[..cut]);
+        var decoder = kgateway::StreamBodyDecoder { offset: head.len, chunked: true, remaining: 0, .. };
+        var output: u8[>..] = [];
+        var finished = false;
+        var resumed = false;
+        for _ in 8 {
+            var data = kgateway::Span { .. };
+            let step = kgateway::stream_body_next(decoder, wire, resumed, data);
+            if step == kgateway::STREAM_BODY_END {
+                finished = true;
+                break;
+            }
+            if step == kgateway::STREAM_BODY_MORE {
+                assert(!resumed);
+                kgateway::stream_body_compact(decoder, wire);
+                assert(decoder.offset == 0);
+                wire.append(chunks[cut..]);
+                resumed = true;
+                continue;
+            }
+            assert(step == kgateway::STREAM_BODY_DATA && data.len > 0);
+            output.append(kgateway::span_slice(wire, data));
+        }
+        assert(finished && decoder.offset == wire.len);
+        assert(kgateway::bytes_eq(output, "hello world"));
+        kgateway::stream_body_compact(decoder, wire);
+        assert(decoder.offset == 0 && wire.len == 0);
+    }
+    var wire: u8[>..] = [];
+    wire.append("abc0123456789");
+    var decoder = kgateway::StreamBodyDecoder { offset: 3, .. };
+    kgateway::stream_body_compact(decoder, wire);
+    assert(kgateway::bytes_eq(wire, "0123456789"));
+}
+
 fn main() {
+    test_streamed_origin_splits();
+    test_h3_connection_hints();
     test_quic_varint_roundtrip();
     test_h3_frame_and_settings_validation();
     test_qpack_request_decode_and_reject();

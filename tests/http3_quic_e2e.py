@@ -17,12 +17,15 @@ import hashlib
 import json
 import os
 import signal
+import select
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+
+from quic_client import QuicClient, parse_frames
 
 
 def free_port() -> int:
@@ -71,6 +74,17 @@ class MockBackendHandler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def _wait_cancel(self):
+        self.close_connection = True
+        self.connection.settimeout(8)
+        try:
+            if self.connection.recv(1) == b"":
+                self.server.cancelled.set()
+        except ConnectionResetError:
+            self.server.cancelled.set()
+        except socket.timeout:
+            pass
+
     def do_HEAD(self):
         payload = json.dumps({"tag": self.tag, "path": self.path}).encode()
         self._send(200, payload)
@@ -85,6 +99,69 @@ class MockBackendHandler(BaseHTTPRequestHandler):
                 "host": self.headers.get("Host", ""),
             }).encode()
             self._send(200, payload, extra={"X-Backend-Tag": self.tag})
+            return
+        if self.path.startswith("/stream/interleaved/"):
+            sid = int(self.path.rsplit("/", 1)[1])
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for index, gate in enumerate(self.server.event_gates[sid]):
+                if not gate.wait(10):
+                    self.close_connection = True
+                    return
+                payload = f"data: stream-{sid} event-{index}\n\n".encode()
+                self.wfile.write(f"{len(payload):x}\r\n".encode() + payload + b"\r\n")
+                self.wfile.flush()
+            self.wfile.write(b"0\r\n\r\n")
+            return
+        if self.path == "/stream/delayed-head":
+            self.server.request_ready.set()
+            if not self.server.release_head.wait(10):
+                self.close_connection = True
+                return
+        if self.path == "/stream/incomplete":
+            self.server.incomplete.set()
+        if self.path == "/stream/cancel":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"d\r\ndata: first\n\n\r\n")
+            self.wfile.flush()
+            self._wait_cancel()
+            return
+        if self.path == "/stream/large-gated":
+            part = bytes(range(256)) * 64
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(256 * len(part)))
+            self.end_headers()
+            self.wfile.write(part)
+            self.wfile.flush()
+            self.server.first_sent.set()
+            if not self.server.release_tail.wait(10):
+                self.close_connection = True
+                return
+            for _ in range(255):
+                self.wfile.write(part)
+            return
+        if self.path == "/stream/large":
+            self._send(200, bytes(range(256)) * 16384, "application/octet-stream")
+            return
+        if self.path in ("/stream/gated", "/retiring"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"d\r\ndata: first\n\n\r\n")
+            self.wfile.flush()
+            self.server.first_sent.set()
+            if not self.server.release_tail.wait(10):
+                self.close_connection = True
+                return
+            self.wfile.write(b"e\r\ndata: second\n\n\r\n0\r\n\r\n")
+            self.wfile.flush()
             return
         if self.path.startswith("/stream/"):
             sid = self.path.split("/stream/", 1)[1]
@@ -113,7 +190,23 @@ class MockBackendHandler(BaseHTTPRequestHandler):
                     '"usage":{"prompt_tokens":15,"completion_tokens":25,"total_tokens":40}}\n\n'
                     "data: [DONE]\n\n"
                 ).encode()
-                self._send(200, sse, ctype="text/event-stream")
+                if req.get("gate"):
+                    first, rest = sse.split(b"\n\n", 1)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Content-Length", str(len(sse)))
+                    self.end_headers()
+                    self.wfile.write(first + b"\n\n")
+                    self.wfile.flush()
+                    self.server.first_sent.set()
+                    if req["gate"] == "cancel":
+                        self._wait_cancel()
+                    elif self.server.release_tail.wait(10):
+                        self.wfile.write(rest)
+                    else:
+                        self.close_connection = True
+                else:
+                    self._send(200, sse, ctype="text/event-stream")
                 return
             resp = json.dumps({
                 "id": "cmpl-h3-json",
@@ -131,6 +224,12 @@ def start_backend(tag: str):
         pass
     TaggedHandler.tag = tag
     srv = ThreadingHTTPServer(("127.0.0.1", 0), TaggedHandler)
+    srv.request_ready = threading.Event()
+    srv.release_head = threading.Event()
+    srv.incomplete = threading.Event()
+    srv.cancelled = threading.Event()
+    srv.first_sent = threading.Event()
+    srv.release_tail = threading.Event()
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     return srv, srv.server_address[1]
@@ -139,6 +238,176 @@ def start_backend(tag: str):
 def run_curl(args, stdin_bytes=None, timeout=15):
     cmd = ["curl", "-sS", "-k", "--max-time", str(timeout)] + args
     return subprocess.run(cmd, input=stdin_bytes, capture_output=True, timeout=timeout + 5)
+
+
+def check_interleaved_streams(port, backend):
+    # Each upstream gets one new chunk only after receipt of its previous event.
+    # Read in different orders so one fast stream cannot mask a stalled sibling.
+    backend.event_gates = [[threading.Event() for _ in range(4)] for _ in range(8)]
+    frames = 0
+    with QuicClient(port) as peer:
+        peer.open(b"\x00\x04\x00", uni=True)
+        try:
+            streams = [peer.request(f"/stream/interleaved/{i}".encode()) for i in range(8)]
+            for stream in streams:
+                kind, headers = peer.read_frame(stream)
+                assert kind == 1 and headers.startswith(b"\x00\x00\xd9"), (kind, headers)
+            for index in range(4):
+                for i in range(8):
+                    sid = (i * 3 + index) % 8
+                    stream = streams[sid]
+                    backend.event_gates[sid][index].set()
+                    expected = f"data: stream-{sid} event-{index}\n\n".encode()
+                    received = bytearray()
+                    while len(received) < len(expected):
+                        kind, payload = peer.read_frame(stream)
+                        assert kind == 0 and payload, (sid, index, kind)
+                        received.extend(payload)
+                        frames += 1
+                    assert received == expected, (sid, index, received)
+                if index == 1:
+                    assert b'"stream": "sibling"' in peer.read_all(peer.request(b"/stream/sibling"))
+            for stream in streams:
+                assert peer.read_all(stream) == b""
+        finally:
+            for group in backend.event_gates:
+                for gate in group:
+                    gate.set()
+    print(f"HTTP/3 8 interleaved SSE streams, 32 gated events in {frames} DATA frames")
+
+
+def check_parallel_heads(port, backend):
+    # A slow first response header must not serialize requests on one connection.
+    with QuicClient(port) as peer:
+        peer.open(b"\x00\x04\x00", uni=True)
+        slow = peer.request(b"/stream/delayed-head")
+        try:
+            deadline = time.monotonic() + 4
+            while not backend.request_ready.is_set() and time.monotonic() < deadline:
+                peer.pump()
+            assert backend.request_ready.is_set()
+            start = time.monotonic()
+            assert b'"stream": "fast"' in peer.read_all(peer.request(b"/stream/fast"))
+            print(f"HTTP/3 sibling completed in {time.monotonic() - start:.3f}s before upstream headers")
+        finally:
+            backend.release_head.set()
+        assert b'"stream": "delayed-head"' in peer.read_all(slow)
+
+
+def check_large_stream(port, backend):
+    backend.first_sent.clear()
+    backend.release_tail.clear()
+    with QuicClient(port) as peer:
+        peer.open(b"\x00\x04\x00", uni=True)
+        start = time.monotonic()
+        stream = peer.request(b"/stream/large-gated")
+        try:
+            prefix = peer.read_until(stream, bytes(range(256)))
+            assert backend.first_sent.wait(1) and not backend.release_tail.is_set()
+            received = time.monotonic() - start
+        finally:
+            backend.release_tail.set()
+        # Keep the 4 MiB stream unread while a sibling shares the connection.
+        assert b'"stream": "fast"' in peer.read_all(peer.request(b"/stream/fast"))
+        frames = list(parse_frames(prefix + peer.read_all(stream, limit=5 * 1024 * 1024)))
+        assert frames[0][0] == 1 and frames[0][1][:3] == b"\x00\x00\xd9"
+        assert len(frames) >= 3 and all(kind == 0 for kind, _ in frames[1:])
+        assert b"".join(data for _, data in frames[1:]) == bytes(range(256)) * 16384
+        print(f"HTTP/3 4 MiB first payload in {received:.3f}s before release, {len(frames) - 1} DATA frames")
+
+
+def check_stream_cancellation(port, backend):
+    with QuicClient(port) as peer:
+        peer.open(b"\x00\x04\x00", uni=True)
+        response = peer.request(b"/stream/cancel")
+        peer.read_until(response, b"data: first\n\n")
+        # A stalled origin must not stall a sibling stream.
+        peer.read_until(peer.request(b"/stream/sibling"), b'"stream": "sibling"')
+        peer.cancel(response)
+        deadline = time.monotonic() + 4
+        while not backend.cancelled.is_set() and time.monotonic() < deadline:
+            peer.pump()
+        assert backend.cancelled.is_set(), "STOP_SENDING left the origin socket open"
+        # Reset the send side before FIN. No incomplete request may reach the origin.
+        pending = peer.request(b"/stream/incomplete", finish=False)
+        peer.cancel(pending, reset=True)
+        peer.read_until(peer.request(b"/stream/after"), b'"stream": "after"')
+        assert not backend.incomplete.is_set(), "RESET_STREAM request reached origin"
+
+
+def check_inflight_reload(port, backend, proc, write_config):
+    backend.first_sent.clear()
+    backend.release_tail.clear()
+    with QuicClient(port) as peer:
+        peer.open(b"\x00\x04\x00", uni=True)
+        stream = peer.request(b"/retiring")
+        try:
+            peer.read_until(stream, b"data: first\n\n")
+            assert backend.first_sent.wait(1)
+            write_config(True)
+            proc.send_signal(signal.SIGHUP)
+            # Observe the new generation on the very same QUIC connection.
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if b'"v2"' in peer.read_all(peer.request(b"/reloaded")):
+                    break
+                time.sleep(.05)
+            else:
+                raise AssertionError("in-flight SSE blocked route reload")
+        finally:
+            backend.release_tail.set()
+        assert peer.read_all(stream).endswith(b"data: second\n\n")
+        assert b'"v2"' in peer.read_all(peer.request(b"/reloaded"))
+        assert proc.poll() is None
+
+
+def check_incremental_sse(port, backend, openai=False, model="gpt-4o", api_key=None):
+    # The second event cannot be produced until the client receives the first.
+    backend.first_sent.clear()
+    backend.release_tail.clear()
+    cmd = ["curl", "-fsSkN", "--http3-only", "--max-time", "15"]
+    if api_key:
+        cmd += ["-H", f"Authorization: Bearer {api_key}"]
+    if openai:
+        expected = b'data: {"id":"cmpl-h3","choices":[{"delta":{"content":"hello "}}]}\n\n'
+        cmd += ["-H", "Content-Type: application/json", "-H", "X-Tenant-Id: t-gate",
+                "-d", json.dumps({"model": model, "stream": True, "gate": True,
+                                  "messages": [{"role": "user", "content": "test"}], "max_tokens": 10}),
+                f"https://127.0.0.1:{port}/v1/chat/completions"]
+    else:
+        expected = b"data: first\n\n"
+        cmd.append(f"https://127.0.0.1:{port}/stream/gated")
+    start = time.monotonic()
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as client:
+        first = b""
+        first_byte = None
+        try:
+            assert backend.first_sent.wait(5), "upstream did not flush the first event"
+            deadline = time.monotonic() + 3
+            while len(first) < len(expected):
+                ready, _, _ = select.select([client.stdout], [], [], max(0, deadline - time.monotonic()))
+                if not ready:
+                    break
+                part = os.read(client.stdout.fileno(), len(expected) - len(first))
+                if not part:
+                    break
+                if first_byte is None:
+                    first_byte = time.monotonic() - start
+                first += part
+            elapsed = time.monotonic() - start
+        finally:
+            backend.release_tail.set()
+        tail, err = client.communicate(timeout=16)
+        assert client.returncode == 0, err
+        if openai:
+            assert b'"usage":{"prompt_tokens":15,"completion_tokens":25' in tail
+            assert tail.endswith(b"data: [DONE]\n\n")
+        else:
+            assert first + tail == b"data: first\n\ndata: second\n\n", (first, tail)
+        assert first == expected, f"H3 buffered first event until upstream completion: {first!r}, {tail!r}"
+        assert first_byte is not None and 0 <= first_byte <= elapsed
+        print(f"HTTP/3 {'OpenAI' if openai else 'SSE'} body TTFB {first_byte:.3f}s, "
+              f"first complete event in {elapsed:.3f}s before upstream completion")
 
 
 def wait_h3_ready(port: int, proc=None, timeout: float = 12.0):
@@ -197,6 +466,16 @@ def main():
                 '  entrypoints = ["web"]\n'
                 '}\n'
             ) if include_reloaded else ""
+            if not include_reloaded:
+                # Retire a service and a route whose original indexes will no longer exist.
+                extra_svc = "".join(
+                    f'services "{name}" {{ load_balancer {{ servers = [{{ url = "http://127.0.0.1:{be1_port}" }}] }} }}\n'
+                    for name in ("spare", "retiring")
+                )
+                extra_rt = "".join(
+                    f'routers "{name}" {{ rule = "Path(`/{name}`)" service = "{name}" entrypoints = ["web"] }}\n'
+                    for name in ("spare", "retiring")
+                )
             cfg_path.write_text(f'''
 mode {{ kind = "standalone" }}
 management {{
@@ -308,6 +587,13 @@ routers "llm" {{
                 obj = json.loads(of.read_text())
                 assert obj["stream"] == f"s{i}", f"stream {i} mismatch: {obj}"
 
+            check_incremental_sse(dual_port, be1)
+            check_interleaved_streams(dual_port, be1)
+            check_stream_cancellation(dual_port, be1)
+            check_large_stream(dual_port, be1)
+            large = run_curl(["--http3-only", f"https://127.0.0.1:{dual_port}/stream/large"])
+            assert large.returncode == 0 and large.stdout == bytes(range(256)) * 16384, (large.stderr, len(large.stdout))
+
             # 4. OpenAI MaaS JSON, SSE, allowed_models 403, and max_tpm 429 over HTTP/3
             r_llm1 = run_curl([
                 "--http3-only", "-X", "POST", "-H", "Content-Type: application/json",
@@ -360,8 +646,7 @@ routers "llm" {{
             assert "CN=alpha.local" in sni_err, f"expected SNI CN=alpha.local over QUIC, got:\n{sni_err}"
 
             # 6. Zero-downtime SIGHUP live reload over HTTP/3
-            write_dual_cfg(True)
-            proc.send_signal(signal.SIGHUP)
+            check_inflight_reload(dual_port, be1, proc, write_dual_cfg)
             reloaded_ok = False
             for _ in range(30):
                 r_rel = run_curl(["--http3-only", "-w", "\n%{http_code}", f"https://127.0.0.1:{dual_port}/reloaded"])
@@ -412,6 +697,16 @@ services "be1" {{
     servers = [{{ url = "http://127.0.0.1:{be1_port}" }}]
   }}
 }}
+services "llm" {{
+  allowed_models = ["gpt-4o"]
+  max_tpm = 100
+  load_balancer {{ servers = [{{ url = "http://127.0.0.1:{be1_port}" }}] }}
+}}
+routers "chat" {{
+  rule = "PathPrefix(`/v1/`)"
+  service = "llm"
+  entrypoints = ["h3only"]
+}}
 routers "all" {{
   rule = "PathPrefix(`/`)"
   service = "be1"
@@ -424,6 +719,9 @@ routers "all" {{
         )
         try:
             wait_h3_ready(standalone_port, proc2)
+            # An independent gateway gives the fixed-length SSE request a fresh TPM window.
+            check_incremental_sse(standalone_port, be1, openai=True)
+            check_parallel_heads(standalone_port, be1)
             # Verify TCP port is NOT listening on standalone HTTP/3 entrypoint
             tcp_refused = False
             try:
@@ -448,7 +746,7 @@ routers "all" {{
         be1.shutdown()
         be2.shutdown()
 
-    print("http3_quic_e2e passed (dual-stack Alt-Svc, GET/POST 64KiB SHA-256/HEAD/404, 8x mux, OpenAI JSON+SSE+403+429, SNI, SIGHUP reload, Prometheus /metrics, GOAWAY shutdown, standalone UDP-only, fail-closed CLI)")
+    print("http3_quic_e2e passed (dual-stack Alt-Svc, GET/POST 64KiB SHA-256/HEAD/404, 8x mux, gated SSE and OpenAI, parallel headers, STOP_SENDING, RESET_STREAM, 4 MiB, OpenAI JSON+SSE+403+429, SNI, SIGHUP reload, Prometheus /metrics, GOAWAY shutdown, standalone UDP-only, fail-closed CLI)")
 
 
 if __name__ == "__main__":

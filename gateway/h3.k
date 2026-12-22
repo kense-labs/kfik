@@ -357,8 +357,24 @@ fn h3_header_name_valid(name: const u8[:]) -> bool {
     return true;
 }
 
+root struct H3HeaderScratch {
+    method_buf: u8[>..] = [],
+    path_buf: u8[>..] = [],
+    auth_buf: u8[>..] = [],
+    scheme_buf: u8[>..] = [],
+    name_buf: u8[>..] = [],
+    val_buf: u8[>..] = [],
+}
+
 fn h3_qpack_decode_request_headers(
     tree: const HpackHuffNode[:], hdr_block: const u8[:], req: HttpMessage&,
+) -> bool {
+    var scratch = H3HeaderScratch { .. };
+    return h3_decode_fields(tree, hdr_block, req, scratch);
+}
+
+fn h3_decode_fields(
+    tree: const HpackHuffNode[:], hdr_block: const u8[:], req: HttpMessage&, scratch: H3HeaderScratch&,
 ) -> bool {
     msg_reset(req);
     if hdr_block.len < 2 || hdr_block.len > H3_MAX_FIELD_SECTION_SIZE { return false; }
@@ -369,108 +385,117 @@ fn h3_qpack_decode_request_headers(
     var delta_base: i64 = 0;
     if !h3_qpack_decode_prefixed_int(hdr_block, p, 7, delta_base, p) { return false; }
 
-    var method_buf: u8[>..] = [];
-    var path_buf: u8[>..] = [];
-    var auth_buf: u8[>..] = [];
-    var scheme_buf: u8[>..] = [];
+    scratch.method_buf.clear();
+    scratch.path_buf.clear();
+    scratch.auth_buf.clear();
+    scratch.scheme_buf.clear();
     var saw_regular = false;
     var saw_host = false;
-    var name_buf: u8[>..] = [];
-    var val_buf: u8[>..] = [];
+    scratch.name_buf.clear();
+    scratch.val_buf.clear();
 
     while p < hdr_block.len {
         let b = hdr_block[p];
-        name_buf.clear();
-        val_buf.clear();
+        scratch.name_buf.clear();
+        scratch.val_buf.clear();
         if (b & 0x80) != 0 {
             // Indexed Field Line (RFC 9204 §4.5.2): 1 | T | Index(6+)
             if (b & 0x40) == 0 { return false; } // Dynamic table forbidden when capacity == 0
             var idx: i64 = 0;
             if !h3_qpack_decode_prefixed_int(hdr_block, p, 6, idx, p) { return false; }
             if !h3_qpack_static_index_valid(idx) { return false; }
-            name_buf.append(h3_qpack_static_name(idx));
-            val_buf.append(h3_qpack_static_val(idx));
+            scratch.name_buf.append(h3_qpack_static_name(idx));
+            scratch.val_buf.append(h3_qpack_static_val(idx));
         } else if (b & 0xC0) == 0x40 {
             // Literal Field Line With Name Reference (RFC 9204 §4.5.4): 01 | N | T | NameIdx(4+)
             if (b & 0x10) == 0 { return false; } // Dynamic table forbidden
             var idx: i64 = 0;
             if !h3_qpack_decode_prefixed_int(hdr_block, p, 4, idx, p) { return false; }
             if !h3_qpack_static_index_valid(idx) { return false; }
-            name_buf.append(h3_qpack_static_name(idx));
-            if !h3_qpack_decode_string(tree, hdr_block, p, 7, 0x80, val_buf, p) { return false; }
+            scratch.name_buf.append(h3_qpack_static_name(idx));
+            if !h3_qpack_decode_string(tree, hdr_block, p, 7, 0x80, scratch.val_buf, p) { return false; }
         } else if (b & 0xE0) == 0x20 {
             // Literal Field Line With Literal Name (RFC 9204 §4.5.6): 001 | N | H | NameLen(3+)
-            if !h3_qpack_decode_string(tree, hdr_block, p, 3, 0x08, name_buf, p) { return false; }
-            if !h3_qpack_decode_string(tree, hdr_block, p, 7, 0x80, val_buf, p) { return false; }
+            if !h3_qpack_decode_string(tree, hdr_block, p, 3, 0x08, scratch.name_buf, p) { return false; }
+            if !h3_qpack_decode_string(tree, hdr_block, p, 7, 0x80, scratch.val_buf, p) { return false; }
         } else {
             // Post-base dynamic representations forbidden when RIC == 0.
             return false;
         }
 
-        if !h3_header_name_valid(name_buf) { return false; }
-        if name_buf[0] == ':' {
+        if !h3_header_name_valid(scratch.name_buf) { return false; }
+        if scratch.name_buf[0] == ':' {
             if saw_regular { return false; }
-            if bytes_eq(name_buf, ":method") {
-                if method_buf.len > 0 { return false; }
-                method_buf.append(val_buf);
-            } else if bytes_eq(name_buf, ":path") {
-                if path_buf.len > 0 { return false; }
-                path_buf.append(val_buf);
-            } else if bytes_eq(name_buf, ":authority") {
-                if auth_buf.len > 0 { return false; }
-                auth_buf.append(val_buf);
-            } else if bytes_eq(name_buf, ":scheme") {
-                if scheme_buf.len > 0 { return false; }
-                scheme_buf.append(val_buf);
+            if bytes_eq(scratch.name_buf, ":method") {
+                if scratch.method_buf.len > 0 { return false; }
+                scratch.method_buf.append(scratch.val_buf);
+            } else if bytes_eq(scratch.name_buf, ":path") {
+                if scratch.path_buf.len > 0 { return false; }
+                scratch.path_buf.append(scratch.val_buf);
+            } else if bytes_eq(scratch.name_buf, ":authority") {
+                if scratch.auth_buf.len > 0 { return false; }
+                scratch.auth_buf.append(scratch.val_buf);
+            } else if bytes_eq(scratch.name_buf, ":scheme") {
+                if scratch.scheme_buf.len > 0 { return false; }
+                scratch.scheme_buf.append(scratch.val_buf);
             } else {
                 return false;
             }
         } else {
             saw_regular = true;
             // RFC 9114 §4.2: connection-specific headers are malformed in HTTP/3.
-            if bytes_eq(name_buf, "connection") || bytes_eq(name_buf, "keep-alive") ||
-                bytes_eq(name_buf, "proxy-connection") || bytes_eq(name_buf, "transfer-encoding") ||
-                bytes_eq(name_buf, "upgrade") {
+            if bytes_eq(scratch.name_buf, "connection") || bytes_eq(scratch.name_buf, "keep-alive") ||
+                bytes_eq(scratch.name_buf, "proxy-connection") || bytes_eq(scratch.name_buf, "transfer-encoding") ||
+                bytes_eq(scratch.name_buf, "upgrade") {
                 return false;
             }
-            if bytes_eq(name_buf, "te") && !bytes_eq(val_buf, "trailers") { return false; }
-            if bytes_eq(name_buf, "host") {
+            if bytes_eq(scratch.name_buf, "te") && !bytes_eq(scratch.val_buf, "trailers") { return false; }
+            if bytes_eq(scratch.name_buf, "host") {
                 saw_host = true;
                 req.host_hdr_idx = req.h_names.len as! i32;
             }
-            req.h_names.push(arena_push(req.buf, name_buf));
-            req.h_vals.push(arena_push(req.buf, val_buf));
+            req.h_names.push(arena_push(req.buf, scratch.name_buf));
+            req.h_vals.push(arena_push(req.buf, scratch.val_buf));
         }
     }
 
-    if method_buf.len == 0 || path_buf.len == 0 { return false; }
-    req.method = arena_push(req.buf, method_buf);
-    req.target = arena_push(req.buf, path_buf);
-    let qpos = find_byte(path_buf, '?');
+    if scratch.method_buf.len == 0 || scratch.path_buf.len == 0 { return false; }
+    req.method = arena_push(req.buf, scratch.method_buf);
+    req.target = arena_push(req.buf, scratch.path_buf);
+    let qpos = find_byte(scratch.path_buf, '?');
     if qpos >= 0 {
-        req.path = arena_push(req.buf, path_buf[..qpos]);
-        req.query = arena_push(req.buf, path_buf[qpos + 1..]);
+        req.path = arena_push(req.buf, scratch.path_buf[..qpos]);
+        req.query = arena_push(req.buf, scratch.path_buf[qpos + 1..]);
     } else {
-        req.path = arena_push(req.buf, path_buf);
+        req.path = req.target;
     }
     req.version = arena_push(req.buf, "HTTP/3");
-    if !saw_host && auth_buf.len > 0 {
+    if !saw_host && scratch.auth_buf.len > 0 {
         req.host_hdr_idx = req.h_names.len as! i32;
         req.h_names.push(arena_push(req.buf, "host"));
-        req.h_vals.push(arena_push(req.buf, auth_buf));
+        req.h_vals.push(arena_push(req.buf, scratch.auth_buf));
     }
     req.keep_alive = true;
     req.is_http3 = true;
     return true;
 }
 
-fn h3_qpack_encode_literal(out: u8[>..]&, name: const u8[:], val: const u8[:]) {
+fn h3_qpack_encode_literal(out: u8[>..]&, name: const u8[:], val: const u8[:], lowercase: bool = false) {
     // 001 | N=0 | H=0 | NameLen(3+)
     h3_qpack_encode_prefixed_int(out, 0x20, 3, name.len);
-    out.append(name);
+    if lowercase { append_ascii_lower(out, name); } else { out.append(name); }
     // H=0 | ValLen(7+)
     h3_qpack_encode_prefixed_int(out, 0x00, 7, val.len);
     out.append(val);
+}
+
+// The decimal representation of an i64 fits a one-byte QPACK string
+// prefix. Reserve the length byte and format directly into the field section.
+fn h3_qpack_encode_decimal(out: u8[>..]&, value: i64) {
+    let start = out.len;
+    out.push(0);
+    format(out, value);
+    out[start] = (out.len - start - 1) as! u8;
 }
 
 fn h3_qpack_encode_status(out: u8[>..]&, status: i32) {
@@ -486,10 +511,7 @@ fn h3_qpack_encode_status(out: u8[>..]&, status: i32) {
     if status == 500 { h3_qpack_encode_prefixed_int(out, 0xC0, 6, 71); return; }
     // Literal with static name ref :status (idx 25)
     h3_qpack_encode_prefixed_int(out, 0x50, 4, 25);
-    var st_buf: u8[>..] = [];
-    format(st_buf, status);
-    h3_qpack_encode_prefixed_int(out, 0x00, 7, st_buf.len);
-    out.append(st_buf);
+    h3_qpack_encode_decimal(out, status);
 }
 
 fn h3_qpack_encode_response(
@@ -503,16 +525,13 @@ fn h3_qpack_encode_response(
     h3_qpack_encode_status(out_block, resp.status_code);
 
     let body = msg_str(resp, resp.body);
-    var lname: u8[>..] = [];
 
     for i in resp.h_names.len {
         let raw_n = msg_str(resp, resp.h_names[i]);
         let val = msg_str(resp, resp.h_vals[i]);
         if hpack_is_hop_by_hop(raw_n) { continue; }
         if ascii_eq_ignore_case(raw_n, "content-length") { continue; }
-        lname.clear();
-        append_ascii_lower(lname, raw_n);
-        if lname.len > 0 { h3_qpack_encode_literal(out_block, lname, val); }
+        if raw_n.len > 0 { h3_qpack_encode_literal(out_block, raw_n, val, true); }
     }
 
     if include_cl || response_length >= 0 {
@@ -521,10 +540,7 @@ fn h3_qpack_encode_response(
             out_block.push(0xC0 | 4); // static idx 4: content-length: 0
         } else {
             h3_qpack_encode_prefixed_int(out_block, 0x50, 4, 4); // static name ref content-length
-            var cl_buf: u8[>..] = [];
-            format(cl_buf, cl);
-            h3_qpack_encode_prefixed_int(out_block, 0x00, 7, cl_buf.len);
-            out_block.append(cl_buf);
+            h3_qpack_encode_decimal(out_block, cl);
         }
     }
 
@@ -540,10 +556,8 @@ fn h3_qpack_encode_response(
         if colon <= 0 { continue; }
         let kn = trim_ascii(line[..colon]);
         let kv = trim_ascii(line[colon + 1..]);
-        if hpack_is_hop_by_hop(kn) { continue; }
-        lname.clear();
-        append_ascii_lower(lname, kn);
-        if lname.len > 0 { h3_qpack_encode_literal(out_block, lname, kv); }
+        if hpack_is_hop_by_hop(kn) || ascii_eq_ignore_case(kn, "content-length") { continue; }
+        if kn.len > 0 { h3_qpack_encode_literal(out_block, kn, kv, true); }
     }
 }
 
@@ -603,8 +617,15 @@ struct H3ProxyArgs {
     shared_runtime_db: u64,
 }
 
+struct H3WorkerUpdate {
+    config: EdgeJobConfig,
+    policy_reader: u64,
+    runtime_db_path: u8[],
+}
+
 struct H3UniStream {
     conn_id: u64 = 0,
+    conn_index: i64 = -1,
     handle: u64 = 0,
     stream_id: u64 = 0,
     kind_known: bool = false,
@@ -615,7 +636,9 @@ struct H3UniStream {
 }
 
 struct H3BidiStream {
+    relay_slot: i64 = -1,
     conn_id: u64 = 0,
+    conn_index: i64 = -1,
     handle: u64 = 0,
     stream_id: u64 = 0,
     rx: Span = Span { .. },
@@ -651,11 +674,34 @@ struct H3Conn {
     last_active_ms: i64 = 0,
 }
 
+// Only requests with a pending origin or client write need a slot.
+// After response headers, metadata stays in the pool until settlement.
+struct H3RelaySlot {
+    blocked: bool = false,
+    revision: i64,
+    labels: RelayLabels,
+    state: Http1RelayState,
+    metadata: Span,
+    request: Span,
+    replay_request: Span,
+    send: Span,
+    wire: Span,
+    output: Span,
+    tail: Span,
+}
+
 root struct H3WorkerState {
     pool: slice_pool<u8>&,
     conns: H3Conn[>..] = [],
     unis: H3UniStream[>..] = [],
     bidis: H3BidiStream[>..] = [],
+    revision: i64 = 0,
+    relays: H3RelaySlot[>..] = [],
+    free_relays: i64[>..] = [],
+    poll_handles: i64[>..] = [],
+    poll_interests: u8[>..] = [],
+    poll_ready: u8[>..] = [],
+    poll_slots: i64[>..] = [],
     next_conn_id: u64 = 1,
 }
 
@@ -690,15 +736,16 @@ fn h3_pool_compact(pool: slice_pool<u8>&, span: Span&, used: i64&, off: i64&) {
     }
     if off >= 4096 {
         let rem_len = used - off;
-        for i in rem_len {
-            pool.items[span.off + i] = pool.items[span.off + off + i];
-        }
+        pool.items[span.off..span.off + rem_len].move_from(pool.items[span.off + off..span.off + used]);
         used = rem_len;
         off = 0;
     }
 }
 
-fn h3_find_conn(ws: H3WorkerState&, conn_id: u64) -> i64 {
+// Connections are swap-removed. An index is only a hint, always checked
+// against the stable ID before touching counters or stream state.
+fn h3_find_conn(ws: H3WorkerState&, conn_id: u64, hint: i64) -> i64 {
+    if hint >= 0 && hint < ws.conns.len && ws.conns[hint].id == conn_id { return hint; }
     for i in ws.conns.len {
         if ws.conns[i].id == conn_id { return i; }
     }
@@ -706,7 +753,7 @@ fn h3_find_conn(ws: H3WorkerState&, conn_id: u64) -> i64 {
 }
 
 fn h3_remove_uni(ws: H3WorkerState&, idx: i64) {
-    let cid = ws.unis[idx].conn_id;
+    let ci = h3_find_conn(ws, ws.unis[idx].conn_id, ws.unis[idx].conn_index);
     if ws.unis[idx].handle != 0 {
         quic_stream_free(ws.unis[idx].handle);
         ws.unis[idx].handle = 0;
@@ -715,12 +762,98 @@ fn h3_remove_uni(ws: H3WorkerState&, idx: i64) {
     let last = ws.unis.len - 1;
     if idx != last { ws.unis[idx] = ws.unis[last]; }
     let _ = ws.unis.pop();
-    let ci = h3_find_conn(ws, cid);
     if ci >= 0 && ws.conns[ci].active_unis > 0 { ws.conns[ci].active_unis--; }
 }
 
-fn h3_remove_bidi(ws: H3WorkerState&, idx: i64) {
-    let cid = ws.bidis[idx].conn_id;
+fn h3_save_relay(ws: H3WorkerState&, slot: i64, relay: Http1Relay&) {
+    ws.relays[slot].state = relay.state;
+    if relay.metadata.len > 0 { ws.relays[slot].metadata = edge_local_save_buf(ws.pool, relay.metadata); }
+    ws.relays[slot].request = edge_local_save_buf(ws.pool, relay.request);
+    ws.relays[slot].replay_request = edge_local_save_buf(ws.pool, relay.replay_request);
+    ws.relays[slot].send = edge_local_save_buf(ws.pool, relay.send);
+    let offset = if relay.state.http.phase == 0 && !relay.state.finishing { relay.state.body.offset } else { 0 };
+    ws.relays[slot].wire = edge_local_save_buf(ws.pool, relay.wire[offset..]);
+    if offset > 0 { ws.relays[slot].state.body.offset = 0; }
+    ws.relays[slot].output = edge_local_save_buf(ws.pool, relay.output);
+    ws.relays[slot].tail = edge_local_save_buf(ws.pool, relay.tail);
+    http1_reset_relay(relay);
+}
+
+fn h3_start_relay(ws: H3WorkerState&, bi: i64, relay: Http1Relay&, cfg: GatewayConfig&) {
+    var slot = ws.relays.len;
+    if ws.free_relays.len > 0 {
+        slot = ws.free_relays[ws.free_relays.len - 1];
+        let _ = ws.free_relays.pop();
+    } else {
+        ws.relays.push(H3RelaySlot { .. });
+    }
+    let f = relay.state.account.forwarding;
+    var labels = RelayLabels { captured: true, .. };
+    if !relay.state.account.inference.active && relay.state.account.platform.gateway_id.len == 0 {
+        labels.service = arena_push(relay.metadata, cfg_str(cfg, cfg.services[f.service].name));
+        labels.route = arena_push(relay.metadata, cfg_str(cfg, cfg.routers[f.route].name));
+        if f.circuit_breaker >= 0 {
+            labels.circuit = arena_push(relay.metadata, cfg_str(cfg, cfg.middlewares[f.circuit_breaker].name));
+        }
+    }
+    ws.bidis[bi].relay_slot = slot;
+    ws.relays[slot].blocked = false;
+    ws.relays[slot].revision = ws.revision;
+    ws.relays[slot].labels = labels;
+}
+
+fn h3_take_buf(pool: slice_pool<u8>&, saved: Span&, out: u8[>..]&) {
+    if saved.len == 0 { return; }
+    out.append(span_slice(pool.items, saved));
+    edge_local_free_buf(pool, saved);
+}
+
+fn h3_restore_relay(ws: H3WorkerState&, slot: i64, relay: Http1Relay&) {
+    http1_reset_relay(relay);
+    relay.state = ws.relays[slot].state;
+    relay.h3_retired = ws.relays[slot].revision != ws.revision;
+    if relay.state.http.phase != 0 { h3_take_buf(ws.pool, ws.relays[slot].metadata, relay.metadata); }
+    h3_take_buf(ws.pool, ws.relays[slot].request, relay.request);
+    h3_take_buf(ws.pool, ws.relays[slot].replay_request, relay.replay_request);
+    h3_take_buf(ws.pool, ws.relays[slot].send, relay.send);
+    h3_take_buf(ws.pool, ws.relays[slot].wire, relay.wire);
+    h3_take_buf(ws.pool, ws.relays[slot].output, relay.output);
+    h3_take_buf(ws.pool, ws.relays[slot].tail, relay.tail);
+}
+
+fn h3_finish_origin(ws: H3WorkerState&, bi: i64, relay: Http1Relay&, cfg: GatewayConfig&, balancer: BalancerPool&,
+    mw_state: MiddlewareState&, spool: UsageSpool&, stats: GatewayRuntimeStats&, up_pool: UpstreamPool&,
+    complete: bool, cancelled: bool,
+) {
+    let slot = ws.bidis[bi].relay_slot;
+    if relay.state.dial.worker > 0 { edge_cancel_origin_dial(relay.state.dial); }
+    // Buffered responses have already released their origin lease.
+    if relay.state.origin.service >= 0 {
+        if complete && relay.state.reused { stats.upstream_pool_hits++; }
+        if ws.relays[slot].revision == ws.revision {
+            finish_http_upstream(cfg, balancer, up_pool, relay.state.origin, complete, relay.state.origin_reusable, cancelled);
+        } else {
+            // The old balancer was discarded on reload. Never charge a new
+            // backend at the same numeric index or reuse its predecessor's fd.
+            upstream_close_raw(relay.state.origin.transport, relay.state.origin.tls_ctx);
+        }
+    }
+    h3_take_buf(ws.pool, ws.relays[slot].metadata, relay.metadata);
+    http1_settle_relay(relay, Transport { nonblocking: true, .. }, complete, cfg, mw_state, spool, stats, ws.relays[slot].labels, cancelled);
+    ws.free_relays.push(slot);
+    ws.bidis[bi].relay_slot = -1;
+    http1_reset_relay(relay);
+}
+
+fn h3_remove_bidi(ws: H3WorkerState&, idx: i64,
+    relay: Http1Relay&, cfg: GatewayConfig&, balancer: BalancerPool&, mw_state: MiddlewareState&, spool: UsageSpool&, stats: GatewayRuntimeStats&, up_pool: UpstreamPool&,
+) {
+    let slot = ws.bidis[idx].relay_slot;
+    if slot >= 0 {
+        h3_restore_relay(ws, slot, relay);
+        h3_finish_origin(ws, idx, relay, cfg, balancer, mw_state, spool, stats, up_pool, false, true);
+    }
+    let ci = h3_find_conn(ws, ws.bidis[idx].conn_id, ws.bidis[idx].conn_index);
     if ws.bidis[idx].handle != 0 {
         quic_stream_free(ws.bidis[idx].handle);
         ws.bidis[idx].handle = 0;
@@ -732,16 +865,17 @@ fn h3_remove_bidi(ws: H3WorkerState&, idx: i64) {
     let last = ws.bidis.len - 1;
     if idx != last { ws.bidis[idx] = ws.bidis[last]; }
     let _ = ws.bidis.pop();
-    let ci = h3_find_conn(ws, cid);
     if ci >= 0 && ws.conns[ci].active_bidis > 0 { ws.conns[ci].active_bidis--; }
 }
 
-fn h3_close_conn(ws: H3WorkerState&, ci: i64, app_err: u64) {
+fn h3_close_conn(ws: H3WorkerState&, ci: i64, app_err: u64,
+    relay: Http1Relay&, cfg: GatewayConfig&, balancer: BalancerPool&, mw_state: MiddlewareState&, spool: UsageSpool&, stats: GatewayRuntimeStats&, up_pool: UpstreamPool&,
+) {
     let cid = ws.conns[ci].id;
     var bi = ws.bidis.len;
     while bi > 0 {
         bi--;
-        if ws.bidis[bi].conn_id == cid { h3_remove_bidi(ws, bi); }
+        if ws.bidis[bi].conn_id == cid { h3_remove_bidi(ws, bi, relay, cfg, balancer, mw_state, spool, stats, up_pool); }
     }
     var ui = ws.unis.len;
     while ui > 0 {
@@ -852,30 +986,99 @@ fn h3_drive_uni_stream(ws: H3WorkerState&, ui: i64, ci: i64, io_scratch: u8[>..]
 }
 
 // Returns 0 = ok, >0 = HTTP/3 connection error code.
+fn h3_format_response(resp: HttpMessage&, headers: const u8[:], is_head: bool, header_block: u8[>..]&, out: u8[>..]&) {
+    let body = msg_str(resp, resp.body);
+    let send_body = !is_head && resp.status_code != 204 && resp.status_code != 304;
+    header_block.clear();
+    h3_qpack_encode_response(resp, headers, header_block, send_body,
+        if is_head || resp.status_code == 304 { resp.content_length } else { -1 });
+    out.clear();
+    let _ = h3_append_frame(out, H3_FRAME_HEADERS, header_block);
+    if send_body && body.len > 0 { let _ = h3_append_frame(out, H3_FRAME_DATA, body); }
+}
+
+fn h3_drive_relay(ws: H3WorkerState&, bi: i64, relay: Http1Relay&, cfg: GatewayConfig&, balancer: BalancerPool&,
+    mw_state: MiddlewareState&, spool: UsageSpool&, stats: GatewayRuntimeStats&, up_pool: UpstreamPool&,
+    resp: HttpMessage&, out_done: bool&, out_wrote: bool&,
+) {
+    let handle = ws.bidis[bi].handle;
+    let cancelled = quic_stream_cancelled(handle);
+    relay.h3_stream = handle;
+    let before = relay.state.transmitted;
+    let had_output = relay.output.len > 0;
+    let waiting_head = relay.state.http.phase != 0;
+    let client = Transport { nonblocking: true, .. };
+    var rc: i32 = -1;
+    if !cancelled {
+        rc = if relay.state.http.phase == 0 { HTTP1_UPSTREAM_RESPONSE_READY }
+            else { http1_drive_upstream(relay, client, cfg, balancer, mw_state, up_pool, stats, false, resp) };
+        if rc == HTTP1_UPSTREAM_RESPONSE_READY { rc = http1_drive_relay(relay, client); }
+    }
+    out_wrote = relay.state.transmitted > before || (had_output && relay.output.len == 0) ||
+        (waiting_head && relay.state.http.phase == 0 && relay.output.len == 0);
+    if rc == 0 {
+        h3_save_relay(ws, ws.bidis[bi].relay_slot, relay);
+        return;
+    }
+    let complete = rc > 0 && quic_stream_conclude(handle);
+    if !complete {
+        let _ = quic_stream_reset(handle, if cancelled { H3_ERR_REQUEST_CANCELLED } else { H3_ERR_INTERNAL_ERROR });
+    }
+    h3_finish_origin(ws, bi, relay, cfg, balancer, mw_state, spool, stats, up_pool, complete, cancelled);
+    out_done = true;
+    out_wrote = true;
+}
+
 fn h3_drive_bidi_stream(
     ws: H3WorkerState&, bi: i64, ci: i64, huff_tree: const HpackHuffNode[:], entrypoint: const u8[:],
     cfg: GatewayConfig&, balancer: BalancerPool&, mw_state: MiddlewareState&,
     pa: PlatformAdmission&, spool: UsageSpool&, stats: GatewayRuntimeStats&,
     up_pool: UpstreamPool&, req_scratch: HttpMessage&, resp_scratch: HttpMessage&,
     io_scratch: u8[>..]&, extra_resp_hdrs: u8[>..]&, hblock_scratch: u8[>..]&,
-    out_done: bool&, out_wrote: bool&,
+    fields: H3HeaderScratch&, relay: Http1Relay&, out_done: bool&, out_wrote: bool&,
 ) -> u64 {
     out_done = false;
     out_wrote = false;
+    if ws.bidis[bi].relay_slot >= 0 {
+        let slot = ws.bidis[bi].relay_slot;
+        if ws.relays[slot].blocked && !quic_stream_cancelled(ws.bidis[bi].handle) { return 0; }
+        h3_restore_relay(ws, slot, relay);
+        h3_drive_relay(ws, bi, relay, cfg, balancer, mw_state, spool, stats, up_pool, resp_scratch, out_done, out_wrote);
+        return 0;
+    }
+    var decoded = false;
     if !ws.bidis[bi].fin_received {
+        io_scratch.clear();
         for _ in 16 {
-            io_scratch.clear();
             let n = quic_stream_read(ws.bidis[bi].handle, io_scratch, 16384);
-            if n > 0 {
-                h3_pool_append(ws.pool, ws.bidis[bi].rx, ws.bidis[bi].rx_len, io_scratch);
-                continue;
-            }
+            if n > 0 { continue; }
             if n == 0 { ws.bidis[bi].fin_received = true; break; }
             if n == -2 { break; }
             out_done = true;
             return 0;
         }
-        loop {
+        // A complete, single HEADERS frame can be decoded before the worker
+        // reuses its read buffer. Fragmented requests retain per-stream storage.
+        if ws.bidis[bi].fin_received && !ws.bidis[bi].headers_seen && ws.bidis[bi].rx_len == 0 {
+            var kind: u64 = 0;
+            var start: i64 = 0;
+            var size: i64 = 0;
+            var end_pos: i64 = 0;
+            if h3_frame_peek(io_scratch, 0, kind, start, size, end_pos) == 1 &&
+                kind == H3_FRAME_HEADERS && end_pos == io_scratch.len {
+                if !h3_decode_fields(huff_tree, io_scratch[start..], req_scratch, fields) {
+                    let _ = quic_stream_reset(ws.bidis[bi].handle, H3_ERR_MESSAGE_ERROR);
+                    out_done = true;
+                    return 0;
+                }
+                ws.bidis[bi].headers_seen = true;
+                decoded = true;
+            }
+        }
+        if !decoded {
+            h3_pool_append(ws.pool, ws.bidis[bi].rx, ws.bidis[bi].rx_len, io_scratch);
+        }
+        while ws.bidis[bi].rx_off < ws.bidis[bi].rx_len {
             var ftype: u64 = 0;
             var poff: i64 = 0;
             var plen: i64 = 0;
@@ -935,7 +1138,7 @@ fn h3_drive_bidi_stream(
         }
         ws.bidis[bi].dispatched = true;
         let hslice = span_slice(ws.pool.items, Span { off: ws.bidis[bi].hdr_block.off, len: ws.bidis[bi].hdr_len });
-        if !h3_qpack_decode_request_headers(huff_tree, hslice, req_scratch) {
+        if !decoded && !h3_decode_fields(huff_tree, hslice, req_scratch, fields) {
             let _ = quic_stream_reset(ws.bidis[bi].handle, H3_ERR_MESSAGE_ERROR);
             out_done = true;
             return 0;
@@ -957,29 +1160,27 @@ fn h3_drive_bidi_stream(
         msg_reset(resp_scratch);
         extra_resp_hdrs.clear();
         var streamed = false;
-        let dummy_t = Transport { .. };
+        let dummy_t = Transport { nonblocking: true, .. };
+        relay.h3_stream = ws.bidis[bi].handle;
         let _ = execute_edge_request_ex(
             dummy_t, true, req_scratch, cfg, balancer, mw_state, pa, spool, stats,
-            resp_scratch, extra_resp_hdrs, 0, streamed, up_pool, null,
+            resp_scratch, extra_resp_hdrs, 0, streamed, up_pool, null, relay,
         );
+        if relay.state.active {
+            h3_start_relay(ws, bi, relay, cfg);
+            h3_drive_relay(ws, bi, relay, cfg, balancer, mw_state, spool, stats, up_pool, resp_scratch, out_done, out_wrote);
+            return 0;
+        }
+        relay.h3_stream = 0;
 
         let is_head = bytes_eq(msg_str(req_scratch, req_scratch.method), "HEAD");
-        let resp_body = msg_str(resp_scratch, resp_scratch.body);
-        hblock_scratch.clear();
-        h3_qpack_encode_response(
-            resp_scratch, extra_resp_hdrs, hblock_scratch,
-            !is_head && resp_scratch.status_code != 204 && resp_scratch.status_code != 304,
-            if is_head || resp_scratch.status_code == 304 { resp_scratch.content_length } else { -1 },
-        );
-        io_scratch.clear();
-        let _ = h3_append_frame(io_scratch, H3_FRAME_HEADERS, hblock_scratch);
-        if !is_head && resp_scratch.status_code != 204 && resp_scratch.status_code != 304 && resp_body.len > 0 {
-            let _ = h3_append_frame(io_scratch, H3_FRAME_DATA, resp_body);
-        }
+        h3_format_response(resp_scratch, extra_resp_hdrs, is_head, hblock_scratch, io_scratch);
         // Fast path: try immediate single-shot write + conclude without pool copy!
         let fast_w = quic_stream_write(ws.bidis[bi].handle, io_scratch);
         if fast_w == io_scratch.len {
-            let _ = quic_stream_conclude(ws.bidis[bi].handle);
+            if !quic_stream_conclude(ws.bidis[bi].handle) {
+                let _ = quic_stream_reset(ws.bidis[bi].handle, H3_ERR_INTERNAL_ERROR);
+            }
             out_wrote = true;
             out_done = true;
             return 0;
@@ -1008,12 +1209,99 @@ fn h3_drive_bidi_stream(
             }
         }
         if ws.bidis[bi].tx_off >= ws.bidis[bi].tx_len {
-            let _ = quic_stream_conclude(ws.bidis[bi].handle);
+            if !quic_stream_conclude(ws.bidis[bi].handle) {
+                let _ = quic_stream_reset(ws.bidis[bi].handle, H3_ERR_INTERNAL_ERROR);
+            }
             out_wrote = true;
             out_done = true;
         }
     }
     return 0;
+}
+
+// Wait for the shared UDP socket and pending origins in one poll. A stream
+// blocked on an origin keeps its buffers in the pool, including while sibling
+// requests run. Check QUIC cancellation even when the origin is silent.
+fn h3_wait_io(ws: H3WorkerState&, listener: u64, busy: bool) -> i32 {
+    var wait_ms: i32 = if busy { 0 } else { 10 };
+    if ws.bidis.len == 0 { return quic_listener_poll(listener, wait_ms); }
+    let udp = quic_listener_wait_fd(listener, wait_ms);
+    if udp <= 0 { return -1; }
+    ws.poll_handles.clear();
+    ws.poll_interests.clear();
+    ws.poll_slots.clear();
+    ws.poll_handles.push(udp);
+    ws.poll_interests.push(1);
+    let now = clock_ns();
+    for stream in ws.bidis {
+        let slot = stream.relay_slot;
+        if slot < 0 {
+            if wait_ms > 1 { wait_ms = 1; }
+            continue;
+        }
+        let saved .= ws.relays[slot];
+        saved.blocked = false;
+        let state .= saved.state;
+        let handle = if state.dial.worker > 0 { state.dial.wakeup.reader } else { state.origin.transport.net_fd };
+        if state.origin_events == 0 || handle <= 0 {
+            if saved.output.len == 0 { wait_ms = 0; }
+            else if wait_ms > 1 { wait_ms = 1; }
+            continue;
+        }
+        let deadline = if state.dial.worker > 0 { state.http.timings.first_deadline_ns } else { state.wake_at };
+        if deadline <= now {
+            wait_ms = 0;
+            continue;
+        }
+        if wait_ms > 0 {
+            let remaining = (deadline - now) / 1000000;
+            if remaining < wait_ms { wait_ms = remaining as! i32; }
+        }
+        ws.poll_slots.push(slot);
+        ws.poll_handles.push(handle);
+        ws.poll_interests.push(state.origin_events);
+    }
+    if ws.poll_slots.len == 0 { return quic_listener_poll(listener, wait_ms); }
+    ws.poll_ready.clear();
+    ws.poll_ready.resize(ws.poll_handles.len, 0);
+    let rc = socket_poll_wait(ws.poll_handles, ws.poll_interests, ws.poll_ready, wait_ms);
+    if quic_listener_poll(listener, 0) < 0 || rc < 0 { return -1; }
+    if rc > 0 {
+        for i in ws.poll_slots.len {
+            ws.relays[ws.poll_slots[i]].blocked = ws.poll_ready[i + 1] == 0;
+        }
+    }
+    return ws.poll_ready[0] as i32;
+}
+
+fn h3_install_snapshot(update: const H3WorkerUpdate&, cfg: GatewayConfig&, mw: MiddlewareState&,
+    pa: PlatformAdmission&, spool: UsageSpool&, initial: bool,
+) -> bool {
+    let saved = update.config;
+    var next = GatewayConfig { .. };
+    var err: u8[>..] = [];
+    if !parse_and_validate_gateway_config(saved.cfg_text, next, err) { return false; }
+    if saved.managed_snapshot_generation > 0 && !normalize_managed_node_config(next, err) { return false; }
+    if initial {
+        pa.policy_reader = update.policy_reader;
+        if update.runtime_db_path.len > 0 {
+            mw.volatile_policy_db = 0;
+            if !middleware_open_rl_db(mw, update.runtime_db_path) ||
+                !admission_open_budget_db(pa, update.runtime_db_path) { return false; }
+        } else {
+            pa.budget_db = mw.volatile_policy_db;
+            pa.shared_budget_db = true;
+        }
+    }
+    if !usage_spool_init(spool, saved.usage_dir) { return false; }
+    admission_set_signer(pa, saved.signing_priv, saved.signing_kid, saved.issuer);
+    mw.static_cache_revision = saved.cfg_version;
+    next.managed_snapshot_generation = saved.managed_snapshot_generation;
+    next.managed_snapshot_expiry = saved.managed_snapshot_expiry;
+    const for <Name, Field> in fields<GatewayConfig> {
+        cfg.Field = copy(next.Field);
+    }
+    return true;
 }
 
 thread_fn h3_proxy_worker(args: H3ProxyArgs) {
@@ -1027,7 +1315,9 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
         static_cache_db: args.shared_runtime_db,
         ..
     };
-    var pa = PlatformAdmission { .. };
+    var pa = PlatformAdmission { policy_revision: -1, .. };
+    defer middleware_close_rl_db(mw_state);
+    defer if !pa.shared_budget_db { admission_close_budget_db(pa); };
     var spool = UsageSpool { .. };
     var stats = GatewayRuntimeStats { .. };
     var up_pool = UpstreamPool { .. };
@@ -1041,39 +1331,40 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
     var extra_hdr_scratch: u8[>..] = [];
     var hblock_scratch: u8[>..] = [];
 
+    var fields = H3HeaderScratch { .. };
+    var relay = Http1Relay { .. };
     var byte_pool = slice_pool<u8> { .. };
     var ws = H3WorkerState { pool: byte_pool, .. };
-    defer {
-        while ws.conns.len > 0 {
-            h3_close_conn(ws, ws.conns.len - 1, H3_ERR_NO_ERROR);
-        }
-    }
-
     var config_text: u8[>..] = [];
     var activated = false;
     var check_ticks: i64 = 0;
     var ep_max_conns: i64 = 0;
     var did_work = false;
-    defer {
-        if stats.total_requests > 0 {
-            edge_stats_publish_local(args.shared_stats, stats, 0, cfg.metrics_enabled);
-        }
-    }
+    defer edge_stats_publish_local(args.shared_stats, stats, spool.recorded_count, cfg.metrics_enabled);
 
     while !stop_requested() {
-        if !activated || check_ticks == 0 {
+        if !activated || check_ticks == 0 || cfg.managed_snapshot_generation != snapshot_generation_get() {
             config_text.clear();
             let urc = channel::try_recv(args.updates, config_text);
             if urc < 0 { break; }
             if urc > 0 {
-                var err: u8[>..] = [];
-                gateway_config_reset(cfg);
-                if parse_and_validate_gateway_config(config_text, cfg, err) {
-                    balancer_sync_with_config(balancer, cfg);
-                    let ep_i = find_entrypoint_index(cfg, args.entrypoint);
-                    ep_max_conns = if ep_i >= 0 { cfg.entrypoints[ep_i].max_connections } else { 0 };
-                    activated = true;
+                let rows, valid = from_bytes<H3WorkerUpdate[>..]>(config_text);
+                var installed = false;
+                if valid && rows.len == 1 {
+                    for update in rows {
+                        installed = h3_install_snapshot(update, cfg, mw_state, pa, spool, !activated);
+                        if installed { ws.revision = update.config.cfg_version; }
+                    }
                 }
+                if !installed {
+                    write_stderr("kgateway: HTTP/3 configuration unavailable\n");
+                    break;
+                }
+                upstream_pool_close_all(up_pool);
+                balancer_sync_with_config(balancer, cfg);
+                let ep_i = find_entrypoint_index(cfg, args.entrypoint);
+                ep_max_conns = if ep_i >= 0 { cfg.entrypoints[ep_i].max_connections } else { 0 };
+                activated = true;
             }
             if !activated {
                 sleep_ms(5);
@@ -1081,9 +1372,14 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
             }
         }
 
-        let wait_ms: i32 = if did_work { 0 } else if ws.conns.len > 0 { 1 } else { 10 };
-        let poll_rc = quic_listener_poll(args.quic_listener, wait_ms);
+        let generation = cfg.managed_snapshot_generation;
+        let poll_rc = h3_wait_io(ws, args.quic_listener, did_work);
         did_work = poll_rc > 0;
+        if generation != snapshot_generation_get() && check_ticks != 0 {
+            check_ticks = 0;
+            did_work = true;
+            continue;
+        }
         let now_ms = clock_ns() / 1000000;
         check_ticks++;
         if check_ticks >= 32 { check_ticks = 0; }
@@ -1112,7 +1408,6 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
             if w > 0 { nc.ctrl_tx_off = w; }
             ws.conns.push(nc);
         }
-        if did_work { let _ = quic_listener_poll(args.quic_listener, 0); }
 
         // Tick connections, flush control streams, and accept incoming streams.
         var ci = ws.conns.len;
@@ -1153,7 +1448,7 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
                             break;
                         }
                         ws.conns[ci].active_unis++;
-                        ws.unis.push(H3UniStream { conn_id: ws.conns[ci].id, handle: sh, stream_id: sid, .. });
+                        ws.unis.push(H3UniStream { conn_id: ws.conns[ci].id, conn_index: ci, handle: sh, stream_id: sid, .. });
                     } else {
                         if !h3_active_streams_can_admit(ws.conns[ci].active_bidis, H3_MAX_CONCURRENT_STREAMS) {
                             let _ = quic_stream_reset(sh, H3_ERR_REQUEST_REJECTED);
@@ -1164,7 +1459,7 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
                             ws.conns[ci].last_bidi_id = sid as i64;
                         }
                         ws.conns[ci].active_bidis++;
-                        ws.bidis.push(H3BidiStream { conn_id: ws.conns[ci].id, handle: sh, stream_id: sid, .. });
+                        ws.bidis.push(H3BidiStream { conn_id: ws.conns[ci].id, conn_index: ci, handle: sh, stream_id: sid, .. });
                     }
                 }
             }
@@ -1175,7 +1470,7 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
             }
 
             if drop_conn {
-                h3_close_conn(ws, ci, drop_err);
+                h3_close_conn(ws, ci, drop_err, relay, cfg, balancer, mw_state, spool, stats, up_pool);
             }
         }
 
@@ -1185,12 +1480,13 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
             var ui = ws.unis.len;
             while ui > 0 {
                 ui--;
-                let ci = h3_find_conn(ws, ws.unis[ui].conn_id);
+                let ci = h3_find_conn(ws, ws.unis[ui].conn_id, ws.unis[ui].conn_index);
                 if ci < 0 { h3_remove_uni(ws, ui); continue; }
+                ws.unis[ui].conn_index = ci;
                 var u_done = false;
                 let u_err = h3_drive_uni_stream(ws, ui, ci, io_scratch, u_done);
                 if u_err != 0 {
-                    h3_close_conn(ws, ci, u_err);
+                    h3_close_conn(ws, ci, u_err, relay, cfg, balancer, mw_state, spool, stats, up_pool);
                     if ui > ws.unis.len { ui = ws.unis.len; }
                 } else if u_done {
                     did_work = true;
@@ -1204,32 +1500,36 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
         var bi = ws.bidis.len;
         while bi > 0 {
             bi--;
-            let ci = h3_find_conn(ws, ws.bidis[bi].conn_id);
-            if ci < 0 { h3_remove_bidi(ws, bi); continue; }
+            let ci = h3_find_conn(ws, ws.bidis[bi].conn_id, ws.bidis[bi].conn_index);
+            if ci < 0 { h3_remove_bidi(ws, bi, relay, cfg, balancer, mw_state, spool, stats, up_pool); continue; }
+            ws.bidis[bi].conn_index = ci;
             var b_done = false;
             var b_wrote = false;
             let b_err = h3_drive_bidi_stream(
                 ws, bi, ci, huff_tree, args.entrypoint,
                 cfg, balancer, mw_state, pa, spool, stats, up_pool,
                 req_scratch, resp_scratch, io_scratch, extra_hdr_scratch, hblock_scratch,
-                b_done, b_wrote,
+                fields, relay, b_done, b_wrote,
             );
             if b_wrote { any_wrote = true; did_work = true; }
             if b_err != 0 {
-                h3_close_conn(ws, ci, b_err);
+                h3_close_conn(ws, ci, b_err, relay, cfg, balancer, mw_state, spool, stats, up_pool);
                 if bi > ws.bidis.len { bi = ws.bidis.len; }
             } else if b_done {
                 did_work = true;
                 ws.conns[ci].last_active_ms = now_ms;
-                h3_remove_bidi(ws, bi);
+                h3_remove_bidi(ws, bi, relay, cfg, balancer, mw_state, spool, stats, up_pool);
             }
         }
         if any_wrote {
             let _ = quic_listener_poll(args.quic_listener, 0);
         }
 
-        if stats.total_requests >= 64 || (!did_work && stats.total_requests > 0) {
-            edge_stats_publish_local(args.shared_stats, stats, 0, cfg.metrics_enabled);
+        // Completions can arrive long after the dispatch counters were flushed.
+        let settled = stats.proxied_requests + stats.rejected_requests + stats.upstream_errors;
+        if settled >= 64 || (!did_work && (settled > 0 || spool.recorded_count > 0)) {
+            edge_stats_publish_local(args.shared_stats, stats, spool.recorded_count, cfg.metrics_enabled);
+            spool.recorded_count = 0;
             edge_stats_reset_local(stats);
         }
     }
@@ -1247,27 +1547,32 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
     }
     let _ = quic_listener_poll(args.quic_listener, 0);
     if ws.bidis.len > 0 {
+        for &saved in ws.relays { saved.blocked = false; }
         let drain_end_ms = clock_ns() / 1000000 + 200;
         while ws.bidis.len > 0 && (clock_ns() / 1000000) < drain_end_ms {
             let _ = quic_listener_poll(args.quic_listener, 2);
             var bi = ws.bidis.len;
             while bi > 0 {
                 bi--;
-                let ci = h3_find_conn(ws, ws.bidis[bi].conn_id);
-                if ci < 0 { h3_remove_bidi(ws, bi); continue; }
+                let ci = h3_find_conn(ws, ws.bidis[bi].conn_id, ws.bidis[bi].conn_index);
+                if ci < 0 { h3_remove_bidi(ws, bi, relay, cfg, balancer, mw_state, spool, stats, up_pool); continue; }
+                ws.bidis[bi].conn_index = ci;
                 var b_done = false;
                 var b_wrote = false;
                 let b_err = h3_drive_bidi_stream(
                     ws, bi, ci, huff_tree, args.entrypoint,
                     cfg, balancer, mw_state, pa, spool, stats, up_pool,
                     req_scratch, resp_scratch, io_scratch, extra_hdr_scratch, hblock_scratch,
-                    b_done, b_wrote,
+                    fields, relay, b_done, b_wrote,
                 );
                 if b_wrote { let _ = quic_conn_tick(ws.conns[ci].handle); }
                 if b_err != 0 || b_done {
-                    h3_remove_bidi(ws, bi);
+                    h3_remove_bidi(ws, bi, relay, cfg, balancer, mw_state, spool, stats, up_pool);
                 }
             }
         }
+    }
+    while ws.conns.len > 0 {
+        h3_close_conn(ws, ws.conns.len - 1, H3_ERR_NO_ERROR, relay, cfg, balancer, mw_state, spool, stats, up_pool);
     }
 }

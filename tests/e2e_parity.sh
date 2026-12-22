@@ -2347,6 +2347,7 @@ S17_PAST_OBS="$(python3 -c 'import datetime; print((datetime.datetime.now(dateti
 
 python3 - <<PY &
 import http.server, socketserver, threading, time, json
+from pathlib import Path
 
 class T(socketserver.ThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
@@ -2359,7 +2360,16 @@ def make_unit_h(unit):
             ln = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(ln) if ln > 0 else b""
             if b'"slow":true' in raw or b'"slow": true' in raw:
+                # Keep the original minimum hold and also synchronize with the
+                # full-pool probe on hosts with long scheduling delays.
+                Path("$TMP/s17/occupied").touch()
                 time.sleep(1.5)
+                deadline = time.monotonic() + 6
+                while not Path("$TMP/s17/release").exists():
+                    if time.monotonic() >= deadline:
+                        self.send_error(504)
+                        return
+                    time.sleep(0.01)
             b = json.dumps({
                 "id": "x",
                 "object": "chat.completion",
@@ -2465,10 +2475,11 @@ inference {
 }
 EOF
 
-"$BIN" validate --config "$TMP/s17/gw.acl" | grep -q "OK: valid gateway configuration"
+"$BIN" validate --config "$TMP/s17/gw.acl" >"$TMP/s17/validation.txt"
+grep -q "OK: valid gateway configuration" "$TMP/s17/validation.txt"
 S17_SUM="$("$BIN" config --config "$TMP/s17/gw.acl" summary)"
-echo "$S17_SUM" | grep -q "Configuration summary"
-echo "$S17_SUM" | grep -q "  Services:    1"
+grep -q "Configuration summary" <<<"$S17_SUM"
+grep -q "  Services:    1" <<<"$S17_SUM"
 test "$("$BIN" config --config "$TMP/s17/gw.acl" routes)" = "$(printf 'r-llm\tservice=llm\trule=PathPrefix(`/v1`)\tentrypoints=http')"
 test "$("$BIN" config --config "$TMP/s17/gw.acl" providers)" = "none"
 
@@ -2489,6 +2500,24 @@ for _ in 1 2 3; do
     curl -sf -H "Content-Type: application/json" -d '{"model":"m"}' "http://127.0.0.1:$S17_GW_PORT/v1/chat/completions" | grep -q '"unit":"unit-b"'
 done
 
+# Race a new connection against completion accounting on the previous one.
+# All upstream responses are complete, so a single worker slot must suffice.
+python3 - "$S17_GW_PORT" <<'PYTHON'
+import http.client
+import json
+import sys
+
+for attempt in range(16):
+    connection = http.client.HTTPConnection("127.0.0.1", int(sys.argv[1]), timeout=5)
+    try:
+        connection.request("POST", "/v1/chat/completions", b'{"model":"m"}', {"Content-Type": "application/json"})
+        response = connection.getresponse()
+        body = json.loads(response.read())
+        assert response.status == 200 and body["unit"] == "unit-b", (attempt, response.status, body)
+    finally:
+        connection.close()
+PYTHON
+
 cat > "$TMP/s17/put_swap.json" <<EOF
 {"workers":{
   "unit-a":{"target":{"target_id":"$S17_T","unit_id":"unit-a","generation":1},"schema":"a3s.power.worker-observation.v1","worker_epoch":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","observation_generation":2,"observed_at":"$S17_OBS","expires_at":"$S17_EXP","phases":["aggregated"],"ready_phases":["aggregated"],"prompt_cache_capable":false,"state_transfer_capable":false,"active_limit":8,"active":0,"waiting":0,"prompt_cache_supported":false,"prompt_cache_entries":0,"prompt_cache_capacity":0,"prompt_cache_pressure_basis_points":0,"transfer_health":"unsupported"},
@@ -2507,8 +2536,8 @@ done
 test "$S17_SWAP_OK" = "1"
 
 S17_GET_W="$(curl -sf -H "Authorization: Bearer s17-token" "http://127.0.0.1:$S17_MGMT_PORT/api/gateway/inference/workers")"
-echo "$S17_GET_W" | grep -q '"unit_id":"unit-a"'
-echo "$S17_GET_W" | grep -q '"fresh":true'
+grep -q '"unit_id":"unit-a"' <<<"$S17_GET_W"
+grep -q '"fresh":true' <<<"$S17_GET_W"
 
 cat > "$TMP/s17/put_exp.json" <<EOF
 {"workers":{
@@ -2518,11 +2547,18 @@ cat > "$TMP/s17/put_exp.json" <<EOF
 EOF
 test "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer s17-token" -H "Content-Type: application/json" -d @"$TMP/s17/put_exp.json" "http://127.0.0.1:$S17_MGMT_PORT/api/gateway/inference/workers")" = "422"
 
-curl -s -o "$TMP/s17/slow.body" -H "Content-Type: application/json" -d '{"model":"m","slow":true}' "http://127.0.0.1:$S17_GW_PORT/v1/chat/completions" &
+curl -fsS --max-time 12 -o "$TMP/s17/slow.body" -H "Content-Type: application/json" -d '{"model":"m","slow":true}' "http://127.0.0.1:$S17_GW_PORT/v1/chat/completions" &
 S17_SLOW_PID=$!
-sleep 0.3
-S17_429_CODE="$(curl -s -D "$TMP/s17/pfull.hdr" -o "$TMP/s17/pfull.body" -w '%{http_code}' -H "Content-Type: application/json" -d '{"model":"m"}' "http://127.0.0.1:$S17_GW_PORT/v1/chat/completions")"
+for _ in $(seq 1 100); do
+    if test -f "$TMP/s17/occupied"; then break; fi
+    kill -0 "$S17_SLOW_PID"
+    sleep 0.05
+done
+test -f "$TMP/s17/occupied"
+S17_429_CODE="$(curl -sS --max-time 5 -D "$TMP/s17/pfull.hdr" -o "$TMP/s17/pfull.body" -w '%{http_code}' -H "Content-Type: application/json" -d '{"model":"m"}' "http://127.0.0.1:$S17_GW_PORT/v1/chat/completions")"
+touch "$TMP/s17/release"
 wait "$S17_SLOW_PID"
+grep -q '"object":"chat.completion"' "$TMP/s17/slow.body"
 test "$S17_429_CODE" = "429"
 grep -q "pool_queue_full" "$TMP/s17/pfull.body"
 grep -qi '^retry-after: 1' "$TMP/s17/pfull.hdr"

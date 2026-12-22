@@ -326,15 +326,36 @@ fn update_gateway_udp(live: GatewayListeners&, config_text: const u8[:]) {
     }
 }
 
-fn update_gateway_h3(live: GatewayListeners&, config_text: const u8[:]) {
+// Publish the same committed generation, expiry, policy and usage context
+// as the TCP edge workers. A bare ACL cannot identify a managed generation.
+fn update_gateway_h3(live: GatewayListeners&, cfg: GatewayConfig&, version: i64, config_text: const u8[:],
+    pa: PlatformAdmission&, runtime_db_path: const u8[:], usage_dir: const u8[:],
+) {
+    var image: u8[>..] = [];
     for listener in live.listeners {
         if !listener.http3_enabled || listener.h3_worker_count <= 0 { continue; }
+        if image.len == 0 {
+            var rows: H3WorkerUpdate[>..] = [H3WorkerUpdate {
+                config: EdgeJobConfig {
+                    cfg_version: version,
+                    managed_snapshot_generation: cfg.managed_snapshot_generation,
+                    managed_snapshot_expiry: cfg.managed_snapshot_expiry,
+                    cfg_text: h2_owned_bytes(config_text),
+                    signing_priv: copy(pa.signing_priv_pem), signing_kid: copy(pa.signing_kid),
+                    issuer: copy(pa.issuer), usage_dir: h2_owned_bytes(usage_dir),
+                },
+                policy_reader: pa.policy_writer, runtime_db_path: h2_owned_bytes(runtime_db_path),
+            }];
+            image.append(to_bytes(rows));
+        }
         for wi in listener.h3_worker_count {
             if listener.h3_workers[wi] < 0 { continue; }
             let updates = listener.h3_updates[wi];
             var superseded: u8[>..] = [];
             let _ = channel::try_recv(updates, superseded);
-            let _ = channel::try_send(updates, config_text);
+            if channel::try_send(updates, image) <= 0 {
+                write_stderr("kgateway: failed publishing HTTP/3 configuration\n");
+            }
         }
     }
 }
@@ -372,7 +393,6 @@ fn commit_gateway_listeners(
     }
     prepared.clear();
     update_gateway_udp(live, config_text);
-    update_gateway_h3(live, config_text);
 }
 
 fn snapshot_apply_gateway_listeners(

@@ -2545,7 +2545,7 @@ static inline void kgw_tunnel_forward_one(int32_t i, kgw_socket_handles src_fds,
 }
 
 void kgw_tunnel_forward_batch(int32_t count, kgw_socket_handles src_fds, kgw_socket_handles dst_fds,
-                              kgw_socket_events dirs, uint64_t buf_handle,
+                              kgw_socket_events dirs, uint8_t reply_first, uint64_t buf_handle,
                               kgw_socket_events out_rc, kgw_i64_mut out_lens) {
     if (!buf_handle || count <= 0) return;
     if (count > 128) count = 128;
@@ -2555,14 +2555,11 @@ void kgw_tunnel_forward_batch(int32_t count, kgw_socket_handles src_fds, kgw_soc
 #ifdef MSG_NOSIGNAL
     sflags |= MSG_NOSIGNAL;
 #endif
-    /* Adaptive dispatch with a single L1-hot 4 KiB stack buffer:
-     * - Small batches (<= 24, e.g. tcp64/ws64): single-pass FIFO for peak throughput & lowest latency.
-     * - Larger batches (> 24, e.g. tcp256): reply-first (origin->client in pass 1 while collecting
-     *   compact req_idx[], then client->origin over exact req_cnt without rescanning dirs[]). */
+    /* K chooses the batch size and order. Reuse one hot scratch buffer and
+     * retain only unsent suffixes for the nonblocking write path. */
     uint8_t fast_buf[4096];
     int32_t req_idx[128];
     int32_t req_cnt = 0;
-    int reply_first = count > 24;
     for (int32_t i = 0; i < count; i++) {
         out_rc.data[i] = 0;
         out_lens.data[i] = 0;
@@ -2592,14 +2589,13 @@ static void kgw_init_base_affinity(void) {
 
 void kgw_pin_tunnel_worker_pair(int32_t worker_idx) {
 #ifdef __linux__
-    /* Capture inherited CPU mask once. worker_idx < 0 restores full inherited
-     * affinity (used when active_socks > 48 so all 4 workers float freely around
-     * loopback softirq under tcp256); 0..3 pins to parity 2-core subsets ({0,2}
-     * vs {1,3}) so tcp64/websocket64's 2 primary workers stay disjoint. */
+    /* Nonnegative indexes select disjoint parity subsets. A negative index
+     * selects a single CPU for each busy worker when at least four CPUs are
+     * available, otherwise it restores the inherited mask. */
     pthread_once(&kgw_affinity_once, kgw_init_base_affinity);
     if (!kgw_base_affinity_ok) return;
     if (worker_idx < 0) {
-        int solo_idx = (-worker_idx) - 1;
+        int solo_idx = -(worker_idx + 1);
         int allowed_solo[256];
         int ns = 0;
         for (int c = 0; c < CPU_SETSIZE && ns < 256; c++) {

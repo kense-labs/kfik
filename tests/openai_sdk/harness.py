@@ -14,8 +14,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-import httpx
-
 from fake_backend import FakeOpenAIBackend
 
 
@@ -53,6 +51,8 @@ class GatewayHarness:
         return f"http://127.0.0.1:{self.traffic_port}/v1"
 
     async def start(self) -> None:
+        import httpx
+
         await self.backend.start()
         self.traffic_port = _unused_tcp_port()
         self.management_port = _unused_tcp_port()
@@ -210,6 +210,8 @@ class GatewayHarness:
             self.process.send_signal(signal.SIGINT)
 
     async def _wait_for_management(self) -> None:
+        import httpx
+
         headers = {"Authorization": f"Bearer {TEST_ADMIN_TOKEN}"}
         async with httpx.AsyncClient(timeout=0.2) as client:
             for _ in range(100):

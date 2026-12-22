@@ -1,0 +1,14 @@
+{
+  "layout": "balanced",
+  "profiles": [
+    "tcp-large"
+  ],
+  "seconds": 5,
+  "warmup": 1,
+  "proxy": "0-3",
+  "origin": "4-7",
+  "client": "8-11",
+  "started": "2026-12-22T06:30:55.582009+00:00",
+  "finished": "2026-12-22T06:31:39.682645+00:00",
+  "failed": false
+}

@@ -259,7 +259,7 @@ fn test_b3_tracing_and_observability_toggle() {
 
     // 1. B3 single header
     make_res_req("GET", "/", "b3", "80f198ee56343ba864fe8b2a57d3eff7-e457b5a2e4d86bd1-1", "", "", "", "", req);
-    kgateway::prepare_trace_and_req_id(req, req_hdrs, resp_hdrs);
+    assert(kgateway::prepare_trace_and_req_id(req, req_hdrs, resp_hdrs));
     assert(kgateway::find_bytes(resp_hdrs, "traceparent: 00-80f198ee56343ba864fe8b2a57d3eff7-") >= 0);
     assert(kgateway::find_bytes(resp_hdrs, "-01\r\nx-request-id:") >= 0);
 
@@ -267,7 +267,7 @@ fn test_b3_tracing_and_observability_toggle() {
     req_hdrs.clear();
     resp_hdrs.clear();
     make_res_req("GET", "/", "x-b3-traceid", "463ac35c9f6413ad", "x-b3-spanid", "a2fb4a1d1a96d312", "x-b3-sampled", "0", req);
-    kgateway::prepare_trace_and_req_id(req, req_hdrs, resp_hdrs);
+    assert(kgateway::prepare_trace_and_req_id(req, req_hdrs, resp_hdrs));
     assert(kgateway::find_bytes(resp_hdrs, "traceparent: 00-0000000000000000463ac35c9f6413ad-") >= 0);
     assert(kgateway::find_bytes(resp_hdrs, "-00\r\nx-request-id:") >= 0);
 
@@ -275,7 +275,7 @@ fn test_b3_tracing_and_observability_toggle() {
     req_hdrs.clear();
     resp_hdrs.clear();
     make_res_req("GET", "/", "traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00", "", "", "", "", req);
-    kgateway::prepare_trace_and_req_id(req, req_hdrs, resp_hdrs);
+    assert(kgateway::prepare_trace_and_req_id(req, req_hdrs, resp_hdrs));
     assert(kgateway::find_bytes(resp_hdrs, "traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-") >= 0);
     assert(kgateway::find_bytes(resp_hdrs, "-00\r\nx-request-id:") >= 0);
 

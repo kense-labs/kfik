@@ -47,6 +47,18 @@ struct TunnelSocket {
     expires: i64 = 0,
 }
 
+// Reserve before publishing. A receiver can consume and retire an image
+// as soon as try_send succeeds, even before the writer sends its wakeup.
+fn tunnel_enqueue(inbox: TunnelInbox, payload: const u8[:]) -> bool {
+    if inbox.active != 0 { let _ = counter_add(inbox.active, 1); }
+    if channel::try_send(inbox.jobs, payload) <= 0 {
+        if inbox.active != 0 { let _ = counter_add(inbox.active, -1); }
+        return false;
+    }
+    edge_wakeup_notify(inbox.writer);
+    return true;
+}
+
 fn tunnel_handoff(tunnels: const TunnelInbox[:], idle: const EdgeIdleConn&, relay: Http1Relay&) -> bool {
     if tunnels.len == 0 || idle.job.tls_ssl != 0 || relay.state.origin.transport.tls_ssl != 0 ||
         !(relay.state.tcp.phase == EDGE_TCP_FORWARD || relay.state.websocket.upgraded) ||
@@ -65,10 +77,7 @@ fn tunnel_handoff(tunnels: const TunnelInbox[:], idle: const EdgeIdleConn&, rela
     let min_idx = tunnel_select_worker(loads[..n_tunnels], seed, 48);
     let inbox = tunnels[min_idx];
     var image: EdgeIdleConn[>..] = [copy(idle)];
-    if channel::try_send(inbox.jobs, to_bytes(image)) <= 0 { return false; }
-    if inbox.active != 0 { let _ = counter_add(inbox.active, 1); }
-    edge_wakeup_notify(inbox.writer);
-    return true;
+    return tunnel_enqueue(inbox, to_bytes(image));
 }
 
 fn tunnel_watch(read: TunnelFlow&, write: TunnelFlow&) -> u8 {
@@ -151,7 +160,7 @@ fn tunnel_read(pool: slice_pool<u8>&, src: i64, dst: i64, flow: TunnelFlow&,
         }
     }
     scratch.clear();
-    let rc = tcp_forward_chunk(src, dst, fwd_buf, 131072, scratch, moved);
+    let rc = tcp_forward_chunk(src, dst, fwd_buf, if flow.large { 262144 } else { 131072 }, scratch, moved);
     if rc == 0 { return 0; }
     if rc == -2 {
         if tcp && net::shutdown_write(dst) {
@@ -353,11 +362,11 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
                 clock_tick = 0;
             }
             if nev > 0 && !closed {
+                let bcap = tunnel_batch_limit(nev, 128);
+                let bcap_safe: i64 = if bcap > 128 { 128 } else { bcap };
                 var ei: i64 = 0;
                 while ei < nev {
                     var bcnt: i64 = 0;
-                    let bcap = tunnel_batch_limit(nev, 128);
-                    let bcap_safe: i64 = if bcap > 128 { 128 } else { bcap };
                     while ei < nev && bcnt < bcap_safe {
                         let tag = ev_data[ei]; // bce:elide
                         if tag < 0 {
@@ -372,7 +381,7 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
                         }
                         let is_origin = (tag & 1) != 0;
                         let s .= sockets[slot]; // bce:elide
-                        let fast_ok = now < s.expires &&
+                        let fast_ok = fwd_buf != 0 && now < s.expires &&
                             s.up.pending.len == 0 && s.down.pending.len == 0 &&
                             s.up.pipe_pending == 0 && s.down.pipe_pending == 0 &&
                             (if is_origin { !s.down.large && !s.down.eof } else { !s.up.large && !s.up.eof });
@@ -414,7 +423,8 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
                     if bcnt > 0 {
                         had_batch = true;
                         let bn: i64 = if bcnt > 128 { 128 } else { bcnt };
-                        tunnel_forward_batch(bn as! i32, b_src, b_dst, b_dir, fwd_buf, b_rc, b_len);
+                        let reply_first = tunnel_reply_first_enabled(bn, 24);
+                        tunnel_forward_batch(bn as! i32, b_src, b_dst, b_dir, reply_first, fwd_buf, b_rc, b_len);
                         for bi in bn {
                             let slot = b_slots[bi]; // bce:elide
                             if slot < 0 || slot >= sockets.len || !sockets[slot].active { continue; } // bce:elide
@@ -450,9 +460,7 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
                                             let payload = pool.items[saved.off..saved.off + saved.len];
                                             if s.client_mask != 255 { let _ = epoll_ctl(ep, 3, s.client_fd, 0, 0); }
                                             if s.relay_mask != 255 { let _ = epoll_ctl(ep, 3, s.relay_fd, 0, 0); }
-                                            if channel::try_send(target.jobs, payload) > 0 {
-                                                if target.active != 0 { let _ = counter_add(target.active, 1); }
-                                                edge_wakeup_notify(target.writer);
+                                            if tunnel_enqueue(target, payload) {
                                                 tunnel_free(pool, saved);
                                                 sockets[slot] = TunnelSocket { .. };
                                                 free_slots.push(slot);

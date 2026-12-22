@@ -532,6 +532,8 @@ static SSL_CTX *kgw_quic_server_ctx_base(kgw_slice client_ca_path) {
     if (!kgw_copy_path(client_ca_path, ca, sizeof(ca))) return NULL;
     SSL_CTX *ctx = SSL_CTX_new(OSSL_QUIC_server_method());
     if (!ctx) return NULL;
+    /* A suspended K stream can resume at a different buffer address. */
+    SSL_CTX_set_mode(ctx, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
     SSL_CTX_set_alpn_select_cb(ctx, kgw_h3_alpn_select_cb, NULL);
     SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_SERVER);
     SSL_CTX_sess_set_cache_size(ctx, 20480);
@@ -726,12 +728,11 @@ int32_t kgw_quic_listener_port(uint64_t listener_h) {
     return 0;
 }
 
-int32_t kgw_quic_listener_poll(uint64_t listener_h, int32_t timeout_ms) {
-    if (!listener_h) return -1;
+int64_t kgw_quic_listener_wait_fd(uint64_t listener_h, int32_t *timeout_ms) {
+    if (!listener_h || !timeout_ms) return 0;
     kgw_quic_listener *ql = (kgw_quic_listener *)(uintptr_t)listener_h;
-    (void)SSL_handle_events(ql->listener);
-    if (timeout_ms == 0) return 0;
-    int wait_ms = timeout_ms;
+    int wait_ms = *timeout_ms;
+    if (wait_ms == 0) return (int64_t)ql->fd + 1;
     struct timeval tv;
     int is_inf = 1;
     if (SSL_get_event_timeout(ql->listener, &tv, &is_inf) == 1 && !is_inf) {
@@ -739,25 +740,47 @@ int32_t kgw_quic_listener_poll(uint64_t listener_h, int32_t timeout_ms) {
         if (ev_ms < 0) ev_ms = 0;
         if (wait_ms < 0 || ev_ms < (int64_t)wait_ms) wait_ms = (int)ev_ms;
     }
+    *timeout_ms = wait_ms;
+    return (int64_t)ql->fd + 1;
+}
+
+int32_t kgw_quic_listener_poll(uint64_t listener_h, int32_t timeout_ms) {
+    if (!listener_h) return -1;
+    kgw_quic_listener *ql = (kgw_quic_listener *)(uintptr_t)listener_h;
+    /* Drain once per turn. Reading before a blocking poll can consume the
+     * datagram that should wake it and delay dispatch until the timer fires. */
+    if (timeout_ms == 0) {
+        return SSL_handle_events(ql->listener) == 1 ? 0 : -1;
+    }
+    int32_t wait_ms = timeout_ms;
+    if (kgw_quic_listener_wait_fd(listener_h, &wait_ms) <= 0) return -1;
     struct pollfd pfd;
     pfd.fd = ql->fd;
     pfd.events = POLLIN;
     pfd.revents = 0;
     int rc = poll(&pfd, 1, wait_ms);
-    (void)SSL_handle_events(ql->listener);
-    if (rc < 0) return errno == EINTR ? 0 : -1;
+    if (rc < 0 && errno != EINTR) return -1;
+    if (SSL_handle_events(ql->listener) != 1) return -1;
     return rc > 0 ? 1 : 0;
 }
 
 uint64_t kgw_quic_listener_accept(uint64_t listener_h) {
     if (!listener_h) return 0;
     kgw_quic_listener *ql = (kgw_quic_listener *)(uintptr_t)listener_h;
-    (void)SSL_handle_events(ql->listener);
+    /* SSL_handle_events already drained the shared UDP socket this turn. */
+    if (SSL_get_accept_connection_queue_len(ql->listener) == 0) return 0;
     SSL *conn = SSL_accept_connection(ql->listener, SSL_ACCEPT_CONNECTION_NO_BLOCK);
     if (!conn) return 0;
-    (void)SSL_set_blocking_mode(conn, 0);
-    (void)SSL_set_incoming_stream_policy(conn, SSL_INCOMING_STREAM_POLICY_ACCEPT, 0);
-    (void)SSL_set_default_stream_mode(conn, SSL_DEFAULT_STREAM_MODE_NONE);
+    /* The K worker pumps the listener before dispatch, after a batch of
+     * writes and at timer expiry. Avoid another UDP drain on every stream
+     * read/write. Nonblocking streams inherit the connection's mode. */
+    if (SSL_set_blocking_mode(conn, 0) != 1 ||
+        SSL_set_event_handling_mode(conn, SSL_VALUE_EVENT_HANDLING_MODE_EXPLICIT) != 1 ||
+        SSL_set_incoming_stream_policy(conn, SSL_INCOMING_STREAM_POLICY_ACCEPT, 0) != 1 ||
+        SSL_set_default_stream_mode(conn, SSL_DEFAULT_STREAM_MODE_NONE) != 1) {
+        SSL_free(conn);
+        return 0;
+    }
     return (uint64_t)(uintptr_t)conn;
 }
 
@@ -783,6 +806,7 @@ uint64_t kgw_quic_conn_accept_stream(uint64_t conn_h, uint8_t *out_is_uni, uint6
     if (out_stream_id) *out_stream_id = 0;
     if (!conn_h) return 0;
     SSL *conn = (SSL *)(uintptr_t)conn_h;
+    if (SSL_get_accept_stream_queue_len(conn) == 0) return 0;
     SSL *st = SSL_accept_stream(conn, SSL_ACCEPT_STREAM_NO_BLOCK);
     if (!st) return 0;
     (void)SSL_set_blocking_mode(st, 0);
@@ -795,7 +819,10 @@ uint64_t kgw_quic_conn_accept_stream(uint64_t conn_h, uint8_t *out_is_uni, uint6
 uint64_t kgw_quic_conn_open_uni_stream(uint64_t conn_h) {
     if (!conn_h) return 0;
     SSL *conn = (SSL *)(uintptr_t)conn_h;
-    SSL *st = SSL_new_stream(conn, SSL_STREAM_FLAG_UNI | SSL_STREAM_FLAG_NO_BLOCK);
+    /* Only the server control stream is opened here. An accepted connection
+     * may not yet have received peer stream credit. Queue its bounded
+     * SETTINGS prelude and let OpenSSL send it when credit arrives. */
+    SSL *st = SSL_new_stream(conn, SSL_STREAM_FLAG_UNI | SSL_STREAM_FLAG_NO_BLOCK | SSL_STREAM_FLAG_ADVANCE);
     if (!st) return 0;
     (void)SSL_set_blocking_mode(st, 0);
     return (uint64_t)(uintptr_t)st;
@@ -836,6 +863,16 @@ int64_t kgw_quic_stream_write(uint64_t st_h, kgw_slice data) {
 uint8_t kgw_quic_stream_conclude(uint64_t st_h) {
     if (!st_h) return 0;
     return SSL_stream_conclude((SSL *)(uintptr_t)st_h, 0) == 1 ? 1 : 0;
+}
+
+uint8_t kgw_quic_stream_cancelled(uint64_t st_h) {
+    if (!st_h) return 1;
+    SSL *st = (SSL *)(uintptr_t)st_h;
+    /* OpenSSL may already have sent RESET_STREAM in response to STOP_SENDING. */
+    int state = SSL_get_stream_write_state(st);
+    return state == SSL_STREAM_STATE_RESET_REMOTE || state == SSL_STREAM_STATE_RESET_LOCAL ||
+           state == SSL_STREAM_STATE_CONN_CLOSED ||
+           SSL_get_stream_read_state(st) == SSL_STREAM_STATE_RESET_REMOTE;
 }
 
 uint8_t kgw_quic_stream_reset(uint64_t st_h, uint64_t app_err) {
@@ -882,6 +919,7 @@ uint64_t kgw_quic_listener_new(uint64_t ctx_h, kgw_slice host_s, int32_t port) {
     return 0;
 }
 int32_t kgw_quic_listener_port(uint64_t listener_h) { (void)listener_h; return 0; }
+int64_t kgw_quic_listener_wait_fd(uint64_t listener_h, int32_t *timeout_ms) { (void)listener_h; (void)timeout_ms; return 0; }
 int32_t kgw_quic_listener_poll(uint64_t listener_h, int32_t timeout_ms) { (void)listener_h; (void)timeout_ms; return -1; }
 uint64_t kgw_quic_listener_accept(uint64_t listener_h) { (void)listener_h; return 0; }
 void kgw_quic_listener_free(uint64_t listener_h) { (void)listener_h; }
@@ -893,6 +931,7 @@ uint64_t kgw_quic_conn_open_uni_stream(uint64_t conn_h) { (void)conn_h; return 0
 int64_t kgw_quic_stream_read(uint64_t st_h, k_rref out, int64_t max_bytes) { (void)st_h; (void)out; (void)max_bytes; return -1; }
 int64_t kgw_quic_stream_write(uint64_t st_h, kgw_slice data) { (void)st_h; (void)data; return -1; }
 uint8_t kgw_quic_stream_conclude(uint64_t st_h) { (void)st_h; return 0; }
+uint8_t kgw_quic_stream_cancelled(uint64_t st_h) { (void)st_h; return 1; }
 uint8_t kgw_quic_stream_reset(uint64_t st_h, uint64_t app_err) { (void)st_h; (void)app_err; return 0; }
 void kgw_quic_stream_free(uint64_t st_h) { (void)st_h; }
 void kgw_quic_conn_close(uint64_t conn_h, uint64_t app_err) { (void)conn_h; (void)app_err; }

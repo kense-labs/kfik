@@ -393,78 +393,85 @@ fn build_upstream_http1_req(
     append_upstream_http1_fields(req, extra_req_hdrs, out_req);
 }
 
+fn trace_id_valid(id: const u8[:]) -> bool {
+    var nonzero = false;
+    for i in id.len {
+        if !is_lower_hex(id[i]) { return false; }
+        if id[i] != '0' { nonzero = true; }
+    }
+    return nonzero;
+}
+
 fn is_valid_traceparent(tp: const u8[:]) -> bool {
     let t = trim_ascii(tp);
-    if t.len < 55 { return false; }
+    if t.len != 55 { return false; }
     if t[0] != '0' || t[1] != '0' || t[2] != '-' || t[35] != '-' || t[52] != '-' { return false; }
-    for i in 3..35 {
-        if !is_lower_hex(t[i]) { return false; }
+    return trace_id_valid(t[3..35]) && trace_id_valid(t[36..52]) && is_lower_hex(t[53]) && is_lower_hex(t[54]);
+}
+
+fn trace_has_entropy(bytes: const u8[:]) -> bool {
+    for i in bytes.len {
+        if bytes[i] != 0 { return true; }
     }
-    return true;
+    return false;
 }
 
 fn prepare_trace_and_req_id(
     req: HttpMessage&,
     extra_req_hdrs: u8[>..]&,
     out_extra_resp_hdrs: u8[>..]&,
-) {
-    var rnd8: u8[>..] = [];
-    let _ = random_bytes(8, rnd8);
-    var span_hex: u8[>..] = [];
-    hex_encode(rnd8, span_hex);
-
-    var trace_hex: u8[>..] = [];
-    var trace_flags: u8[>..] = [];
-    trace_flags.append("01");
+) -> bool {
     let in_tp, has_tp = msg_header(req, "traceparent");
-    if has_tp && is_valid_traceparent(in_tp) {
-        let t = trim_ascii(in_tp);
-        trace_hex.append(t[3..35]);
-        if t.len >= 55 {
-            trace_flags.clear();
-            trace_flags.append(t[53..55]);
-        }
-    } else {
-        var b3_trace: u8[>..] = [];
-        var b3_sampled = true;
-        if trace_extract_b3(req, b3_trace, b3_sampled) {
-            trace_hex.append(b3_trace);
-            trace_flags.clear();
-            trace_flags.append(if b3_sampled { "01" } else { "00" });
-        } else {
-            var rnd16: u8[>..] = [];
-            let _ = random_bytes(16, rnd16);
-            hex_encode(rnd16, trace_hex);
-        }
-    }
-
-    var tp_val: u8[>..] = [];
-    tp_val.append("00-");
-    tp_val.append(trace_hex);
-    tp_val.push('-');
-    tp_val.append(span_hex);
-    tp_val.push('-');
-    tp_val.append(trace_flags);
-
-    var req_id_val: u8[>..] = [];
+    let tp = trim_ascii(in_tp);
+    let w3c = has_tp && is_valid_traceparent(tp);
+    var b3_trace: u8[>..] = [];
+    var sampled = true;
+    let b3 = !w3c && trace_extract_b3(req, b3_trace, sampled);
     let in_rid, has_rid = msg_header(req, "X-Request-Id");
-    if has_rid && trim_ascii(in_rid).len > 0 && trim_ascii(in_rid).len <= 128 {
-        req_id_val.append(trim_ascii(in_rid));
+    let rid = trim_ascii(in_rid);
+    let preserve_rid = has_rid && rid.len > 0 && rid.len <= 128;
+
+    // Draw once per request. The span, optional trace and optional UUID have
+    // disjoint ranges. Publish no partial headers on a random source failure.
+    let uuid_off: i64 = if w3c || b3 { 8 } else { 24 };
+    let wanted = uuid_off + (if preserve_rid { 0 } else { 16 });
+    var fresh: u8[>..] = [];
+    if !random_bytes(wanted, fresh) || fresh.len != wanted { return false; }
+    if !trace_has_entropy(fresh[..8]) || (uuid_off == 24 && !trace_has_entropy(fresh[8..24])) { return false; }
+
+    let start = extra_req_hdrs.len;
+    extra_req_hdrs.append("traceparent: 00-");
+    if w3c {
+        extra_req_hdrs.append(tp[3..35]);
+    } else if b3 {
+        extra_req_hdrs.append(b3_trace);
     } else {
-        let _ = uuid_v4(req_id_val);
+        hex_encode(fresh[8..24], extra_req_hdrs);
     }
-
-    extra_req_hdrs.append("traceparent: ");
-    extra_req_hdrs.append(tp_val);
+    extra_req_hdrs.push('-');
+    hex_encode(fresh[..8], extra_req_hdrs);
+    extra_req_hdrs.push('-');
+    if w3c {
+        extra_req_hdrs.append(tp[53..55]);
+    } else {
+        extra_req_hdrs.append(if sampled { "01" } else { "00" });
+    }
     extra_req_hdrs.append("\r\nx-request-id: ");
-    extra_req_hdrs.append(req_id_val);
+    if preserve_rid {
+        extra_req_hdrs.append(rid);
+    } else {
+        fresh[uuid_off + 6] = (fresh[uuid_off + 6] & 0x0F) | 0x40;
+        fresh[uuid_off + 8] = (fresh[uuid_off + 8] & 0x3F) | 0x80;
+        for i in 16 {
+            if i == 4 || i == 6 || i == 8 || i == 10 { extra_req_hdrs.push('-'); }
+            let byte = fresh[uuid_off + i];
+            extra_req_hdrs.push(HEX_LOWER[(byte >> 4) & 0x0F]);
+            extra_req_hdrs.push(HEX_LOWER[byte & 0x0F]);
+        }
+    }
     extra_req_hdrs.append("\r\n");
-
-    out_extra_resp_hdrs.append("traceparent: ");
-    out_extra_resp_hdrs.append(tp_val);
-    out_extra_resp_hdrs.append("\r\nx-request-id: ");
-    out_extra_resp_hdrs.append(req_id_val);
-    out_extra_resp_hdrs.append("\r\n");
+    out_extra_resp_hdrs.append(extra_req_hdrs[start..]);
+    return true;
 }
 
 fn pick_affinity_backend_idx(balancer: BalancerPool&, cfg: GatewayConfig&, svc_idx: i64, affinity_key: const u8[:]) -> i64 {
@@ -648,7 +655,7 @@ fn forward_request_impl_ex(
         var out_req: u8[>..] = [];
         build_upstream_http1_req(req, u_host, u_port, base_path, rewritten_path, extra_req_hdrs, out_req);
         let u_hash = fnv1a_64(url);
-        let allow_sse = !capture_only || h2_stream_id > 0 || (managed_http && managed_http.stream);
+        let allow_sse = !capture_only || h2_stream_id > 0 || (http1_relay && http1_relay.h3_stream != 0) || (managed_http && managed_http.stream);
 
         var ok_exchange = false;
         var fatal_stream = false;
@@ -1013,7 +1020,7 @@ fn edge_can_stream_grpc_request(req: HttpMessage&, cfg: GatewayConfig&) -> bool 
 }
 
 fn record_relay_outcome(cfg: GatewayConfig&, mw_state: MiddlewareState&, spool: UsageSpool&, stats: GatewayRuntimeStats&,
-    service: i64, route: i64, started: i64, concurrency_acquired: bool, status: i32, bytes: i64, ok: bool,
+    service_name: const u8[:], route_name: const u8[:], started: i64, concurrency_acquired: bool, status: i32, bytes: i64, ok: bool,
     method: const u8[:], path: const u8[:], client_ip: const u8[:], tenant: const u8[:], project: const u8[:],
     environment: const u8[:], operation: const u8[:], resource: const u8[:], extra_headers: const u8[:],
     prompt: i64 = 0, completion: i64 = 0,
@@ -1023,9 +1030,8 @@ fn record_relay_outcome(cfg: GatewayConfig&, mw_state: MiddlewareState&, spool: 
     let elapsed = now_unix_us() - started;
     stats_record_response(stats, status, elapsed);
     let _ = usage_spool_record_tokens(spool, tenant, project, environment, operation, resource, bytes, status, prompt, completion);
-    let service_name = cfg_str(cfg, cfg.services[service].name);
     write_access_log(cfg, method, path, status, elapsed, bytes, client_ip,
-        cfg_str(cfg, cfg.routers[route].name), service_name, extra_headers, prompt, completion);
+        route_name, service_name, extra_headers, prompt, completion);
     if concurrency_acquired { concurrency_release(mw_state, service_name, now_unix_us()); }
 }
 
@@ -1163,8 +1169,8 @@ fn execute_edge_request_ex(
     var eff_path_buf: u8[>..] = [];
     if rt.middleware_count > 0 { eff_path_buf.append(path); }
     var extra_req_hdrs: u8[>..] = [];
-    if cfg.tracing_enabled {
-        prepare_trace_and_req_id(req, extra_req_hdrs, out_extra_resp_hdrs);
+    if cfg.tracing_enabled && !prepare_trace_and_req_id(req, extra_req_hdrs, out_extra_resp_hdrs) {
+        return respond_edge_json_metric(client, capture_only, req.keep_alive, 503, "{\"error\":{\"code\":\"trace_id_unavailable\",\"message\":\"request identity generation failed\"}}", out_resp, tmp_status, stats, start_us);
     }
     var cors_preflight = false;
     var cb_enabled = false;
@@ -1770,7 +1776,7 @@ fn execute_edge_forward(client: Transport, capture_only: bool, req: HttpMessage&
                 g_ok = grpc_forward_h2c_ex(cfg, balancer, svc_idx, req, eff_path, extra_req_hdrs, out_extra_resp_hdrs,
                     client, h2_stream_id, out_resp, g_trailers, g_status, g_bytes, out_streamed, h2_conn);
             }
-            record_relay_outcome(cfg, mw_state, spool, stats, svc_idx, rt_idx, start_us, conc_acquired,
+            record_relay_outcome(cfg, mw_state, spool, stats, svc_name, cfg_str(cfg, rt.name), start_us, conc_acquired,
                 g_status, g_bytes, g_ok, method, path, ip, tenant_lbl, project_lbl, env_lbl, op, target_urn, out_extra_resp_hdrs);
             if out_streamed || capture_only { return true; }
             if g_trailers.len > 0 { out_extra_resp_hdrs.append(g_trailers); }
@@ -2088,7 +2094,7 @@ fn execute_edge_forward(client: Transport, capture_only: bool, req: HttpMessage&
             let compression = if need_compress_buf { choose_compression_encoding(req) } else { 0 };
             if http1_start_distributed(http1_relay, client, distribution, eff_path, msg_str(req, req.body),
                 out_extra_resp_hdrs, req.keep_alive, compression, compress_min, compress_lvl, dist_deadline) {
-                http1_save_forward_account(http1_relay, req, forwarding, out_extra_resp_hdrs, target_svc_idx, conc_acquired, pool_acquired);
+                http1_save_forward_account(http1_relay, req, forwarding, out_extra_resp_hdrs, target_svc_idx, conc_acquired, pool_acquired, sched_svc_name);
                 if distribution.fallback {
                     var retry_forwarding = copy(forwarding);
                     retry_forwarding.target = target_svc_idx;
@@ -2134,17 +2140,20 @@ fn execute_edge_forward(client: Transport, capture_only: bool, req: HttpMessage&
         }
     }
     if !dist_handled {
-        if http1_relay && !capture_only {
+        // Dispatch ordinary H3 requests on the asynchronous origin path. A
+        // delayed header must not hold the worker serving other QUIC streams.
+        if http1_relay && (!capture_only || (http1_relay.h3_stream != 0 && !buffer_http && !req.is_websocket)) {
             let options = H2HttpRouteOptions { retries: if can_retry { retry_max } else { 0 },
                 backoff_ms: retry_backoff_ms, fixed_interval: retry_fixed_interval,
                 fallback_service: if buffer_http && has_fallback { fb_svc_idx } else { -1 },
-                relay_http_body: bytes_eq(msg_str(req, req.version), "HTTP/1.1") && !req.is_websocket && !maas_stream && !metered,
+                relay_http_body: (http1_relay.h3_stream != 0 || bytes_eq(msg_str(req, req.version), "HTTP/1.1")) &&
+                    !req.is_websocket && !maas_stream && !metered,
                 compression: if need_compress_buf { choose_compression_encoding(req) } else { 0 },
                 compression_min: compress_min, compression_level: compress_lvl, meter_tokens: metered, ..
             };
             if http1_start_upstream(http1_relay, client, req, target_svc_idx,
                 eff_path, extra_req_hdrs, affinity_key, options, buffer_http) {
-                http1_save_forward_account(http1_relay, req, forwarding, out_extra_resp_hdrs, target_svc_idx, conc_acquired, pool_acquired);
+                http1_save_forward_account(http1_relay, req, forwarding, out_extra_resp_hdrs, target_svc_idx, conc_acquired, pool_acquired, sched_svc_name);
                 if need_mcp_buf {
                     var signing = H2McpSigning { subject: arena_push(http1_relay.metadata, subject_lbl),
                         path: arena_push(http1_relay.metadata, eff_path), backend: arena_push(http1_relay.metadata, mcp_backend),
@@ -2195,7 +2204,7 @@ fn execute_edge_forward(client: Transport, capture_only: bool, req: HttpMessage&
                     && req.keep_alive && out_resp.status_code != 101;
             }
         } else {
-            let ordinary_http = if h2_conn { true }
+            let ordinary_http = if h2_conn || (http1_relay && http1_relay.h3_stream != 0) { true }
                 else { !capture_only && bytes_eq(msg_str(req, req.version), "HTTP/1.1") };
             let relay_http_body = ordinary_http && !req.is_websocket && !maas_stream && !metered;
             keep = forward_request_impl_ex(
@@ -2204,7 +2213,7 @@ fn execute_edge_forward(client: Transport, capture_only: bool, req: HttpMessage&
                 up_pool, affinity_key, sse_tail, pool_hit, relay_http_body, h2_conn, -1, null, http1_relay,
             );
             if http1_relay && http1_relay.state.active {
-                http1_save_forward_account(http1_relay, req, forwarding, out_extra_resp_hdrs, target_svc_idx, conc_acquired, pool_acquired);
+                http1_save_forward_account(http1_relay, req, forwarding, out_extra_resp_hdrs, target_svc_idx, conc_acquired, pool_acquired, sched_svc_name);
                 return keep;
             }
             if pool_hit { stats.upstream_pool_hits += 1; }
@@ -4776,7 +4785,7 @@ fn run_gateway_server_full(
     var stats = GatewayRuntimeStats { started_at_us: now_unix_us(), .. };
     var rr_seq: i64 = 0;
     var cfg_ver: i64 = 1;
-    var published_ver: i64 = 1;
+    var published_ver: i64 = 0;
     var refresh_index: i64 = 0;
     var worker_sent_ver: i64[>..] = [];
     for _ in edge_inboxes.len { worker_sent_ver.push(0); }
@@ -5004,6 +5013,7 @@ fn run_gateway_server_full(
         // Queue the committed route snapshot in order. Retry a saturated
         // worker on the next poll instead of blocking the accept loop.
         if published_ver != cfg_ver {
+            update_gateway_h3(live, cfg, cfg_ver, snap.acl_text, pa, runtime_db_path, spool.dir_path);
             published_ver = cfg_ver;
             refresh_index = 0;
         }

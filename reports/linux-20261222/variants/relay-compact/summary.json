@@ -1,0 +1,52 @@
+{
+  "sse-finite": {
+    "winning_rounds": [
+      1
+    ],
+    "medians": {
+      "before": {
+        "operations_per_second": 9702.00464791678,
+        "p50_latency_us": 4330.897,
+        "p99_latency_us": 34073.475
+      },
+      "after": {
+        "operations_per_second": 9394.168612632357,
+        "p50_latency_us": 4810.771,
+        "p99_latency_us": 34356.14
+      }
+    }
+  },
+  "openai-stream": {
+    "winning_rounds": [
+      1,
+      2
+    ],
+    "medians": {
+      "before": {
+        "operations_per_second": 8069.078197986678,
+        "p50_latency_us": 5526.392,
+        "p99_latency_us": 46828.002
+      },
+      "after": {
+        "operations_per_second": 9183.444718021714,
+        "p50_latency_us": 5367.809,
+        "p99_latency_us": 34115.558
+      }
+    }
+  },
+  "https-http3": {
+    "winning_rounds": [],
+    "medians": {
+      "before": {
+        "operations_per_second": 5903.478,
+        "p50_latency_us": 7508,
+        "p99_latency_us": 50435
+      },
+      "after": {
+        "operations_per_second": 7079.647,
+        "p50_latency_us": 6469,
+        "p99_latency_us": 50658
+      }
+    }
+  }
+}

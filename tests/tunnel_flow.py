@@ -1,6 +1,6 @@
 """End-to-end backpressure, half-close and tunnel cleanup on Linux."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing
 import hashlib
 import os
 from pathlib import Path
@@ -46,6 +46,46 @@ def verify(src, dst, body):
     dst.shutdown(socket.SHUT_WR)
     assert read_exact(src, len(digest)) == digest
     assert src.recv(1) == b""
+
+
+def verify_concurrent_tunnels(connect, server, body):
+    """One blocked reader in each direction must leave 254 siblings live."""
+    with ExitStack() as stack:
+        pairs = []
+        for i in range(256):
+            client = stack.enter_context(closing(connect()))
+            token = i.to_bytes(4, 'big')
+            client.sendall(token)
+            origin = stack.enter_context(closing(server.accept()[0]))
+            origin.settimeout(10)
+            assert read_exact(origin, 4) == token
+            origin.sendall(token)
+            assert read_exact(client, 4) == token
+            pairs.append((client, origin))
+        blocked = [pairs[0], pairs[1][::-1]]
+        with ThreadPoolExecutor(2) as pool:
+            senders = [pool.submit(send_body, src, body) for src, _ in blocked]
+            time.sleep(.12)
+            assert all(not future.done() for future in senders), 'missing backpressure'
+            for turn in range(4):
+                tokens = [(turn * 256 + i).to_bytes(4, 'big') * 8 for i in range(2, 256)]
+                for (client, _), token in zip(pairs[2:], tokens):
+                    client.sendall(token)
+                for (_, origin), token in zip(pairs[2:], tokens):
+                    assert read_exact(origin, 32) == token
+                    origin.sendall(token[::-1])
+                for (client, _), token in zip(pairs[2:], tokens):
+                    assert read_exact(client, 32) == token[::-1]
+            assert all(not future.done() for future in senders), 'backpressure released too early'
+            for (src, dst), future in zip(blocked, senders):
+                assert read_exact(dst, len(body)) == body
+                future.result(timeout=10)
+                assert dst.recv(1) == b''
+                dst.sendall(b'final')
+                dst.shutdown(socket.SHUT_WR)
+                assert read_exact(src, 5) == b'final'
+                assert src.recv(1) == b''
+    print("PASS 256 simultaneous tunnels, 1,016 sibling exchanges under bidirectional backpressure")
 
 
 def main(binary):
@@ -95,6 +135,7 @@ services "echo" {{ load_balancer {{ servers = [{{ url = "tcp://127.0.0.1:{server
                     assert origin.recv(1) == b""
                     origin.sendall(b"response")
                     assert read_exact(peer, 8) == b"response"
+            verify_concurrent_tunnels(connect, server, body)
             with closing(connect()) as peer:
                 peer.sendall(b"last")
                 with closing(server.accept()[0]) as origin:

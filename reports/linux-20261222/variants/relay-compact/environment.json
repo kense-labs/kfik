@@ -1,0 +1,16 @@
+{
+  "layout": "balanced",
+  "profiles": [
+    "sse-finite",
+    "openai-stream",
+    "https-http3"
+  ],
+  "seconds": 5,
+  "warmup": 1,
+  "proxy": "0-3",
+  "origin": "4-7",
+  "client": "8-11",
+  "started": "2026-12-22T06:34:24.648619+00:00",
+  "finished": "2026-12-22T06:36:24.298209+00:00",
+  "failed": false
+}
