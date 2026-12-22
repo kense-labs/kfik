@@ -17,7 +17,13 @@
 - **Verified Flow Control**: Connection and stream window arithmetic (`h2_window_deduct`, `WINDOW_UPDATE` bounds) is formally proved in `domain/verified_kernel.k`.
 - **Measured Performance**: **`https-http2` 103,228 rps (2.62× Traefik, P99 -37.0%)** and **`grpc-unary` 38,699 rps (2.14× Traefik, P99 -29.9%)**.
 
-## 3. L4 TCP, WebSocket, `HostSNI` Passthrough & UDP64 (`gateway/edge_tunnel.k`, `gateway/tcp_sni.k`, `gateway/udp.k`)
+## 3. HTTP/3 (RFC 9114) over QUIC (RFC 9000) & QPACK (`gateway/h3.k`, `native/kgw_tls.c`)
+
+- **Pure-K RFC 9114/9204 Protocol Engine + OpenSSL 3.5+ Built-in QUIC**: Zero new external dependencies — OpenSSL 3.5's `OSSL_QUIC_server_method()` drives RFC 9000 UDP/TLS 1.3 transport while pure-K `gateway/h3.k` implements RFC 9000 variable-length integers, RFC 9204 QPACK (all 99 static entries + RFC 7541 Appendix B Huffman decoding + zero-dynamic-table mode), and RFC 9114 control/request stream state machines.
+- **Dual-Stack & Standalone Modes**: Set `http3 = true` on any TLS HTTP entrypoint to serve HTTP/1.1, HTTP/2, and HTTP/3 on the same port with automatic `Alt-Svc: h3=":<port>"; ma=86400` header advertisement, or set `protocol = "http3"` for a dedicated UDP-only QUIC listener. Supports multi-cert SNI selection over QUIC TLS 1.3, concurrent multiplexed streams, OpenAI MaaS governance (`allowed_models` / `max_tpm`), and zero-downtime `SIGHUP` live reloads.
+- **Formally Verified & Live E2E Tested**: 14 native K contracts (`domain/verified_kernel.k`), 10 Z3 + mutation pairs (`verification/prove.py` `h3/*`), `tests/h3_test.k`, and live `curl --http3-only` (`nghttp3`) verification in `tests/http3_quic_e2e.py`.
+
+## 4. L4 TCP, WebSocket, `HostSNI` Passthrough & UDP64 (`gateway/edge_tunnel.k`, `gateway/tcp_sni.k`, `gateway/udp.k`)
 
 ![L4 4-Worker Balanced Spill, 128 KiB Splice and UDP64](diagrams/svg/l4-tunnel-udp-pipeline.svg)
 
@@ -26,7 +32,7 @@
 - **Zero-Decrypt `HostSNI` TLS Passthrough** (`gateway/tcp_sni.k`): Peeks the TLS `ClientHello` SNI extension without terminating TLS and routes encrypted streams directly to tenant backends (verified by `tests/tls_sni_passthrough_e2e.py`).
 - **Batch `recvmmsg` / `sendmmsg` UDP NAT Relay** (`gateway/udp.k`): Binary-keyed 5-tuple NAT sessions deliver **372,495 ops/s** on `udp64` (**2.03×** Traefik, P99 **-61.5%**).
 
-## 4. Server-Sent Events (SSE) & Streaming AI
+## 5. Server-Sent Events (SSE) & Streaming AI
 
 - Incremental chunked/SSE flushing avoids full-body buffering while parsing OpenAI usage payloads inline (`sse-finite` **106,325 rps / 2.34×**, `openai-stream` **91,904 rps / 2.05×** Traefik).
 

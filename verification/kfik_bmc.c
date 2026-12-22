@@ -118,6 +118,22 @@ static bool k_bmc_fn_99(int64_t cur_bytes, int64_t add_bytes, int64_t max_bytes)
 static bool k_bmc_fn_100(int64_t uri_len, int64_t max_uri);
 static bool k_bmc_fn_101(int64_t body_len, int64_t max_body);
 static bool k_bmc_fn_102(int64_t served, int64_t max_reqs);
+static int64_t k_bmc_fn_103(int64_t val);
+static int64_t k_bmc_fn_104(int64_t first_byte);
+static bool k_bmc_fn_105(int64_t off, int64_t need, int64_t buf_len);
+static bool k_bmc_fn_106(int64_t off, int64_t flen, int64_t buf_len, int64_t max_frame);
+static bool k_bmc_fn_107(int64_t ftype);
+static int64_t k_bmc_fn_108(int64_t n);
+static bool k_bmc_fn_109(int64_t sid);
+static bool k_bmc_fn_110(int64_t ftype, bool got_settings);
+static bool k_bmc_fn_111(int64_t ftype);
+static bool k_bmc_fn_112(int64_t idx);
+static bool k_bmc_fn_113(int64_t ric, int64_t max_table_cap);
+static bool k_bmc_fn_114(int64_t sid);
+static bool k_bmc_fn_115(int64_t sid);
+static bool k_bmc_fn_116(int64_t active, int64_t max_streams);
+static int64_t k_bmc_fn_117(int64_t last_bidi);
+static bool k_bmc_fn_118(int64_t active, int64_t ep_max, int64_t hard_max);
 
 static k_bmc_st_0 k_bmc_fn_0(k_bmc_st_0 w, int64_t n) {
     (void)w;
@@ -1088,6 +1104,164 @@ static bool k_bmc_fn_102(int64_t served, int64_t max_reqs) {
     return result;
 }
 
+static int64_t k_bmc_fn_103(int64_t val) {
+    (void)val;
+    if ((bool)((val <= 63LL))) {
+        int64_t result = 1LL;
+        return result;
+    }
+    if ((bool)((val <= 16383LL))) {
+        int64_t result = 2LL;
+        return result;
+    }
+    if ((bool)((val <= 1073741823LL))) {
+        int64_t result = 4LL;
+        return result;
+    }
+    int64_t result = 8LL;
+    return result;
+}
+
+static int64_t k_bmc_fn_104(int64_t first_byte) {
+    (void)first_byte;
+    if ((bool)((first_byte < 64LL))) {
+        int64_t result = 1LL;
+        return result;
+    }
+    if ((bool)((first_byte < 128LL))) {
+        int64_t result = 2LL;
+        return result;
+    }
+    if ((bool)((first_byte < 192LL))) {
+        int64_t result = 4LL;
+        return result;
+    }
+    int64_t result = 8LL;
+    return result;
+}
+
+static bool k_bmc_fn_105(int64_t off, int64_t need, int64_t buf_len) {
+    (void)off;
+    (void)need;
+    (void)buf_len;
+    bool result = ((off + need) <= buf_len);
+    return result;
+}
+
+static bool k_bmc_fn_106(int64_t off, int64_t flen, int64_t buf_len, int64_t max_frame) {
+    (void)off;
+    (void)flen;
+    (void)buf_len;
+    (void)max_frame;
+    if ((bool)((flen > max_frame))) {
+        bool result = false;
+        return result;
+    }
+    bool result = ((off + flen) <= buf_len);
+    return result;
+}
+
+static bool k_bmc_fn_107(int64_t ftype) {
+    (void)ftype;
+    bool result = ((((ftype == 2LL) || (ftype == 6LL)) || (ftype == 8LL)) || (ftype == 9LL));
+    return result;
+}
+
+static int64_t k_bmc_fn_108(int64_t n) {
+    (void)n;
+    int64_t result = ((31LL * n) + 33LL);
+    return result;
+}
+
+static bool k_bmc_fn_109(int64_t sid) {
+    (void)sid;
+    bool result = ((((sid == 2LL) || (sid == 3LL)) || (sid == 4LL)) || (sid == 5LL));
+    return result;
+}
+
+static bool k_bmc_fn_110(int64_t ftype, bool got_settings) {
+    (void)ftype;
+    (void)got_settings;
+    if ((bool)((!got_settings))) {
+        bool result = (ftype == 4LL);
+        return result;
+    }
+    if ((bool)(((((ftype == 0LL) || (ftype == 1LL)) || (ftype == 4LL)) || (ftype == 5LL)))) {
+        bool result = false;
+        return result;
+    }
+    bool result = ((((ftype != 2LL) && (ftype != 6LL)) && (ftype != 8LL)) && (ftype != 9LL));
+    return result;
+}
+
+static bool k_bmc_fn_111(int64_t ftype) {
+    (void)ftype;
+    if ((bool)((((((ftype == 3LL) || (ftype == 4LL)) || (ftype == 5LL)) || (ftype == 7LL)) || (ftype == 13LL)))) {
+        bool result = false;
+        return result;
+    }
+    bool result = ((((ftype != 2LL) && (ftype != 6LL)) && (ftype != 8LL)) && (ftype != 9LL));
+    return result;
+}
+
+static bool k_bmc_fn_112(int64_t idx) {
+    (void)idx;
+    bool result = ((0LL <= idx) && (idx <= 98LL));
+    return result;
+}
+
+static bool k_bmc_fn_113(int64_t ric, int64_t max_table_cap) {
+    (void)ric;
+    (void)max_table_cap;
+    if ((bool)((ric < 0LL))) {
+        bool result = false;
+        return result;
+    }
+    bool result = ((max_table_cap > 0LL) || (ric == 0LL));
+    return result;
+}
+
+static bool k_bmc_fn_114(int64_t sid) {
+    (void)sid;
+    bool result = ((sid & 3LL) == 0LL);
+    return result;
+}
+
+static bool k_bmc_fn_115(int64_t sid) {
+    (void)sid;
+    bool result = ((sid & 3LL) == 2LL);
+    return result;
+}
+
+static bool k_bmc_fn_116(int64_t active, int64_t max_streams) {
+    (void)active;
+    (void)max_streams;
+    bool result = ((0LL <= active) && (active < max_streams));
+    return result;
+}
+
+static int64_t k_bmc_fn_117(int64_t last_bidi) {
+    (void)last_bidi;
+    int64_t result = (last_bidi + 4LL);
+    return result;
+}
+
+static bool k_bmc_fn_118(int64_t active, int64_t ep_max, int64_t hard_max) {
+    (void)active;
+    (void)ep_max;
+    (void)hard_max;
+    if ((bool)(((active < 0LL) || (active >= hard_max)))) {
+        bool result = false;
+        return result;
+    }
+    if ((bool)(((ep_max > 0LL) && (active >= ep_max)))) {
+        bool result = false;
+        return result;
+    }
+    bool result = true;
+    return result;
+}
+
 static int k_bmc_harness_0(void) { /* fn kgateway::h2_window_consume */
     k_bmc_st_0 w;
     w.avail = nondet_int64_t();
@@ -2048,6 +2222,153 @@ static int k_bmc_harness_94(void) { /* fn kgateway::http1_keepalive_requests_ok 
     return 0;
 }
 
+static int k_bmc_harness_95(void) { /* fn kgateway::quic_varint_encoded_len */
+    int64_t val = nondet_int64_t();
+    __CPROVER_assume(((0LL <= val) && (val <= 4611686018427387903LL)));
+    int64_t result = k_bmc_fn_103(val);
+    __CPROVER_assert((((((val <= 63LL) && (result == 1LL)) || (((63LL < val) && (val <= 16383LL)) && (result == 2LL))) || (((16383LL < val) && (val <= 1073741823LL)) && (result == 4LL))) || ((1073741823LL < val) && (result == 8LL))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_96(void) { /* fn kgateway::quic_varint_prefix_len */
+    int64_t first_byte = nondet_int64_t();
+    __CPROVER_assume(((0LL <= first_byte) && (first_byte <= 255LL)));
+    int64_t result = k_bmc_fn_104(first_byte);
+    __CPROVER_assert((((((first_byte < 64LL) && (result == 1LL)) || (((64LL <= first_byte) && (first_byte < 128LL)) && (result == 2LL))) || (((128LL <= first_byte) && (first_byte < 192LL)) && (result == 4LL))) || ((192LL <= first_byte) && (result == 8LL))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_97(void) { /* fn kgateway::quic_varint_fits_buf */
+    int64_t off = nondet_int64_t();
+    int64_t need = nondet_int64_t();
+    int64_t buf_len = nondet_int64_t();
+    __CPROVER_assume(((((((0LL <= off) && (off <= 67108864LL)) && (1LL <= need)) && (need <= 8LL)) && (0LL <= buf_len)) && (buf_len <= 67108864LL)));
+    bool result = k_bmc_fn_105(off, need, buf_len);
+    __CPROVER_assert((result == ((off + need) <= buf_len)), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_98(void) { /* fn kgateway::h3_frame_payload_fits */
+    int64_t off = nondet_int64_t();
+    int64_t flen = nondet_int64_t();
+    int64_t buf_len = nondet_int64_t();
+    int64_t max_frame = nondet_int64_t();
+    __CPROVER_assume(((((((((0LL <= off) && (off <= 67108864LL)) && (0LL <= flen)) && (flen <= 67108864LL)) && (0LL <= buf_len)) && (buf_len <= 67108864LL)) && (1LL <= max_frame)) && (max_frame <= 67108864LL)));
+    bool result = k_bmc_fn_106(off, flen, buf_len, max_frame);
+    __CPROVER_assert((result == ((flen <= max_frame) && ((off + flen) <= buf_len))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_99(void) { /* fn kgateway::h3_frame_type_is_reserved_h2 */
+    int64_t ftype = nondet_int64_t();
+    bool result = k_bmc_fn_107(ftype);
+    __CPROVER_assert((result == ((((ftype == 2LL) || (ftype == 6LL)) || (ftype == 8LL)) || (ftype == 9LL))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_100(void) { /* fn kgateway::h3_grease_frame_type */
+    int64_t n = nondet_int64_t();
+    __CPROVER_assume(((0LL <= n) && (n <= 1000000000LL)));
+    int64_t result = k_bmc_fn_108(n);
+    __CPROVER_assert((result == ((31LL * n) + 33LL)), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_101(void) { /* fn kgateway::h3_setting_id_is_reserved_h2 */
+    int64_t sid = nondet_int64_t();
+    bool result = k_bmc_fn_109(sid);
+    __CPROVER_assert((result == ((((sid == 2LL) || (sid == 3LL)) || (sid == 4LL)) || (sid == 5LL))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_102(void) { /* fn kgateway::h3_control_frame_allowed */
+    int64_t ftype = nondet_int64_t();
+    bool got_settings = nondet_bool();
+    bool result = k_bmc_fn_110(ftype, got_settings);
+    __CPROVER_assert((result == (((!got_settings) && (ftype == 4LL)) || ((((((((got_settings && (ftype != 0LL)) && (ftype != 1LL)) && (ftype != 4LL)) && (ftype != 5LL)) && (ftype != 2LL)) && (ftype != 6LL)) && (ftype != 8LL)) && (ftype != 9LL)))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_103(void) { /* fn kgateway::h3_request_frame_allowed */
+    int64_t ftype = nondet_int64_t();
+    bool result = k_bmc_fn_111(ftype);
+    __CPROVER_assert((result == (((((((((ftype != 3LL) && (ftype != 4LL)) && (ftype != 5LL)) && (ftype != 7LL)) && (ftype != 13LL)) && (ftype != 2LL)) && (ftype != 6LL)) && (ftype != 8LL)) && (ftype != 9LL))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_104(void) { /* fn kgateway::h3_qpack_static_index_valid */
+    int64_t idx = nondet_int64_t();
+    bool result = k_bmc_fn_112(idx);
+    __CPROVER_assert((result == ((0LL <= idx) && (idx <= 98LL))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_105(void) { /* fn kgateway::h3_qpack_ric_valid */
+    int64_t ric = nondet_int64_t();
+    int64_t max_table_cap = nondet_int64_t();
+    bool result = k_bmc_fn_113(ric, max_table_cap);
+    __CPROVER_assert((result == ((ric >= 0LL) && ((max_table_cap > 0LL) || (ric == 0LL)))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_106(void) { /* fn kgateway::h3_stream_id_is_client_bidi */
+    int64_t sid = nondet_int64_t();
+    __CPROVER_assume(((0LL <= sid) && (sid <= 4611686018427387903LL)));
+    bool result = k_bmc_fn_114(sid);
+    __CPROVER_assert((result == ((sid & 3LL) == 0LL)), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_107(void) { /* fn kgateway::h3_stream_id_is_client_uni */
+    int64_t sid = nondet_int64_t();
+    __CPROVER_assume(((0LL <= sid) && (sid <= 4611686018427387903LL)));
+    bool result = k_bmc_fn_115(sid);
+    __CPROVER_assert((result == ((sid & 3LL) == 2LL)), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_108(void) { /* fn kgateway::h3_active_streams_can_admit */
+    int64_t active = nondet_int64_t();
+    int64_t max_streams = nondet_int64_t();
+    bool result = k_bmc_fn_116(active, max_streams);
+    __CPROVER_assert((result == ((0LL <= active) && (active < max_streams))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_109(void) { /* fn kgateway::h3_goaway_next_stream_id */
+    int64_t last_bidi = nondet_int64_t();
+    __CPROVER_assume(((((-4LL) <= last_bidi) && (last_bidi <= 4611686018427387899LL)) && ((last_bidi == (-4LL)) || ((last_bidi & 3LL) == 0LL))));
+    int64_t result = k_bmc_fn_117(last_bidi);
+    __CPROVER_assert((((result == (last_bidi + 4LL)) && ((result & 3LL) == 0LL)) && (result >= 0LL)), "ensures exact");
+    (void)result;
+    return 0;
+}
+
+static int k_bmc_harness_110(void) { /* fn kgateway::h3_conn_admit_cap */
+    int64_t active = nondet_int64_t();
+    int64_t ep_max = nondet_int64_t();
+    int64_t hard_max = nondet_int64_t();
+    __CPROVER_assume(((1LL <= hard_max) && (hard_max <= 65536LL)));
+    bool result = k_bmc_fn_118(active, ep_max, hard_max);
+    __CPROVER_assert((result == (((0LL <= active) && (active < hard_max)) && ((ep_max <= 0LL) || (active < ep_max)))), "ensures exact");
+    (void)result;
+    return 0;
+}
+
 int main(void) {
     k_bmc_harness_0();
     k_bmc_harness_1();
@@ -2144,5 +2465,21 @@ int main(void) {
     k_bmc_harness_92();
     k_bmc_harness_93();
     k_bmc_harness_94();
+    k_bmc_harness_95();
+    k_bmc_harness_96();
+    k_bmc_harness_97();
+    k_bmc_harness_98();
+    k_bmc_harness_99();
+    k_bmc_harness_100();
+    k_bmc_harness_101();
+    k_bmc_harness_102();
+    k_bmc_harness_103();
+    k_bmc_harness_104();
+    k_bmc_harness_105();
+    k_bmc_harness_106();
+    k_bmc_harness_107();
+    k_bmc_harness_108();
+    k_bmc_harness_109();
+    k_bmc_harness_110();
     return 0;
 }

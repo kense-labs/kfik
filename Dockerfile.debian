@@ -29,6 +29,6 @@ COPY native/kgw_gcp_unicode.LICENSE /usr/share/licenses/kfik/Unicode.txt
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl openssl libsqlite3-0 zlib1g libyaml-0-2 libzstd1 \
     && rm -rf /var/lib/apt/lists/*
-EXPOSE 80 443 8080 8443 9443 9444 9446
+EXPOSE 80 443 443/udp 8080 8443 8443/udp 9443 9444 9446
 COPY --from=app-builder /tmp/kfik /usr/local/bin/kfik
 ENTRYPOINT ["/usr/local/bin/kfik"]

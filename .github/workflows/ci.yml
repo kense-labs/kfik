@@ -96,7 +96,7 @@ jobs:
           DOCKERFILE
           docker run --rm kfik-klang-tests:ci git -C /opt/klang-src rev-parse HEAD | grep -Fx "$KLANG_REVISION"
 
-      - name: Run native K formal verification, K build, 16 unit suites, and E2E suites
+      - name: Run native K formal verification, live CBMC, K build, 17 unit suites, and 35 E2E suites
         run: |
           docker run --rm --volume "$PWD:/workspace" --workdir /workspace \
             --env K=/opt/klang-src/build/k \

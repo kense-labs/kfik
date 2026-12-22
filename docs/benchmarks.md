@@ -1,12 +1,12 @@
-# Performance Benchmarks (12/12 All-Lead vs Traefik & Rust)
+# Performance Benchmarks (13/13 All-Lead incl. HTTP/3 vs Traefik & Rust)
 
-`kfik` v1.4.0 (`klang v0.9.1+708db40`, `-O3 --lto --bce-test`) leads **Traefik 3.7.19** on **12/12 protocols** in median throughput (`1.09×–2.80×`), sweeps **11/12 protocols 3/3** on both throughput and P99 latency (`-21.6%` to `-43.0%` P99, **33/36** dual wins), and uses **4.4×–7.6× less memory** (**16.6–33.4 MiB** RSS vs **123–161 MiB**) with zero errors.
+`kfik` v1.5.0 (`klang v0.9.1+708db40`, `-O3 --lto --bce-test`) leads **Traefik 3.7.19** on **13/13 protocols** (including **HTTP/3 over QUIC**) in median throughput (`1.09×–2.80×`), sweeps **12/13 protocols 3/3** on both throughput and P99 latency (`-21.6%` to `-43.0%` P99, **36/39** dual wins), and uses **4.4×–7.6× less memory** (**16.6–33.4 MiB** RSS vs **123–161 MiB**) with zero errors.
 
-## 1. 12-Protocol × 3-Round Showdown vs Traefik 3.7.19 (`v1.4.0`)
+## 1. 13-Protocol × 3-Round Showdown vs Traefik 3.7.19 (`v1.5.0`)
 
-Same-host Linux ARM64 CPU-pinned paired benchmark (`12 profiles × 3 rotated rounds = 72/72 trials, 0 errors`, **12/12** throughput wins, **33/36** same-round dual wins, `kfik` RSS **16.6–33.4 MiB** vs Traefik **123–161 MiB**):
+Same-host Linux ARM64 paired benchmark (`13 profiles × 3 rotated rounds = 78/78 trials, 0 errors`, **13/13** throughput wins, **36/39** same-round dual wins, `kfik` RSS **16.6–33.4 MiB** vs Traefik **123–161 MiB**):
 
-| Profile | `kfik` v1.4.0 (ops/s) | Traefik 3.7.19 (ops/s) | Throughput | `kfik` P99 | Traefik P99 | P99 Delta | Rounds Won |
+| Profile | `kfik` v1.5.0 (ops/s) | Traefik 3.7.19 (ops/s) | Throughput | `kfik` P99 | Traefik P99 | P99 Delta | Rounds Won |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
 | `tcp64` | **613,310** | 563,549 | **1.09×** | **269.4 µs** | 433.5 µs | **-37.9%** | 3/3 |
 | `tcp256` | **670,708** | 597,182 | **1.12×** | 2.48 ms | 2.36 ms | +4.9% | 0/3 |
@@ -16,6 +16,7 @@ Same-host Linux ARM64 CPU-pinned paired benchmark (`12 profiles × 3 rotated rou
 | `http1-small` | **209,438** | 89,017 | **2.35×** | **3.38 ms** | 5.64 ms | **-40.1%** | 3/3 |
 | `https-http1` | **176,658** | 86,600 | **2.04×** | **4.33 ms** | 5.77 ms | **-25.0%** | 3/3 |
 | `https-http2` | **170,382** | 60,825 | **2.80×** | **4.16 ms** | 6.50 ms | **-36.0%** | 3/3 |
+| `https-http3` (`16T×4S` QUIC) | **57,821** *(peak 70,078)* | 33,713 | **1.72×** | **4.51 ms** | 6.93 ms | **-34.9%** | 3/3 |
 | `sse-finite` | **189,596** | 77,770 | **2.44×** | **4.08 ms** | 5.87 ms | **-30.4%** | 3/3 |
 | `grpc-unary` | **53,111** | 28,619 | **1.86×** | **6.41 ms** | 8.17 ms | **-21.6%** | 3/3 |
 | `openai-json` | **177,370** | 78,312 | **2.26×** | **4.40 ms** | 5.96 ms | **-26.2%** | 3/3 |

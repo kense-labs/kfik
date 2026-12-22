@@ -853,3 +853,123 @@ nowrap total fn http1_keepalive_requests_ok(served: i64, max_reqs: i64) -> bool
     if max_reqs <= 0 { return true; }
     return 0 <= served && served < max_reqs;
 }
+
+// --- HTTP/3 (RFC 9114), QUIC Varint (RFC 9000) & QPACK (RFC 9204) ---
+
+nowrap fn quic_varint_encoded_len(val: i64) -> i64
+    requires 0 <= val && val <= 4611686018427387903
+    ensures exact: (val <= 63 && result == 1) || (63 < val && val <= 16383 && result == 2) || (16383 < val && val <= 1073741823 && result == 4) || (1073741823 < val && result == 8)
+{
+    if val <= 63 { return 1; }
+    if val <= 16383 { return 2; }
+    if val <= 1073741823 { return 4; }
+    return 8;
+}
+
+nowrap fn quic_varint_prefix_len(first_byte: i64) -> i64
+    requires 0 <= first_byte && first_byte <= 255
+    ensures exact: (first_byte < 64 && result == 1) || (64 <= first_byte && first_byte < 128 && result == 2) || (128 <= first_byte && first_byte < 192 && result == 4) || (192 <= first_byte && result == 8)
+{
+    if first_byte < 64 { return 1; }
+    if first_byte < 128 { return 2; }
+    if first_byte < 192 { return 4; }
+    return 8;
+}
+
+nowrap fn quic_varint_fits_buf(off: i64, need: i64, buf_len: i64) -> bool
+    requires 0 <= off && off <= 67108864 && 1 <= need && need <= 8 && 0 <= buf_len && buf_len <= 67108864
+    ensures exact: result == (off + need <= buf_len)
+{
+    return off + need <= buf_len;
+}
+
+nowrap fn h3_frame_payload_fits(off: i64, flen: i64, buf_len: i64, max_frame: i64) -> bool
+    requires 0 <= off && off <= 67108864 && 0 <= flen && flen <= 67108864 && 0 <= buf_len && buf_len <= 67108864 && 1 <= max_frame && max_frame <= 67108864
+    ensures exact: result == (flen <= max_frame && off + flen <= buf_len)
+{
+    if flen > max_frame { return false; }
+    return off + flen <= buf_len;
+}
+
+nowrap total fn h3_frame_type_is_reserved_h2(ftype: i64) -> bool
+    ensures exact: result == (ftype == 2 || ftype == 6 || ftype == 8 || ftype == 9)
+{
+    return ftype == 2 || ftype == 6 || ftype == 8 || ftype == 9;
+}
+
+nowrap fn h3_grease_frame_type(n: i64) -> i64
+    requires 0 <= n && n <= 1000000000
+    ensures exact: result == 31 * n + 33
+{
+    return 31 * n + 33;
+}
+
+nowrap total fn h3_setting_id_is_reserved_h2(sid: i64) -> bool
+    ensures exact: result == (sid == 2 || sid == 3 || sid == 4 || sid == 5)
+{
+    return sid == 2 || sid == 3 || sid == 4 || sid == 5;
+}
+
+nowrap total fn h3_control_frame_allowed(ftype: i64, got_settings: bool) -> bool
+    ensures exact: result == ((!got_settings && ftype == 4) || (got_settings && ftype != 0 && ftype != 1 && ftype != 4 && ftype != 5 && ftype != 2 && ftype != 6 && ftype != 8 && ftype != 9))
+{
+    if !got_settings { return ftype == 4; }
+    if ftype == 0 || ftype == 1 || ftype == 4 || ftype == 5 { return false; }
+    return ftype != 2 && ftype != 6 && ftype != 8 && ftype != 9;
+}
+
+nowrap total fn h3_request_frame_allowed(ftype: i64) -> bool
+    ensures exact: result == (ftype != 3 && ftype != 4 && ftype != 5 && ftype != 7 && ftype != 13 && ftype != 2 && ftype != 6 && ftype != 8 && ftype != 9)
+{
+    if ftype == 3 || ftype == 4 || ftype == 5 || ftype == 7 || ftype == 13 { return false; }
+    return ftype != 2 && ftype != 6 && ftype != 8 && ftype != 9;
+}
+
+nowrap total fn h3_qpack_static_index_valid(idx: i64) -> bool
+    ensures exact: result == (0 <= idx && idx <= 98)
+{
+    return 0 <= idx && idx <= 98;
+}
+
+nowrap total fn h3_qpack_ric_valid(ric: i64, max_table_cap: i64) -> bool
+    ensures exact: result == (ric >= 0 && (max_table_cap > 0 || ric == 0))
+{
+    if ric < 0 { return false; }
+    return max_table_cap > 0 || ric == 0;
+}
+
+nowrap fn h3_stream_id_is_client_bidi(sid: i64) -> bool
+    requires 0 <= sid && sid <= 4611686018427387903
+    ensures exact: result == ((sid & 3) == 0)
+{
+    return (sid & 3) == 0;
+}
+
+nowrap fn h3_stream_id_is_client_uni(sid: i64) -> bool
+    requires 0 <= sid && sid <= 4611686018427387903
+    ensures exact: result == ((sid & 3) == 2)
+{
+    return (sid & 3) == 2;
+}
+
+nowrap total fn h3_active_streams_can_admit(active: i64, max_streams: i64) -> bool
+    ensures exact: result == (0 <= active && active < max_streams)
+{
+    return 0 <= active && active < max_streams;
+}
+
+nowrap fn h3_goaway_next_stream_id(last_bidi: i64) -> i64
+    requires -4 <= last_bidi && last_bidi <= 4611686018427387899 && (last_bidi == -4 || (last_bidi & 3) == 0)
+    ensures exact: result == last_bidi + 4 && (result & 3) == 0 && result >= 0
+{
+    return last_bidi + 4;
+}
+
+nowrap fn h3_conn_admit_cap(active: i64, ep_max: i64, hard_max: i64) -> bool
+    requires 1 <= hard_max && hard_max <= 65536
+    ensures exact: result == (0 <= active && active < hard_max && (ep_max <= 0 || active < ep_max))
+{
+    if active < 0 || active >= hard_max { return false; }
+    if ep_max > 0 && active >= ep_max { return false; }
+    return true;
+}

@@ -60,6 +60,7 @@ struct EntrypointCfg {
     client_ca_file: Span,
     require_client_cert: bool = false,
     tls13: bool = false,
+    http3: bool = false,
     acme: bool = false,
     acme_staging: bool = false,
     acme_email: Span = Span { .. },
@@ -755,6 +756,9 @@ fn parse_entrypoint_block(text: const u8[:], name: const u8[:], start: i64, end:
         } else if bytes_eq(key, "max_connections") {
             let mv, mok = parse_i64_slice(val);
             if mok && mv >= 0 { ep.max_connections = mv; }
+        } else if bytes_eq(key, "http3") {
+            if !bytes_eq(val, "true") && !bytes_eq(val, "false") { return false; }
+            ep.http3 = bytes_eq(val, "true");
         }
         p = vnp;
     }
@@ -2434,6 +2438,7 @@ fn parse_gateway_json(text: const u8[:], cfg: GatewayConfig&, err: u8[>..]&) -> 
             if (udp_max > 0 || udp_timeout_secs > 0) && !bytes_eq(proto, "udp") { return false; }
             let utm, utok = json::as_i64(json::member(c, "udp_session_timeout_ms"));
             let mc, mcok = json::as_i64(json::member(c, "max_connections"));
+            let h3_en, _ = json::as_bool(json::member(c, "http3"));
             let tls = json::member(c, "tls");
             var tls_source: json::Node? = null;
             tls_source .= c;
@@ -2474,6 +2479,7 @@ fn parse_gateway_json(text: const u8[:], cfg: GatewayConfig&, err: u8[>..]&) -> 
                 client_ca_file: arena_push(cfg.buf, if ca_ok { ca } else { "" }),
                 require_client_cert: mtls,
                 tls13: bytes_eq(min_tls, "1.3"),
+                http3: h3_en,
                 acme: acme,
                 acme_staging: staging,
                 acme_email: arena_push(cfg.buf, email),
@@ -2875,8 +2881,22 @@ fn validate_gateway_config(cfg: GatewayConfig&, err: u8[>..]&) -> bool {
         let ep_proto = cfg_str(cfg, cfg.entrypoints[i].protocol);
         let ep = cfg.entrypoints[i];
         let udp = bytes_eq(ep_proto, "udp");
+        let is_tcp = bytes_eq(ep_proto, "tcp");
+        let is_h3 = bytes_eq(ep_proto, "http3");
+        if ep_proto.len > 0 && !bytes_eq(ep_proto, "http") && !is_tcp && !udp && !is_h3 {
+            err.append("entrypoint protocol must be http, tcp, udp, or http3");
+            return false;
+        }
+        if (is_h3 || ep.http3) && (udp || is_tcp) {
+            err.append("http3 cannot be combined with tcp or udp entrypoint");
+            return false;
+        }
+        if (is_h3 || ep.http3) && (ep.cert_file.len == 0 || ep.key_file.len == 0) {
+            err.append("http3 entrypoint requires TLS cert_file and key_file");
+            return false;
+        }
         let explicit = if udp && ep.udp_service.len > 0 { ep.udp_service } else { ep.tcp_service };
-        if (udp || bytes_eq(ep_proto, "tcp")) && explicit.len > 0 {
+        if (udp || is_tcp) && explicit.len > 0 {
             let si = find_service_index(cfg, cfg_str(cfg, explicit));
             if si < 0 || cfg.services[si].server_count == 0 {
                 err.append(if udp { "udp entrypoint requires valid udp_service with servers" }

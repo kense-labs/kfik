@@ -259,5 +259,25 @@ fn main() {
     assert(kgateway::http1_body_limit_ok(100, 100) && !kgateway::http1_body_limit_ok(101, 100));
     assert(kgateway::http1_keepalive_requests_ok(999, 1000) && !kgateway::http1_keepalive_requests_ok(1000, 1000));
 
+    assert(kgateway::quic_varint_encoded_len(63) == 1 && kgateway::quic_varint_encoded_len(64) == 2);
+    assert(kgateway::quic_varint_encoded_len(16384) == 4 && kgateway::quic_varint_encoded_len(1073741824) == 8);
+    assert(kgateway::quic_varint_prefix_len(0x3f) == 1 && kgateway::quic_varint_prefix_len(0x40) == 2);
+    assert(kgateway::quic_varint_prefix_len(0x80) == 4 && kgateway::quic_varint_prefix_len(0xc0) == 8);
+    assert(kgateway::quic_varint_fits_buf(10, 4, 14) && !kgateway::quic_varint_fits_buf(11, 4, 14));
+    assert(kgateway::h3_frame_payload_fits(2, 100, 102, 65536) && !kgateway::h3_frame_payload_fits(2, 100, 101, 65536));
+    assert(kgateway::h3_frame_type_is_reserved_h2(2) && kgateway::h3_frame_type_is_reserved_h2(9) && !kgateway::h3_frame_type_is_reserved_h2(4));
+    assert(kgateway::h3_grease_frame_type(0) == 33 && kgateway::h3_grease_frame_type(1) == 64 && kgateway::h3_grease_frame_type(2) == 95);
+    assert(kgateway::h3_setting_id_is_reserved_h2(2) && kgateway::h3_setting_id_is_reserved_h2(5) && !kgateway::h3_setting_id_is_reserved_h2(6));
+    assert(kgateway::h3_control_frame_allowed(4, false) && !kgateway::h3_control_frame_allowed(7, false));
+    assert(kgateway::h3_control_frame_allowed(7, true) && !kgateway::h3_control_frame_allowed(4, true) && !kgateway::h3_control_frame_allowed(0, true));
+    assert(kgateway::h3_request_frame_allowed(0) && kgateway::h3_request_frame_allowed(1) && !kgateway::h3_request_frame_allowed(4));
+    assert(kgateway::h3_qpack_static_index_valid(0) && kgateway::h3_qpack_static_index_valid(98) && !kgateway::h3_qpack_static_index_valid(99));
+    assert(kgateway::h3_qpack_ric_valid(0, 0) && !kgateway::h3_qpack_ric_valid(1, 0) && kgateway::h3_qpack_ric_valid(5, 4096));
+    assert(kgateway::h3_stream_id_is_client_bidi(0) && kgateway::h3_stream_id_is_client_bidi(4) && !kgateway::h3_stream_id_is_client_bidi(2));
+    assert(kgateway::h3_stream_id_is_client_uni(2) && kgateway::h3_stream_id_is_client_uni(6) && !kgateway::h3_stream_id_is_client_uni(0));
+    assert(kgateway::h3_active_streams_can_admit(63, 64) && !kgateway::h3_active_streams_can_admit(64, 64));
+    assert(kgateway::h3_goaway_next_stream_id(-4) == 0 && kgateway::h3_goaway_next_stream_id(0) == 4 && kgateway::h3_goaway_next_stream_id(8) == 12);
+    assert(kgateway::h3_conn_admit_cap(0, 0, 512) && kgateway::h3_conn_admit_cap(9, 10, 512) && !kgateway::h3_conn_admit_cap(10, 10, 512));
+
     print("PASS: domain_test");
 }

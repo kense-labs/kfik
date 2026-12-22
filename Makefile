@@ -54,6 +54,7 @@ test: build
 	$(K) build tests/gateway_test.k -o build/gateway_test
 	$(K) build tests/control_plane_test.k -o build/control_plane_test
 	$(K) build tests/h2_test.k -o build/h2_test
+	$(K) build tests/h3_test.k -o build/h3_test
 	$(K) build tests/fault_injection_test.k -o build/fault_injection_test
 	$(K) build tests/features_test.k -o build/features_test
 	$(K) build tests/enterprise_test.k -o build/enterprise_test
@@ -70,6 +71,7 @@ test: build
 	./build/gateway_test
 	./build/control_plane_test
 	./build/h2_test
+	./build/h3_test
 	./build/fault_injection_test
 	./build/features_test
 	./build/enterprise_test
@@ -122,6 +124,7 @@ e2e e2e-native:
 	python3 tests/openai_sse_metering_and_kv_e2e.py $(E2E_BIN)
 	python3 tests/sighup_live_multiplex_reload_e2e.py $(E2E_BIN)
 	python3 tests/http1_security_limits_e2e.py $(E2E_BIN)
+	python3 tests/http3_quic_e2e.py $(E2E_BIN)
 	bash tests/e2e_parity.sh
 
 site:

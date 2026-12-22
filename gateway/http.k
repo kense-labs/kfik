@@ -301,6 +301,7 @@ root struct HttpMessage {
     managed_platform_request: bool = false,
     platform_mcp: PlatformMcpSession = PlatformMcpSession { .. },
     ep_name: Span = Span { .. },
+    is_http3: bool = false,
 }
 
 fn msg_reset(m: HttpMessage&) {
@@ -338,6 +339,7 @@ fn msg_reset(m: HttpMessage&) {
     m.managed_platform_request = false;
     if m.platform_mcp.enabled { m.platform_mcp = PlatformMcpSession { .. }; }
     m.ep_name = Span { .. };
+    m.is_http3 = false;
 }
 
 fn msg_str(m: HttpMessage&, sp: Span) -> const u8[:] {

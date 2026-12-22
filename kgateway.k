@@ -63,6 +63,7 @@ import .gateway.static;
 import .gateway.h2;
 import .gateway.h2_relay;
 import .gateway.h2_admission;
+import .gateway.h3;
 import .gateway.grpc;
 import .gateway.udp;
 import .gateway.resilience;

@@ -132,11 +132,11 @@ def diagram_layered(zh):
 
     body += box(36, 396, 610, 108,
                 "domain/ · Zero-I/O Verified Domain Kernel" if not zh else "domain/ · 零 I/O 形式化领域内核",
-                ("verified_kernel.k: 102/102 native k verify --cross-check contracts (204 obligations)",
-                 "Live CBMC 6.6.0 (218/218 PASS) · Canonical JSON · Framing & Window Math",
+                ("verified_kernel.k: 118/118 native k verify --cross-check contracts (236 obligations)",
+                 "Live CBMC 6.6.0 (244/244 PASS) · HTTP/3 QPACK · Framing & Window Math",
                  "Zero SQLite, TLS, socket, or filesystem side effects") if not zh else (
-                 "verified_kernel.k：102/102 原生 k verify --cross-check 契约（204 证明义务）",
-                 "实测 CBMC 6.6.0（218/218 通过）· 规范 JSON · 帧与流控数学不变量",
+                 "verified_kernel.k：118/118 原生 k verify --cross-check 契约（236 证明义务）",
+                 "实测 CBMC 6.6.0（244/244 通过）· HTTP/3 QPACK · 帧与流控数学不变量",
                  "零 SQLite、TLS、Socket 或文件系统副作用"),
                 stroke=ACCENT)
 
@@ -150,7 +150,7 @@ def diagram_layered(zh):
                  "SQLite 3 · zlib · libyaml"),
                 stroke=BORDER)
 
-    foot = "204/204 三引擎形式化验证 + CBMC 218/218 · 34/34 端到端测试 · 12/12 吞吐全面领先 Traefik 3.7.19" if zh else "204/204 triple-engine formal proofs + CBMC 218/218 · 34/34 live E2E suites · 12/12 throughput lead vs Traefik 3.7.19"
+    foot = "232/232 三引擎形式化验证 + CBMC 244/244 · 35/35 端到端测试 · 13/13 协议（含 HTTP/3）全面领先 Traefik 3.7.19" if zh else "232/232 triple-engine formal proofs + CBMC 244/244 · 35/35 live E2E suites · 13/13 protocols (incl. HTTP/3) lead Traefik 3.7.19"
     body += footer_banner(524, foot)
     return svg_wrap(1000, 582, t, sub, body)
 
@@ -327,43 +327,43 @@ def diagram_maas_cp(zh):
 
 
 def diagram_formal(zh):
-    t = "KFIK · 204/204 三引擎形式化验证、实测 CBMC 6.6.0 与 BCE 门禁矩阵" if zh else "KFIK · 204/204 TRIPLE-ENGINE FORMAL VERIFICATION & LIVE CBMC 6.6.0 MATRIX"
-    sub = "klang v0.9.1 原生双求解器交叉验证 + 实测 CBMC 6.6.0 (218/218) + 102 项 Z3/变异体杀伤 + 编译期越界消除" if zh else "klang v0.9.1 dual-solver cross-check + live CBMC 6.6.0 (218/218) + 102 Z3/mutant proofs + --bce-test"
+    t = "KFIK · 232/232 三引擎形式化验证、实测 CBMC 6.6.0 与 BCE 门禁矩阵" if zh else "KFIK · 232/232 TRIPLE-ENGINE FORMAL VERIFICATION & LIVE CBMC 6.6.0 MATRIX"
+    sub = "klang v0.9.1 原生双求解器交叉验证 + 实测 CBMC 6.6.0 (244/244) + 114 项 Z3/变异体杀伤 + 编译期越界消除" if zh else "klang v0.9.1 dual-solver cross-check + live CBMC 6.6.0 (244/244) + 114 Z3/mutant proofs + --bce-test"
     body = header(t, sub)
 
     body += box(36, 118, 452, 148,
-                "Engine 1 · Native K Verification (102/102)" if not zh else "引擎 1 · K 语言原生证明（102/102）",
-                ("domain/verified_kernel.k · 204 obligations",
+                "Engine 1 · Native K Verification (118/118)" if not zh else "引擎 1 · K 语言原生证明（118/118）",
+                ("domain/verified_kernel.k · 236 obligations",
                  "k verify --cross-check (builtin == Z3, 0 diff)",
                  "vacuous=0 · weak_spec=0 · assumed_ffi=[]",
                  "kfik.verify.lock freeze + kfik.cert.json cert") if not zh else (
-                 "domain/verified_kernel.k · 204 项证明义务",
+                 "domain/verified_kernel.k · 236 项证明义务",
                  "k verify --cross-check（builtin == Z3，0 分歧）",
                  "vacuous=0 · weak_spec=0 · assumed_ffi=[]",
                  "kfik.verify.lock 冻结锁 + kfik.cert.json 证书"),
                 stroke=ACCENT)
 
     body += box(512, 118, 452, 148,
-                "Engine 2 · Z3 SMT & Mutation Proofs (102/102)" if not zh else "引擎 2 · Z3 SMT 与变异体杀伤（102/102）",
-                ("verification/prove.py: 100 gateway/CP invariants",
-                 "verification/mutations.py: 100/100 mutants killed",
+                "Engine 2 · Z3 SMT & Mutation Proofs (114/114)" if not zh else "引擎 2 · Z3 SMT 与变异体杀伤（114/114）",
+                ("verification/prove.py: 112 gateway/H3/CP invariants",
+                 "verification/mutations.py: 112/112 mutants killed",
                  "scripts/prove-wire.py: 2/2 wire framing proofs",
-                 "Covers H2 CVEs, WS, OpenAI, budgets & framing") if not zh else (
-                 "verification/prove.py：100 项网关/控制面不变量",
-                 "verification/mutations.py：100/100 变异体全捕获",
+                 "Covers H3/QUIC, H2 CVEs, WS, OpenAI & budgets") if not zh else (
+                 "verification/prove.py：112 项网关/H3/控制面不变量",
+                 "verification/mutations.py：112/112 变异体全捕获",
                  "scripts/prove-wire.py：2/2 线协议帧证明",
-                 "覆盖 H2 CVE、WS、OpenAI、三层预算与反走私"),
+                 "覆盖 H3/QUIC、H2 CVE、WS、OpenAI 与三层预算"),
                 stroke=INK)
 
     body += arrow_v(262, 266, 300, ACCENT)
     body += arrow_v(738, 266, 300, INK)
 
     body += box(36, 300, 452, 108,
-                "Engine 3 · Live CBMC 6.6.0 (218/218 PASS)" if not zh else "引擎 3 · 实测 CBMC 6.6.0（218/218 通过）",
-                ("make cbmc-verify -> 0 of 218 assertions failed",
+                "Engine 3 · Live CBMC 6.6.0 (244/244 PASS)" if not zh else "引擎 3 · 实测 CBMC 6.6.0（244/244 通过）",
+                ("make cbmc-verify -> 0 of 244 assertions failed",
                  "--signed-overflow --bounds --pointer --div-by-zero",
                  "--unwind 17 --unwinding-assertions · SARIF 2.1.0") if not zh else (
-                 "make cbmc-verify -> 218/218 断言通过（0 失败）",
+                 "make cbmc-verify -> 244/244 断言通过（0 失败）",
                  "溢出/越界/指针/除零全检查（--unwind 17）",
                  "完整循环展开断言通过 · 输出 SARIF 2.1.0"),
                 stroke=BORDER)
@@ -371,14 +371,14 @@ def diagram_formal(zh):
     body += box(512, 300, 452, 108,
                 "Compiler BCE & Runtime Gates" if not zh else "编译器 BCE 消除与运行时门禁",
                 ("make bce-test (-O3 --lto --bce-test): ALL VERIFIED",
-                 "16/16 K unit suites + 34/34 live E2E suites",
+                 "17/17 K unit suites + 35/35 live E2E (incl. HTTP/3)",
                  "Fail-closed Enterprise GA gate verifier") if not zh else (
                  "make bce-test（-O3 --lto --bce-test）全通过",
-                 "16/16 K 单元测试 + 34/34 真实端到端套件",
+                 "17/17 K 单元测试 + 35/35 端到端套件（含 HTTP/3）",
                  "Fail-Closed 企业 GA 门禁自动校验"),
                 fill=INK, stroke=INK, title_fill=LIGHT, sub_fill="#D4CDC0")
 
-    foot = "总计 204/204 数学证明 + 218/218 实测 CBMC · 0 跳过 · 每次 GitHub Actions CI 自动复核" if zh else "204/204 formal proofs + 218/218 live CBMC · 0 skipped · verified automatically on every CI run"
+    foot = "总计 232/232 数学证明 + 244/244 实测 CBMC · 0 跳过 · 每次 GitHub Actions CI 自动复核" if zh else "232/232 formal proofs + 244/244 live CBMC · 0 skipped · verified automatically on every CI run"
     body += footer_banner(430, foot)
     return svg_wrap(1000, 488, t, sub, body)
 

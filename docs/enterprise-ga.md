@@ -1,15 +1,15 @@
 # Enterprise GA Maturity & Open External Gates
 
-`kfik` enforces **fail-closed maturity honesty** via [`scripts/check-enterprise-ga-status.py`](https://github.com/kense-labs/kfik/blob/main/scripts/check-enterprise-ga-status.py) and [`release.json`](../release.json). Release `v1.4.0` is classified as **`production-candidate`** — never prematurely promoted to `enterprise-ga` until all external operational gates are independently signed off.
+`kfik` enforces **fail-closed maturity honesty** via [`scripts/check-enterprise-ga-status.py`](https://github.com/kense-labs/kfik/blob/main/scripts/check-enterprise-ga-status.py) and [`release.json`](../release.json). Release `v1.5.0` is classified as **`production-candidate`** — never prematurely promoted to `enterprise-ga` until all external operational gates are independently signed off.
 
 ## Engineering & Verification Gates (All Landed)
 
 | Gate | Status | Verified Evidence |
 | --- | :---: | --- |
-| Triple-engine formal verification | **Landed** | **204/204** proofs (`102` native `k verify --cross-check` + `102` Z3/mutants) + **live CBMC 6.6.0** (`0/218` failed) + `--bce-test` |
-| Unit & live E2E test suites | **Landed** | **16/16** K unit suites + **34/34** live E2E suites + Linux `install.sh` verification |
+| Triple-engine formal verification | **Landed** | **232/232** proofs (`118` native `k verify --cross-check` + `114` Z3/mutants) + **live CBMC 6.6.0** (`0/244` failed) + `--bce-test` |
+| Unit & live E2E test suites | **Landed** | **17/17** K unit suites + **35/35** live E2E suites (incl. real `curl --http3-only` QUIC) + Linux `install.sh` verification |
 | Dual-architecture Linux delivery | **Landed** | Linux AMD64 & ARM64 glibc + static musl binaries + multi-arch GHCR OCI + Helm chart |
-| 12-protocol benchmark dominance | **Landed** | **`all_lead=True`** (**12/12** throughput & **12/12** P99 vs Traefik 3.7.19 & Rust `kfik`) |
+| 13-protocol benchmark dominance | **Landed** | **`all_lead=True`** (**13/13** throughput & **36/39** dual-win rounds incl. HTTP/3 `1.72×` vs Traefik 3.7.19) |
 | Lab soak & leak-free operation | **Landed** | **45-min (2,700 s)** soak: **254.4M** requests, **0** errors, **-652 KiB** RSS drift, **0** FD leaks |
 
 ## 3 Open External Operational Gates (Required Before Enterprise GA)

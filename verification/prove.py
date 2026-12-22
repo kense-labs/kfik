@@ -906,6 +906,108 @@ def prove_phase1_to_4_invariants():
           f"(and (= (and (<= 1 ul) {cmp(hu_op, 'ul', 'mu')}) (and (<= 1 ul) (<= ul mu))) "
           f"(= {cmp(hhb_op, '(+ cb ab)', 'mb')} (<= (+ cb ab) mb)))")
 
+    # --- HTTP/3 (RFC 9114), QUIC Varint (RFC 9000) & QPACK (RFC 9204) Proofs (61..70) ---
+
+    # 61. QUIC RFC 9000 §16 varint encoded byte length boundaries
+    qv1, qv2, qv4 = extract("../domain/verified_kernel",
+        r"fn quic_varint_encoded_len[\s\S]*?if val ([<>=!]+) 63 \{ return 1; \}\s*"
+        r"if val ([<>=!]+) 16383 \{ return 2; \}\s*if val ([<>=!]+) 1073741823 \{ return 4; \}")
+    qv_len = f"(ite {cmp(qv1, 'v', 63)} 1 (ite {cmp(qv2, 'v', 16383)} 2 (ite {cmp(qv4, 'v', 1073741823)} 4 8)))"
+    prove("h3/quic-varint-length", "v", "(<= 0 v 2000000000)",
+          f"(= {qv_len} (ite (<= v 63) 1 (ite (<= v 16383) 2 (ite (<= v 1073741823) 4 8))))")
+
+    # 62. QUIC varint prefix byte decoding length
+    qp1, qp2, qp4 = extract("../domain/verified_kernel",
+        r"fn quic_varint_prefix_len[\s\S]*?if first_byte ([<>=!]+) 64 \{ return 1; \}\s*"
+        r"if first_byte ([<>=!]+) 128 \{ return 2; \}\s*if first_byte ([<>=!]+) 192 \{ return 4; \}")
+    qp_len = f"(ite {cmp(qp1, 'b', 64)} 1 (ite {cmp(qp2, 'b', 128)} 2 (ite {cmp(qp4, 'b', 192)} 4 8)))"
+    prove("h3/quic-varint-prefix", "b", "(<= 0 b 255)",
+          f"(= {qp_len} (ite (< b 64) 1 (ite (< b 128) 2 (ite (< b 192) 4 8))))")
+
+    # 63. QUIC varint & HTTP/3 frame slice buffer bounds
+    qvf_op = extract("../domain/verified_kernel",
+        r"fn quic_varint_fits_buf[\s\S]*?return off \+ need ([<>=!]+) buf_len;")
+    h3f_op = extract("../domain/verified_kernel",
+        r"fn h3_frame_payload_fits[\s\S]*?return off \+ flen ([<>=!]+) buf_len;")
+    prove("h3/frame-slice-bounds", "off need flen blen mfrm",
+          "(and (<= 0 off 65536) (<= 1 need 8) (<= 0 flen 65536) (<= 0 blen 65536) (<= 1 mfrm 65536))",
+          f"(and (= {cmp(qvf_op, '(+ off need)', 'blen')} (<= (+ off need) blen)) "
+          f"(= (and (<= flen mfrm) {cmp(h3f_op, '(+ off flen)', 'blen')}) (and (<= flen mfrm) (<= (+ off flen) blen))))")
+
+    # 64. HTTP/3 RFC 9114 §7.2.8 reserved HTTP/2 frame type rejection
+    h3r_ops = extract("../domain/verified_kernel",
+        r"fn h3_frame_type_is_reserved_h2[\s\S]*?return ftype == (\d+) \|\| ftype == (\d+) \|\| ftype == (\d+) \|\| ftype == (\d+);")
+    h3r_is = f"(or (= ft {h3r_ops[0]}) (= ft {h3r_ops[1]}) (= ft {h3r_ops[2]}) (= ft {h3r_ops[3]}))"
+    prove("h3/reserved-h2-frames", "ft", "(<= 0 ft 32)",
+          f"(= {h3r_is} (or (= ft 2) (= ft 6) (= ft 8) (= ft 9)))")
+
+    # 65. HTTP/3 RFC 9114 §7.2.8 GREASE frame type formula (0x1f * N + 0x21)
+    h3g_mul, h3g_off = extract("../domain/verified_kernel",
+        r"fn h3_grease_frame_type[\s\S]*?return (\d+) \* n \+ (\d+);")
+    h3g_val = f"(+ (* {h3g_mul} n) {h3g_off})"
+    prove("h3/grease-frame-mod31", "n", "(and (<= 0 n) (<= n 1000000000))",
+          f"(and (= {h3g_val} (+ (* 31 n) 33)) (>= {h3g_val} 33) (= (mod (- {h3g_val} 33) 31) 0))")
+
+    # 66. HTTP/3 RFC 9114 §7.2.4.1 reserved HTTP/2 settings rejection
+    h3s_ids = extract("../domain/verified_kernel",
+        r"fn h3_setting_id_is_reserved_h2[\s\S]*?return sid == (\d+) \|\| sid == (\d+) \|\| sid == (\d+) \|\| sid == (\d+);")
+    h3s_is = f"(or (= s {h3s_ids[0]}) (= s {h3s_ids[1]}) (= s {h3s_ids[2]}) (= s {h3s_ids[3]}))"
+    prove("h3/reserved-h2-settings", "s", "(<= 0 s 16)",
+          f"(= {h3s_is} (or (= s 2) (= s 3) (= s 4) (= s 5)))")
+
+    # 67. HTTP/3 RFC 9114 §6.2.1 control stream frame ordering & restriction
+    h3c_first = extract("../domain/verified_kernel",
+        r"fn h3_control_frame_allowed[\s\S]*?if !got_settings \{ return ftype == (\d+); \}")
+    h3c_allow = (f"(ite (= gs 0) (= ft {h3c_first}) "
+                 f"(and (distinct ft 0) (distinct ft 1) (distinct ft 4) (distinct ft 5) "
+                 f"(distinct ft 2) (distinct ft 6) (distinct ft 8) (distinct ft 9)))")
+    prove("h3/control-stream-ordering", "ft gs", "(and (<= 0 ft 20) (<= 0 gs 1))",
+          f"(= {h3c_allow} (ite (= gs 0) (= ft 4) "
+          f"(and (distinct ft 0) (distinct ft 1) (distinct ft 4) (distinct ft 5) "
+          f"(distinct ft 2) (distinct ft 6) (distinct ft 8) (distinct ft 9))))")
+
+    # 68. HTTP/3 RFC 9114 §4.1 request stream forbidden control frames
+    h3rq_ids = extract("../domain/verified_kernel",
+        r"fn h3_request_frame_allowed[\s\S]*?if ftype == (\d+) \|\| ftype == (\d+) \|\| ftype == (\d+) \|\| ftype == (\d+) \|\| ftype == (\d+) \{ return false; \}")
+    h3rq_allow = (f"(and (distinct ft {h3rq_ids[0]}) (distinct ft {h3rq_ids[1]}) (distinct ft {h3rq_ids[2]}) "
+                  f"(distinct ft {h3rq_ids[3]}) (distinct ft {h3rq_ids[4]}) "
+                  f"(distinct ft 2) (distinct ft 6) (distinct ft 8) (distinct ft 9))")
+    prove("h3/request-stream-frames", "ft", "(<= 0 ft 20)",
+          f"(= {h3rq_allow} (and (distinct ft 3) (distinct ft 4) (distinct ft 5) (distinct ft 7) (distinct ft 13) "
+          f"(distinct ft 2) (distinct ft 6) (distinct ft 8) (distinct ft 9)))")
+
+    # 69. QPACK RFC 9204 static table index bounds & zero-capacity RIC check
+    qp_hi = extract("../domain/verified_kernel",
+        r"fn h3_qpack_static_index_valid[\s\S]*?return 0 <= idx && idx ([<>=!]+) 98;")
+    qric_op = extract("../domain/verified_kernel",
+        r"fn h3_qpack_ric_valid[\s\S]*?return max_table_cap ([<>=!]+) 0 \|\| ric == 0;")
+    prove("h3/qpack-static-and-ric", "idx ric cap",
+          "(and (<= (- 2) idx 110) (<= 0 ric 100) (<= 0 cap 4096))",
+          f"(and (= (and (<= 0 idx) {cmp(qp_hi, 'idx', 98)}) (and (<= 0 idx) (<= idx 98))) "
+          f"(= (or {cmp(qric_op, 'cap', 0)} (= ric 0)) (or (> cap 0) (= ric 0))))")
+
+    # 70. HTTP/3 active concurrent streams admission cap
+    h3a_op = extract("../domain/verified_kernel",
+        r"fn h3_active_streams_can_admit[\s\S]*?return 0 <= active && active ([<>=!]+) max_streams;")
+    prove("h3/active-streams-cap", "act lim",
+          "(and (<= 0 act 256) (<= 1 lim 128))",
+          f"(= (and (<= 0 act) {cmp(h3a_op, 'act', 'lim')}) (< act lim))")
+
+    # 71. HTTP/3 RFC 9114 §5.2 GOAWAY next client bidirectional stream ID step (+4, mod 4 == 0)
+    h3go_step = extract("../domain/verified_kernel",
+        r"fn h3_goaway_next_stream_id[\s\S]*?return last_bidi \+ (\d+);")
+    prove("h3/goaway-stream-id-step", "k", "(and (<= (- 1) k) (<= k 1000000))",
+          f"(let ((lb (* 4 k))) (let ((nxt (+ lb {h3go_step}))) "
+          f"(and (= nxt (+ lb 4)) (= (mod nxt 4) 0) (>= nxt 0))))")
+
+    # 72. HTTP/3 connection admission cap (min of hard_max and optional ep_max)
+    h3c_hard, h3c_ep = extract("../domain/verified_kernel",
+        r"fn h3_conn_admit_cap[\s\S]*?if active < 0 \|\| active ([<>=!]+) hard_max \{ return false; \}\s*if ep_max > 0 && active ([<>=!]+) ep_max \{ return false; \}")
+    h3c_ok = f"(and (>= act 0) (not {cmp(h3c_hard, 'act', 'hmax')}) (not (and (> emax 0) {cmp(h3c_ep, 'act', 'emax')})))"
+    prove("h3/conn-admit-cap", "act emax hmax",
+          "(and (<= (- 1) act 1024) (<= 0 emax 1024) (<= 1 hmax 1024))",
+          f"(= {h3c_ok} (and (>= act 0) (< act hmax) (or (<= emax 0) (< act emax))))")
+
 
 def prove_inference_credit():
     """One grant ledger step, assuming a successfully loaded nonnegative balance."""

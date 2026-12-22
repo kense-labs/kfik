@@ -41,8 +41,8 @@
     <g>
       <rect x="36" y="396" width="610" height="108" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.2"/>
       <text x="341.0" y="425.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">domain/ · 零 I/O 形式化领域内核</text>
-      <text x="341.0" y="446.0" fill="#645F56" font-size="12" text-anchor="middle">verified_kernel.k：102/102 原生 k verify --cross-check 契约（204 证明义务）</text>
-      <text x="341.0" y="467.0" fill="#645F56" font-size="12" text-anchor="middle">实测 CBMC 6.6.0（218/218 通过）· 规范 JSON · 帧与流控数学不变量</text>
+      <text x="341.0" y="446.0" fill="#645F56" font-size="12" text-anchor="middle">verified_kernel.k：118/118 原生 k verify --cross-check 契约（236 证明义务）</text>
+      <text x="341.0" y="467.0" fill="#645F56" font-size="12" text-anchor="middle">实测 CBMC 6.6.0（244/244 通过）· HTTP/3 QPACK · 帧与流控数学不变量</text>
       <text x="341.0" y="488.0" fill="#645F56" font-size="12" text-anchor="middle">零 SQLite、TLS、Socket 或文件系统副作用</text>
     </g>
     <g>
@@ -53,6 +53,6 @@
       <text x="814.0" y="488.0" fill="#645F56" font-size="12" text-anchor="middle">SQLite 3 · zlib · libyaml</text>
     </g>
     <rect x="36" y="524" width="928" height="38" rx="8" fill="#394DF2" stroke="none"/>
-    <text x="500.0" y="548" fill="#FDFCF9" font-size="13.5" text-anchor="middle" font-weight="600">204/204 三引擎形式化验证 + CBMC 218/218 · 34/34 端到端测试 · 12/12 吞吐全面领先 Traefik 3.7.19</text>
+    <text x="500.0" y="548" fill="#FDFCF9" font-size="13.5" text-anchor="middle" font-weight="600">232/232 三引擎形式化验证 + CBMC 244/244 · 35/35 端到端测试 · 13/13 协议（含 HTTP/3）全面领先 Traefik 3.7.19</text>
   </g>
 </svg>

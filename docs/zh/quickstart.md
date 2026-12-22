@@ -1,6 +1,6 @@
 # 5 分钟快速上手
 
-在 5 分钟内将 `kfik` v1.4.0 部署到 Linux AMD64 或 ARM64 主机，支持经过 `SHA256SUMS` 校验的全静态 musl 二进制与多架构 OCI 容器。
+在 5 分钟内将 `kfik` v1.5.0 部署到 Linux AMD64 或 ARM64 主机，支持经过 `SHA256SUMS` 校验的全静态 musl 二进制与多架构 OCI 容器。
 
 ## 1. 在 Linux（AMD64 / ARM64）一键安装
 
@@ -15,7 +15,7 @@ kfik --version
 或直接运行 GHCR 多架构镜像（支持 `linux/amd64` 与 `linux/arm64`）：
 
 ```sh
-docker run --rm ghcr.io/kense-labs/kfik:1.4.0 --version
+docker run --rm ghcr.io/kense-labs/kfik:1.5.0 --version
 ```
 
 完整发布归档（`linux-x86_64`、`linux-arm64`、`linux-x86_64-musl`、`linux-arm64-musl`）与 `SHA256SUMS` 托管于 [GitHub Releases](https://github.com/kense-labs/kfik/releases)。

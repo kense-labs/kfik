@@ -1064,6 +1064,28 @@ fn execute_edge_request_ex(
     let start_us = now_unix_us();
     out_streamed = false;
     out_extra_resp_hdrs.clear();
+    if !req.is_http3 && req.ep_name.len > 0 {
+        let ep_idx = find_entrypoint_index(cfg, msg_str(req, req.ep_name));
+        if ep_idx >= 0 && cfg.entrypoints[ep_idx].http3 {
+            let _, ep_port, ep_ok = split_host_port(cfg_str(cfg, cfg.entrypoints[ep_idx].address), -1);
+            var h3_port = if ep_ok && ep_port > 0 { ep_port } else { 0 };
+            if h3_port <= 0 {
+                let host_hdr = if req.host_hdr_idx >= 0 && req.host_hdr_idx < req.h_vals.len {
+                    msg_str(req, req.h_vals[req.host_hdr_idx])
+                } else {
+                    let hh, has_hh = msg_header(req, "Host");
+                    if has_hh { hh } else { "" }
+                };
+                let _, hp, hok = split_host_port(host_hdr, -1);
+                if hok && hp > 0 { h3_port = hp; }
+            }
+            if h3_port > 0 {
+                out_extra_resp_hdrs.append("alt-svc: h3=\":");
+                format(out_extra_resp_hdrs, h3_port);
+                out_extra_resp_hdrs.append("\"; ma=86400\r\n");
+            }
+        }
+    }
     stats.total_requests += 1;
     let method = msg_str(req, req.method);
     let path = msg_str(req, req.path);
@@ -1105,6 +1127,9 @@ fn execute_edge_request_ex(
     }
 
     if (bytes_eq(path, "/healthz") || bytes_eq(path, "/readyz")) && bytes_eq(method, "GET") {
+        if out_extra_resp_hdrs.len > 0 {
+            return respond_edge_json_hdrs(client, capture_only, req.keep_alive, 200, "{\"status\":\"ok\"}", out_extra_resp_hdrs, out_resp, tmp_status, stats, start_us);
+        }
         return respond_edge_json_metric(client, capture_only, req.keep_alive, 200, "{\"status\":\"ok\"}", out_resp, tmp_status, stats, start_us);
     }
 
@@ -4463,11 +4488,26 @@ fn run_gateway_server_full(
         let _ = acme_read_certificate(acme_plan.storage, acme_first_domain(acme_plan.domains), acme_cert);
     }
 
-    var live = GatewayListeners { .. };
+    let shared_stats = edge_stats_new();
+    if shared_stats == 0 {
+        write_stderr("kgateway: failed opening shared edge stats\n");
+        return 1;
+    }
+    defer edge_stats_free(shared_stats);
+    let shared_runtime_db = db_open_memory();
+    defer db_close(shared_runtime_db);
+    if shared_runtime_db == 0 || !static_cache_init_db(shared_runtime_db) ||
+        !middleware_init_policy_schema(shared_runtime_db) || !admission_init_budget_schema(shared_runtime_db) {
+        write_stderr("kgateway: failed opening shared in-memory gateway state\n");
+        return 1;
+    }
+
+    var live = GatewayListeners { shared_stats: shared_stats, shared_runtime_db: shared_runtime_db, .. };
     defer {
         for listener in live.listeners {
             close_gateway_listener(listener);
             if listener.tls != 0 { tls_ctx_free(listener.tls); }
+            if listener.quic_ctx != 0 { tls_ctx_free(listener.quic_ctx); }
         }
         for connection in live.connections { dial_cancel_free(connection.cancel); }
     }
@@ -4482,6 +4522,8 @@ fn run_gateway_server_full(
         let listener .= item.listener;
         if listener.is_udp {
             if ready_port_out == 0 { ready_port_out = udp_local_port(listener.fd); }
+        } else if listener.is_http3 {
+            if ready_port_out == 0 { ready_port_out = quic_listener_port(listener.quic_listener); }
         } else {
             ready_port_out = net::local_port(listener.fd);
             break;
@@ -4618,12 +4660,6 @@ fn run_gateway_server_full(
     }
 
     let n_workers = clamp(available_cpus(), 4, 16);
-    let shared_stats = edge_stats_new();
-    if shared_stats == 0 {
-        write_stderr("kgateway: failed opening shared edge stats\n");
-        return 1;
-    }
-    defer edge_stats_free(shared_stats);
     var wakeup_read: i64 = 0;
     var wakeup_write: i64 = 0;
     if !edge_wakeup_open(wakeup_read, wakeup_write) {
@@ -4640,14 +4676,7 @@ fn run_gateway_server_full(
     defer upstream_cache_free(upstream_cache);
     let http_workers = channel::open<H2HttpWorkerSlot>(max(n_workers * 16, 64));
     defer h2_close_http_workers(http_workers);
-    let shared_runtime_db = db_open_memory();
-    defer db_close(shared_runtime_db);
     let volatile_policy_db = if runtime_db_path.len == 0 { shared_runtime_db } else { 0 };
-    if shared_runtime_db == 0 || !static_cache_init_db(shared_runtime_db) ||
-        (volatile_policy_db != 0 && (!middleware_init_policy_schema(volatile_policy_db) || !admission_init_budget_schema(volatile_policy_db))) {
-        write_stderr("kgateway: failed opening shared in-memory gateway state\n");
-        return 1;
-    }
     mgmt_ms.volatile_policy_db = volatile_policy_db;
     pa.policy_writer = policy_open();
     if pa.policy_writer == 0 { return 1; }
@@ -4999,8 +5028,8 @@ fn run_gateway_server_full(
         }
         read_handles.clear();
         for listener in live.listeners {
-            if !listener.is_udp && listener.fd > 0 { let _ = set_listener_nonblock(listener.fd); }
-            read_handles.push(if listener.is_udp { 0 } else { listener.fd });
+            if !listener.is_udp && !listener.is_http3 && listener.fd > 0 { let _ = set_listener_nonblock(listener.fd); }
+            read_handles.push(if listener.is_udp || listener.is_http3 { 0 } else { listener.fd });
         }
         let mgmt_index = read_handles.len;
         read_handles.push(max(0, mgmt_listener));

@@ -1,6 +1,6 @@
 # 5-Minute Quick Start
 
-Deploy `kfik` v1.4.0 on Linux AMD64 or ARM64 in under five minutes using either the checksum-verified static binary or the multi-architecture OCI container.
+Deploy `kfik` v1.5.0 on Linux AMD64 or ARM64 in under five minutes using either the checksum-verified static binary or the multi-architecture OCI container.
 
 ## 1. Install on Linux (AMD64 / ARM64)
 
@@ -15,7 +15,7 @@ kfik --version
 Prefer containers? Pull the multi-arch GHCR image (`linux/amd64` + `linux/arm64`):
 
 ```sh
-docker run --rm ghcr.io/kense-labs/kfik:1.4.0 --version
+docker run --rm ghcr.io/kense-labs/kfik:1.5.0 --version
 ```
 
 Release archives (`linux-x86_64`, `linux-arm64`, `linux-x86_64-musl`, `linux-arm64-musl`) and `SHA256SUMS` are published on [GitHub Releases](https://github.com/kense-labs/kfik/releases).

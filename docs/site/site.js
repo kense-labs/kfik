@@ -3531,7 +3531,8 @@
           { name: "https-http2 (coalesced)", subZh: "vs Traefik 3.7.19 · P99 4.16 vs 6.50 ms (-36.0%)", subEn: "vs Traefik 3.7.19 · P99 4.16 vs 6.50 ms (-36.0%)", kfik: "170,382 rps", base: "60,825 rps", ratio: 2.80 },
           { name: "http1-small (zero-alloc L7)", subZh: "vs Traefik 3.7.19 · P99 3.38 vs 5.64 ms (-40.1%)", subEn: "vs Traefik 3.7.19 · P99 3.38 vs 5.64 ms (-40.1%)", kfik: "209,438 rps", base: "89,017 rps", ratio: 2.35 },
           { name: "https-http1 (OpenSSL 3.5)", subZh: "vs Traefik 3.7.19 · P99 4.33 vs 5.77 ms (-25.0%)", subEn: "vs Traefik 3.7.19 · P99 4.33 vs 5.77 ms (-25.0%)", kfik: "176,658 rps", base: "86,600 rps", ratio: 2.04 },
-          { name: "grpc-unary (64-stream)", subZh: "vs Traefik 3.7.19 · P99 6.41 vs 8.17 ms (-21.6%)", subEn: "vs Traefik 3.7.19 · P99 6.41 vs 8.17 ms (-21.6%)", kfik: "53,111 rps", base: "28,619 rps", ratio: 1.86 }
+          { name: "grpc-unary (64-stream)", subZh: "vs Traefik 3.7.19 · P99 6.41 vs 8.17 ms (-21.6%)", subEn: "vs Traefik 3.7.19 · P99 6.41 vs 8.17 ms (-21.6%)", kfik: "53,111 rps", base: "28,619 rps", ratio: 1.86 },
+          { name: "https-http3 (QUIC SO_REUSEPORT)", subZh: "vs Traefik 3.7.19 · 中位 57.8k（峰值 70.1k）· P99 -34.9% · 5.2× 更省内存", subEn: "vs Traefik 3.7.19 · 57.8k med (70.1k peak) · P99 -34.9% · 5.2× less RSS", kfik: "57,821 rps", base: "33,713 rps", ratio: 1.72 }
         ]
       },
       ai: {

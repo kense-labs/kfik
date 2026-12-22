@@ -239,3 +239,23 @@ extern fn epoll_wait_fast(ep: i64, out_data: i64[:], out_events: u8[:], timeout_
 extern fn pin_tunnel_worker_pair(worker_idx: i32) = "kgw_pin_tunnel_worker_pair";
 extern fn set_listener_nonblock(handle: i64) -> bool = "kgw_set_listener_nonblock";
 extern fn accept_nonblock(listen_handle: i64) -> i64 = "kgw_accept_nonblock";
+
+// OpenSSL 3.5+ RFC 9000 QUIC server transport bindings (for pure-K HTTP/3)
+extern fn quic_supported() -> bool = "kgw_quic_supported";
+extern fn quic_server_ctx_new(cert_path: const u8[:], key_path: const u8[:], client_ca_path: const u8[:]) -> u64 = "kgw_quic_server_ctx_new";
+extern fn quic_server_ctx_from_pem(cert_pem: const u8[:], key_pem: const u8[:], client_ca_path: const u8[:]) -> u64 = "kgw_quic_server_ctx_from_pem";
+extern fn quic_server_ctx_add_sni(parent_ctx: u64, server_name: const u8[:], cert_path: const u8[:], key_path: const u8[:]) -> bool = "kgw_quic_server_ctx_add_sni";
+extern fn quic_listener_new(ctx: u64, host: const u8[:], port: i32) -> u64 = "kgw_quic_listener_new";
+extern fn quic_listener_port(listener: u64) -> i32 = "kgw_quic_listener_port";
+extern fn quic_listener_poll(listener: u64, timeout_ms: i32) -> i32 = "kgw_quic_listener_poll";
+extern fn quic_listener_accept(listener: u64) -> u64 = "kgw_quic_listener_accept";
+extern fn quic_listener_free(listener: u64) = "kgw_quic_listener_free";
+extern fn quic_conn_tick(conn: u64) -> i32 = "kgw_quic_conn_tick";
+extern fn quic_conn_accept_stream(conn: u64, out_is_uni: u8&, out_stream_id: u64&) -> u64 = "kgw_quic_conn_accept_stream";
+extern fn quic_conn_open_uni_stream(conn: u64) -> u64 = "kgw_quic_conn_open_uni_stream";
+extern fn quic_stream_read(stream: u64, out: u8[>..]&, max_bytes: i64) -> i64 = "kgw_quic_stream_read";
+extern fn quic_stream_write(stream: u64, data: const u8[:]) -> i64 = "kgw_quic_stream_write";
+extern fn quic_stream_conclude(stream: u64) -> bool = "kgw_quic_stream_conclude";
+extern fn quic_stream_reset(stream: u64, app_err: u64) -> bool = "kgw_quic_stream_reset";
+extern fn quic_stream_free(stream: u64) = "kgw_quic_stream_free";
+extern fn quic_conn_close(conn: u64, app_err: u64) = "kgw_quic_conn_close";
