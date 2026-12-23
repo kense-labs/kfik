@@ -4,3 +4,5 @@ package {
 }
 
 toolchain { version = ">=0.9.1" }
+
+workspace { members = ["cmd/pod"] }

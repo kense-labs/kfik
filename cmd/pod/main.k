@@ -7,7 +7,7 @@ import src.application.gateway;
 
 const WORKERS: i32 = 4;
 
-thread_fn serve(listener: i32, pool: u64, index: i32, shared: u64) {
+thread_fn serve(listener: i64, pool: u64, index: i32, shared: u64) {
     var ns: u8[>..] = [];
     if !env("KFIK_NAMESPACE", ns) || ns.len == 0 { request_cancel(); return; }
     var app = kboot::configure("kfik", "1.5.0");

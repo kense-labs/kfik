@@ -4,7 +4,7 @@ import src.infrastructure.http;
 import src.domain.routes;
 
 fn main() {
-    var resp=kboot_http::Response { .. };
+    var resp=kboot_http::ResponseSync { .. };
     let id="sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     upstream::reply(resp,201,str("docker-content-digest: ",id,"\r\nLocation: ./v1\r\nX-Internal: hidden\r\n"),"");
     assert(resp.status==201 && resp.headers.len==2);
@@ -18,7 +18,7 @@ fn main() {
     assert(!routes::git_transport(route,"GET","/v1/auth/me"));
     route.service="khub-login";
     assert(!routes::git_transport(route,"GET","/git/lab/history.git/info/refs"));
-    var challenge=kboot_http::Response { .. };
+    var challenge=kboot_http::ResponseSync { .. };
     let basic="WWW-Authenticate: Basic realm=\"KHub Git\"\r\n";
     upstream::reply(challenge,401,basic,"");
     assert(challenge.headers.len==0);

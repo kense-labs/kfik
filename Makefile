@@ -44,7 +44,16 @@ build-native:
 check:
 	$(K) check cmd/main.k
 
-test: build
+.PHONY: check-pod
+check-pod:
+	$(K) lock --offline --locked
+	@mkdir -p build
+	cd cmd/pod && $(K) build main.k --offline --locked -o ../../build/kfik-pod
+	cd cmd/pod && $(K) test src/domain --build --offline --locked --require-tests
+	cd cmd/pod && $(K) build response_check.k --offline --locked -o ../../build/response-check
+	./build/response-check
+
+test: build check-pod
 	python3 -B tests/compare_results_test.py
 	python3 -B tests/enterprise_ga_status_test.py
 	python3 -B scripts/check-enterprise-ga-status.py

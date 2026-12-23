@@ -4,7 +4,7 @@ import kboot_http;
 import kgateway;
 import src.domain.routes;
 
-fn reply(resp:kboot_http::Response&,status:i32,headers:const u8[:],body:const u8[:],git:bool=false) {
+fn reply(resp:kboot_http::ResponseSync&,status:i32,headers:const u8[:],body:const u8[:],git:bool=false) {
     var mime:u8[..127]="application/octet-stream";
     var pos:i64=0;
     while pos<headers.len {
@@ -27,7 +27,7 @@ fn reply(resp:kboot_http::Response&,status:i32,headers:const u8[:],body:const u8
     kboot_http::resp_bytes(resp,status,mime[..],body);
 }
 
-fn forward(route:const routes::Route&,host:const u8[:],req:const kboot_http::Request&,resp:kboot_http::Response&) {
+fn forward(route:const routes::Route&,host:const u8[:],req:const kboot_http::RequestSync&,resp:kboot_http::ResponseSync&) {
     var target:u8[>..]=[];
     kgateway::apply_strip_prefix(req.path[..],route.prefix[..],target);
     let git=routes::git_transport(route,req.method[..],target[..]);

@@ -83,12 +83,12 @@ fn refresh(shared: u64, cfg: kgateway::GatewayConfig&, state: State&) -> bool {
     return state.last[..] == accepted[..] || parse(cfg, state, accepted[..]);
 }
 
-fn dispatch(shared: u64, cfg: kgateway::GatewayConfig&, state: State&, ns: const u8[:], req: kboot_http::Request&, resp: kboot_http::Response&) {
+fn dispatch(shared: u64, cfg: kgateway::GatewayConfig&, state: State&, ns: const u8[:], req: kboot_http::RequestSync&, resp: kboot_http::ResponseSync&) {
     if !refresh(shared, cfg, state) { kboot_http::resp_empty(resp, 503); return; }
     handle(cfg, state.sequence, ns, req, resp);
 }
 
-fn handle(cfg:kgateway::GatewayConfig&,sequence:i64,ns:const u8[:],req:kboot_http::Request&,resp:kboot_http::Response&) {
+fn handle(cfg:kgateway::GatewayConfig&,sequence:i64,ns:const u8[:],req:kboot_http::RequestSync&,resp:kboot_http::ResponseSync&) {
     var empty:kgateway::Span[>..]=[];
     let i=kgateway::match_router_ex(cfg,kboot_http::req_header(req,"Host"),req.method[..],
         req.path[..],req.query[..],req.remote_ip[..],"kense",empty[..],empty[..],"");
