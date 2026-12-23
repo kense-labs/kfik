@@ -4,7 +4,7 @@ K ?= k
 
 all: build
 
-formal:
+formal: verify-gateway-workers
 	python3 verification/prove.py
 	python3 -B verification/mutations.py
 
@@ -98,3 +98,7 @@ bench: build
 
 clean:
 	rm -rf build
+
+.PHONY: verify-gateway-workers
+verify-gateway-workers:
+	python3 -B verification/gateway_workers.py
