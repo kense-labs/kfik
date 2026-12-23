@@ -187,6 +187,7 @@ extern fn upstream_cache_take(cache: u64, revision: i64, service: i64, url_hash:
     socket: i64&, ssl: u64&, ctx: u64&) -> bool = "kgw_upstream_cache_take";
 extern fn upstream_cache_put(cache: u64, revision: i64, service: i64, url_hash: u64,
     socket: i64, ssl: u64, ctx: u64, now: i64) = "kgw_upstream_cache_put";
+extern fn upstream_cache_remove_before(cache: u64, cutoff_us: i64) = "kgw_upstream_cache_remove_before";
 extern fn upstream_cache_purge(cache: u64, revision: i64) = "kgw_upstream_cache_purge";
 extern fn upstream_cache_free(cache: u64) = "kgw_upstream_cache_free";
 extern fn udp_recvfrom(handle: i64, out_data: u8[>..]&, max_bytes: i64, out_peer_ip: u8[>..]&, out_peer_port: i32&) -> i64 = "kgw_udp_recvfrom";

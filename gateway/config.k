@@ -314,6 +314,7 @@ root struct GatewayConfig {
     management_allowed_ips_configured: bool = false,
     access_log_enabled: bool = false,
     access_log_file: Span,
+    access_log_max_bytes: i64 = 0,
     metrics_enabled: bool = true,
     obs_access_log_enabled: bool = true,
     tracing_enabled: bool = true,
@@ -2233,6 +2234,11 @@ fn parse_acl_config(text: const u8[:], cfg: GatewayConfig&, err: u8[>..]&) -> bo
                     if !vok { err.append("invalid access_log value"); return false; }
                     if bytes_eq(ak, "enabled") { cfg.access_log_enabled = bytes_eq(av, "true"); }
                     else if bytes_eq(ak, "file") || bytes_eq(ak, "path") { cfg.access_log_file = arena_push(cfg.buf, av); }
+                    else if bytes_eq(ak, "max_bytes") {
+                        let limit, ok = parse_int(av, 10);
+                        if !ok || limit <= 0 { err.append("access_log max_bytes must be positive"); return false; }
+                        cfg.access_log_max_bytes = limit;
+                    }
                     ap = vnp;
                 } else { err.append("invalid access_log block"); return false; }
             }
@@ -2352,6 +2358,11 @@ fn parse_gateway_json(text: const u8[:], cfg: GatewayConfig&, err: u8[>..]&) -> 
         if aen_ok { cfg.access_log_enabled = aen; }
         let af, af_ok = json::as_string(json::member(alog, "file"));
         if af_ok { cfg.access_log_file = arena_push(cfg.buf, af); }
+        if json::member(alog, "max_bytes") != null {
+            let limit, ok = json::as_i64(json::member(alog, "max_bytes"));
+            if !ok || limit <= 0 { err.append("access_log max_bytes must be positive"); return false; }
+            cfg.access_log_max_bytes = limit;
+        }
     }
     let obs = json::member(root, "observability");
     if obs {
@@ -2871,6 +2882,10 @@ fn l4_entrypoint_service(cfg: GatewayConfig&, ep: EntrypointCfg, udp: bool) -> i
 }
 
 fn validate_gateway_config(cfg: GatewayConfig&, err: u8[>..]&) -> bool {
+    if cfg.access_log_max_bytes > 0 && cfg.access_log_file.len == 0 {
+        err.append("access_log max_bytes requires file");
+        return false;
+    }
     for i in cfg.entrypoints.len {
         let ep_addr = cfg_str(cfg, cfg.entrypoints[i].address);
         let _, port, ok = split_host_port(ep_addr, -1);
@@ -3300,6 +3315,7 @@ fn gateway_config_reset(cfg: GatewayConfig&) {
     cfg.management_allowed_ips_configured = false;
     cfg.access_log_enabled = false;
     cfg.access_log_file = Span { .. };
+    cfg.access_log_max_bytes = 0;
     cfg.metrics_enabled = true;
     cfg.obs_access_log_enabled = true;
     cfg.tracing_enabled = true;

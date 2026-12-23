@@ -26,6 +26,13 @@ def run(binary, directory):
         checks += 1
         return proc.stdout
 
+    check({"access_log": {"file": "access.log", "max_bytes": 8192}})
+    check({"access_log": {"max_bytes": 8192}}, "access_log max_bytes requires file")
+    for limit in (0, -1, "8192", 1.5):
+        check({"access_log": {"file": "access.log", "max_bytes": limit}},
+              "access_log max_bytes must be positive")
+    check('access_log { file = "access.log" max_bytes = 0 }', "access_log max_bytes must be positive")
+
     for provider, options, message in (
         ("file", {"directory": str(directory / "absent")}, "directory does not exist"),
         ("discovery", {"poll_interval_secs": 0}, "poll_interval_secs must be positive"),

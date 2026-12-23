@@ -82,7 +82,7 @@ test: build check-pod
 	./build/h2_test
 	./build/h3_test
 	./build/fault_injection_test
-	./build/features_test
+	@limit=$$(ulimit -Sn); if [ "$$limit" != unlimited ] && [ "$$limit" -lt 512 ]; then ulimit -Sn 512 || exit 1; fi; ./build/features_test
 	./build/enterprise_test
 	./build/protocol_perf_test
 	./build/scaling_udp_test

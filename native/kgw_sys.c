@@ -1629,18 +1629,27 @@ void kgw_upstream_cache_put(uint64_t handle, int64_t revision, int64_t service, 
     pthread_mutex_unlock(&shard->lock);
 }
 
-void kgw_upstream_cache_purge(uint64_t handle, int64_t revision) {
+static void kgw_upstream_cache_sweep(uint64_t handle, int64_t revision, int64_t cutoff_us, int by_age) {
     struct kgw_upstream_cache *cache = (void *)(uintptr_t)handle;
     for (int s = 0; s < KGW_UPSTREAM_CACHE_SHARDS; ++s) {
         struct kgw_upstream_cache_shard *shard = &cache->shards[s];
         pthread_mutex_lock(&shard->lock);
         for (int i = shard->count - 1; i >= 0; --i) {
-            if (revision < 0 || shard->entries[i].revision == revision) {
+            if (by_age ? shard->entries[i].stored_us < cutoff_us
+                       : (revision < 0 || shard->entries[i].revision == revision)) {
                 kgw_upstream_cache_close(kgw_upstream_cache_remove(shard, i));
             }
         }
         pthread_mutex_unlock(&shard->lock);
     }
+}
+
+void kgw_upstream_cache_remove_before(uint64_t handle, int64_t cutoff_us) {
+    kgw_upstream_cache_sweep(handle, 0, cutoff_us, 1);
+}
+
+void kgw_upstream_cache_purge(uint64_t handle, int64_t revision) {
+    kgw_upstream_cache_sweep(handle, revision, 0, 0);
 }
 
 void kgw_upstream_cache_free(uint64_t handle) {

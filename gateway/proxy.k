@@ -1,6 +1,7 @@
 namespace kgateway;
 
 import std;
+import ffi;
 import channel;
 import os;
 import net;
@@ -116,17 +117,35 @@ fn upstream_pool_evict_fd(pool: UpstreamPool&, fd: i64) {
     }
 }
 
-fn upstream_pool_take(pool: UpstreamPool&, service: i64, url_hash: u64, now_us: i64, out_t: Transport&, out_ctx: u64&) -> bool {
+const UPSTREAM_IDLE_US: i64 = 30000000;
+
+fn upstream_pool_expire_local(pool: UpstreamPool&, now_us: i64) {
     var i: i64 = pool.count - 1;
     while i >= 0 {
         let e = pool.entries[i];
-        if now_us - e.last_used_us > 30000000 || e.fd <= 0 {
+        if now_us - e.last_used_us > UPSTREAM_IDLE_US || e.fd <= 0 {
             upstream_close_raw(Transport { net_fd: e.fd, tls_ssl: e.ssl }, e.tls_ctx);
             upstream_pool_remove_at(pool, i);
             i--;
             continue;
         }
-        if e.service == service && e.url_hash == url_hash {
+        i--;
+    }
+}
+
+fn upstream_pool_expire(pool: UpstreamPool&, now_us: i64, sweep_shared: bool = true) {
+    upstream_pool_expire_local(pool, now_us);
+    if sweep_shared && pool.shared != 0 {
+        upstream_cache_remove_before(pool.shared, now_us - UPSTREAM_IDLE_US);
+    }
+}
+
+fn upstream_pool_take(pool: UpstreamPool&, service: i64, url_hash: u64, now_us: i64, out_t: Transport&, out_ctx: u64&) -> bool {
+    upstream_pool_expire_local(pool, now_us);
+    var i: i64 = pool.count - 1;
+    while i >= 0 {
+        let e = pool.entries[i];
+        if e.service == service && e.url_hash == url_hash && e.fd > 0 {
             upstream_pool_remove_at(pool, i);
             let cached = Transport { net_fd: e.fd, tls_ssl: e.ssl, ep_registered: e.ep_registered };
             if !(e.ep_registered && pool.ep_fd > 0) && socket_peer_closed(e.fd) {
@@ -264,8 +283,8 @@ fn dial_upstream_conn(use_tls: bool, u_host: const u8[:], u_port: i32, connect_m
         net::close(up_fd);
         return false, 502;
     }
-    // The gRPC preface and control frames are sent separately.
-    if h2 { let _ = net::raw_set_nodelay((up_fd - 1) as! u64, true); }
+    // Avoid Nagle + delayed-ACK stalls on upstream HTTP/1.1 and gRPC/H2 exchanges.
+    let _ = net::raw_set_nodelay((up_fd - 1) as! u64, true);
     let timeout_ms = min(request_ms, 2147483647) as! i32;
     let _ = net::set_timeout(up_fd, timeout_ms, timeout_ms);
     var up_ssl: u64 = 0;
@@ -905,6 +924,27 @@ fn extract_extra_hdr_val(extra_hdrs: const u8[:], lower_key: const u8[:]) -> con
     return "";
 }
 
+// Shared by all workers of the gateway, including workers created on reload.
+// Each bounded sink has one writer process and owns the .kfik.1 archive.
+var g_access_log_mu: u64 = 0;
+
+fn append_access_record(path: const u8[:], line: const u8[:], limit: i64) -> bool {
+    if limit == 0 { return append_file(path, line); }
+    let mu = g_access_log_mu;
+    if mu == 0 || line.len > limit { return false; }
+    ffi::mutex_lock(mu);
+    defer ffi::mutex_unlock(mu);
+    let info, exists = os::lstat(path);
+    if exists {
+        if info.kind != 1 || info.size < 0 { return false; }
+        if info.size > limit - line.len {
+            let archive = str(path, ".kfik.1");
+            if !rename_file(path, archive[..]) { return false; }
+        }
+    }
+    return append_file(path, line);
+}
+
 fn write_access_log(
     cfg: GatewayConfig&,
     method: const u8[:],
@@ -953,7 +993,9 @@ fn write_access_log(
 
     let log_file = cfg_str(cfg, cfg.access_log_file);
     if log_file.len > 0 {
-        let _ = append_file(log_file, line);
+        if !append_access_record(log_file, line, cfg.access_log_max_bytes) {
+            write_stderr("kfik: could not append bounded access record\n");
+        }
     } else {
         write_stdout(line);
     }
@@ -2326,6 +2368,7 @@ struct EdgeWorkerInbox {
 }
 
 struct EdgeWorkerInit {
+    sweep_shared: bool,
     inbox: EdgeWorkerInbox,
     shared_stats: u64,
     tunnels: TunnelInbox[],
@@ -2889,6 +2932,9 @@ struct EdgeEpOrigin {
     slot: i64 = -1,
 }
 
+// Empty workers only need a periodic cache sweep. The inbox fd wakes
+// them on handoff, configuration changes and shutdown.
+const EDGE_EMPTY_WAIT_MS: i32 = 1000;
 const EDGE_EP_ORIGIN_BASE: i64 = 1000000000;
 
 struct EdgeLocalConn {
@@ -3820,6 +3866,8 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
     var next_sweep = clock_ns() + 50000000;
     var cached_next_timer: i64 = 0;
     var last_stats_flush_ns: i64 = clock_ns();
+    var next_pool_sweep: i64 = 0;
+    var idle_since: i64 = 0;
 
     loop {
         if (inbox_ready || stop_requested()) && !inbox_closed {
@@ -3949,6 +3997,31 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
             break;
         }
 
+        // Some cached origins have no epoll registration. Run even if no
+        // more clients arrive, without adding a wakeup to the worker loop.
+        if up_pool.count > 0 || init.sweep_shared {
+            let now = clock_ns();
+            if now >= next_pool_sweep {
+                upstream_pool_expire(up_pool, now_unix_us(), init.sweep_shared);
+                next_pool_sweep = now + 1000000000;
+            }
+        }
+
+        // Only parked connections own spans in local_bufs. Wait for a quiet
+        // worker before reclaiming free pool and K stack pages.
+        if active_count != 0 || inbox_ready {
+            idle_since = 0;
+        } else if idle_since >= 0 && local_bufs.items.len >= 131072 {
+            let now = clock_ns();
+            if idle_since == 0 { idle_since = now; }
+            else if now - idle_since >= 1000000000 {
+                let _ = trim(local_bufs);
+                http1_reset_relay(http1_relay);
+                let _ = trim_memory();
+                idle_since = -1;
+            }
+        }
+
         // Coalesce shared stats mutex writes across poll cycles via verified trigger.
         let pending_stats = worker_stats.proxied_requests + worker_stats.rejected_requests + worker_stats.upstream_errors + worker_recorded;
         let stats_now = clock_ns();
@@ -3963,7 +4036,7 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
 
         if ep > 0 {
             let poll_started = stats_now;
-            var poll_ms: i64 = if inbox_ready { 0 } else if active_count == 0 && !stop_requested() { 250 } else { 50 };
+            var poll_ms: i64 = if inbox_ready { 0 } else if active_count == 0 && !stop_requested() { EDGE_EMPTY_WAIT_MS } else { 50 };
             if poll_ms > 0 && stop_requested() {
                 let drain = stream_drain_deadline();
                 if drain > 0 { poll_ms = min(poll_ms, max(0, drain - poll_started + 999999) / 1000000); }
@@ -4130,7 +4203,7 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
         handles.push(init.inbox.reader);
         interests.push(1);
         let poll_started = clock_ns();
-        var poll_ms: i64 = if active_count == 0 && !stop_requested() { 250 } else { 50 };
+        var poll_ms: i64 = if active_count == 0 && !stop_requested() { EDGE_EMPTY_WAIT_MS } else { 50 };
         if stop_requested() {
             let drain = stream_drain_deadline();
             if drain > 0 { poll_ms = min(poll_ms, max(0, drain - poll_started + 999999) / 1000000); }
@@ -4204,6 +4277,7 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
 }
 
 struct BgSyncArgs {
+    wakeup: i64,
     cfg_text: u8[],
     usage_dir: u8[],
 }
@@ -4280,6 +4354,7 @@ thread_fn bg_health_usage_worker(args: BgSyncArgs) {
                     backend_idx: bi,
                     healthy: ok && resp.status_code >= 200 && resp.status_code < 500,
                 });
+                edge_wakeup_notify(args.wakeup);
             }
         }
 
@@ -4482,6 +4557,13 @@ fn run_gateway_server_full(
     ready_port_out: i32&,
 ) -> i32 {
     install_signal_handlers();
+    let access_mu = ffi::mutex_new();
+    if access_mu == 0 { return 1; }
+    g_access_log_mu = access_mu;
+    defer {
+        g_access_log_mu = 0;
+        ffi::mutex_free(access_mu);
+    };
     stream_drain_publish(0);
     var acme_plan = AcmePlan { .. };
     var acme_err: u8[>..] = [];
@@ -4744,6 +4826,7 @@ fn run_gateway_server_full(
         let winbox = EdgeWorkerInbox { jobs: channel::open_bytes(512), reader: wreader, writer: wwriter };
         let wid = thread_spawn_contained(edge_worker, EdgeWorkerInit {
             inbox: winbox,
+            sweep_shared: worker_ids.len == 0,
             shared_stats: shared_stats,
             tunnels: copy(tunnels),
             policy_reader: pa.policy_writer,
@@ -4770,6 +4853,7 @@ fn run_gateway_server_full(
     }
     commit_gateway_listeners(live, initial_listeners, snap.acl_text);
     let bg_wid = thread_spawn_contained(bg_health_usage_worker, BgSyncArgs {
+        wakeup: wakeup_write,
         cfg_text: copy(snap.acl_text),
         usage_dir: copy(spool.dir_path),
     });
@@ -4957,13 +5041,6 @@ fn run_gateway_server_full(
             let target = edge_inboxes[returned.rr_seed % edge_inboxes.len];
             while !edge_worker_send(target, returned) { sleep_ms(1); }
         }
-        loop {
-            let hu, ok = qpoll<BgHealthUpdate>();
-            if !ok { break; }
-            if hu.svc_idx >= 0 && hu.svc_idx < balancer.services.len && hu.backend_idx >= 0 && hu.backend_idx < 16 {
-                balancer.services[hu.svc_idx].backends[hu.backend_idx].healthy = hu.healthy;
-            }
-        }
 
         if acme_seen_config != cfg_ver || acme_tls_reloaded {
             var previous: u8[>..] = [];
@@ -5051,6 +5128,16 @@ fn run_gateway_server_full(
         let poll_rc = socket_poll_wait(read_handles, socket_interests, read_ready, 50);
         if stop_requested() { break; }
         if poll_rc < 0 { sleep_ms(5); }
+
+        // A probe can complete while the listener is blocked. Apply its
+        // result before copying the health mask into newly accepted jobs.
+        loop {
+            let hu, ok = qpoll<BgHealthUpdate>();
+            if !ok { break; }
+            if hu.svc_idx >= 0 && hu.svc_idx < balancer.services.len && hu.backend_idx >= 0 && hu.backend_idx < 16 {
+                balancer.services[hu.svc_idx].backends[hu.backend_idx].healthy = hu.healthy;
+            }
+        }
 
         var listener_index: i64 = -1;
         for listener in live.listeners {
