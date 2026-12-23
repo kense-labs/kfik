@@ -1,0 +1,49 @@
+{
+  "websocket64": {
+    "winning_rounds": [],
+    "medians": {
+      "before": {
+        "operations_per_second": 182221.5227148577,
+        "p50_latency_us": 279.499,
+        "p99_latency_us": 1439.244
+      },
+      "after": {
+        "operations_per_second": 87493.59713535816,
+        "p50_latency_us": 435.498,
+        "p99_latency_us": 4132.065
+      }
+    }
+  },
+  "tcp64": {
+    "winning_rounds": [],
+    "medians": {
+      "before": {
+        "operations_per_second": 235317.90224140874,
+        "p50_latency_us": 202.791,
+        "p99_latency_us": 1299.787
+      },
+      "after": {
+        "operations_per_second": 186091.63285419307,
+        "p50_latency_us": 240.457,
+        "p99_latency_us": 2021.158
+      }
+    }
+  },
+  "tcp256": {
+    "winning_rounds": [
+      1
+    ],
+    "medians": {
+      "before": {
+        "operations_per_second": 247006.5617694967,
+        "p50_latency_us": 907.954,
+        "p99_latency_us": 4007.815
+      },
+      "after": {
+        "operations_per_second": 144598.7968308324,
+        "p50_latency_us": 1197.829,
+        "p99_latency_us": 8165.922
+      }
+    }
+  }
+}

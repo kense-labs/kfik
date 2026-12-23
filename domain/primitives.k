@@ -2,7 +2,7 @@ namespace kgateway;
 
 import std;
 
-let KGW_VERSION: const u8[:] = "1.2.0";
+let KGW_VERSION: const u8[:] = "1.5.0";
 let MAX_SAFE_INT: i64 = 9007199254740991;
 let VAULT_SECRET_PREFIX: const u8[:] = "urn:plat:vault:secret:";
 

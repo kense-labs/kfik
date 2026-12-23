@@ -64,6 +64,9 @@ fn budgets_check_tier(db: u64, tier: const u8[:], scope: const u8[:], operation:
     if rc == 0 { return true, false; } // No budget configured for this tier
     let lim = stmt_col_i64(stmt, 0);
     let used = stmt_col_i64(stmt, 1);
+    if used >= 0 && used <= 9007199254740991 && units >= 1 && units <= 9007199254740991 && lim >= 0 && lim <= 9007199254740991 {
+        return budget_tier_can_reserve(used, units, lim), true;
+    }
     return (used + units) <= lim, true;
 }
 

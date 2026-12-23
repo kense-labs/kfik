@@ -9,25 +9,31 @@ import std;
 //  -1  -> not a TLS ClientHello or malformed/truncated record
 fn tls_parse_client_hello_sni(raw: const u8[:], out_sni: u8[>..]&) -> i32 {
     out_sni.clear();
-    if raw.len < 43 { return -1; }
-    if raw[0] != 0x16 || raw[1] != 0x03 || raw[2] > 0x04 { return -1; }
-    let rec_len = ((raw[3] as i64) << 8) | raw[4];
+    if raw.len < 43 || raw.len > 1048576 { return -1; }
+    if raw[0] != 0x16 || raw[1] != 0x03 || raw[2] > 0x04 { return -1; } // bce:elide
+    let rec_len = ((raw[3] as i64) << 8) | raw[4]; // bce:elide
     if rec_len < 38 { return -1; }
-    let limit = min(raw.len, 5 + rec_len);
-    if raw[5] != 0x01 { return -1; }
-    let hs_len = ((raw[6] as i64) << 16) | ((raw[7] as i64) << 8) | raw[8];
-    if hs_len < 34 { return -1; }
+    let limit = sni_record_limit(raw.len, rec_len);
+    if raw[5] != 0x01 { return -1; } // bce:elide
+    let hs_len = ((raw[6] as i64) << 16) | ((raw[7] as i64) << 8) | raw[8]; // bce:elide
+    if !sni_handshake_len_valid(hs_len) { return -1; }
 
     var pos: i64 = 43; // 5 (record) + 4 (hs hdr) + 2 (version) + 32 (random)
     if pos + 1 > limit { return -1; }
     let sid_len = raw[pos] as i64;
-    pos += 1 + sid_len;
+    let next1, ok1 = sni_field_advance_safe(pos, 1, sid_len, limit);
+    if !ok1 { return -1; }
+    pos = next1;
     if pos + 2 > limit { return -1; }
     let cs_len = ((raw[pos] as i64) << 8) | raw[pos + 1];
-    pos += 2 + cs_len;
+    let next2, ok2 = sni_field_advance_safe(pos, 2, cs_len, limit);
+    if !ok2 { return -1; }
+    pos = next2;
     if pos + 1 > limit { return -1; }
     let cm_len = raw[pos] as i64;
-    pos += 1 + cm_len;
+    let next3, ok3 = sni_field_advance_safe(pos, 1, cm_len, limit);
+    if !ok3 { return -1; }
+    pos = next3;
 
     if pos == limit { return 0; }
     if pos + 2 > limit { return -1; }
@@ -39,7 +45,7 @@ fn tls_parse_client_hello_sni(raw: const u8[:], out_sni: u8[>..]&) -> i32 {
         let ext_type = ((raw[pos] as i64) << 8) | raw[pos + 1];
         let ext_len = ((raw[pos + 2] as i64) << 8) | raw[pos + 3];
         pos += 4;
-        if pos + ext_len > exts_end { return -1; }
+        if !sni_ext_bounds_valid(pos, ext_len, exts_end) { return -1; }
         if ext_type == 0 {
             if ext_len < 2 { return -1; }
             let list_len = ((raw[pos] as i64) << 8) | raw[pos + 1];
@@ -50,7 +56,7 @@ fn tls_parse_client_hello_sni(raw: const u8[:], out_sni: u8[>..]&) -> i32 {
                 let nlen = ((raw[sp + 1] as i64) << 8) | raw[sp + 2];
                 sp += 3;
                 if sp + nlen > s_end { return -1; }
-                if ntype == 0 && nlen > 0 {
+                if ntype == 0 && sni_name_entry_valid(sp, nlen, s_end) {
                     out_sni.append(raw[sp..sp + nlen]);
                     return 1;
                 }
@@ -129,11 +135,7 @@ fn match_tcp_sni_router(cfg: GatewayConfig&, sni: const u8[:], ep_name: const u8
         let spec = hostsni_pattern_match(pat, sni);
         if spec <= 0 { continue; }
         let prio = cfg.routers[i].priority;
-        if best_svc < 0
-            || prio > best_prio
-            || (prio == best_prio && spec > best_spec)
-            || (prio == best_prio && spec == best_spec && pat.len > best_len)
-        {
+        if best_svc < 0 || hostsni_route_is_better(prio, spec, pat.len, best_prio, best_spec, best_len) {
             let si = find_service_index(cfg, cfg_str(cfg, cfg.routers[i].service));
             if si >= 0 {
                 best_svc = si;

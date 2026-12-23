@@ -1,0 +1,14 @@
+{
+  "sessions": 64,
+  "requests": 8192,
+  "replies": 16448,
+  "emptyReplies": 64,
+  "calls": {
+    "epoll_pwait": 5391,
+    "sendto": 8192,
+    "sendmmsg": 672,
+    "recvfrom": 16350,
+    "recvmmsg": 362
+  },
+  "sha256": "0c3710f58809298b48b7b5d0c8f7f9c11da24bf10566a2bc9e0497a57bc74c93"
+}

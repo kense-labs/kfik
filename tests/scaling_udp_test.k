@@ -291,7 +291,27 @@ fn test_inference_governance_and_fallback() {
     let _ = thread_wait(be_tid);
 }
 
+fn test_tunnel_reservation_rollback() {
+    let active = kgateway::counter_new();
+    assert(active != 0);
+    let inbox = kgateway::TunnelInbox { jobs: channel::open_bytes(1), active: active, .. };
+    assert(kgateway::tunnel_enqueue(inbox, "first"));
+    assert(kgateway::counter_get(active) == 1);
+    assert(!kgateway::tunnel_enqueue(inbox, "full"));
+    assert(kgateway::counter_get(active) == 1);
+    var payload: u8[>..] = [];
+    assert(channel::try_recv(inbox.jobs, payload) > 0);
+    assert(kgateway::bytes_eq(payload, "first"));
+    let _ = kgateway::counter_add(active, -1);
+    channel::close(inbox.jobs);
+    assert(!kgateway::tunnel_enqueue(inbox, "closed"));
+    assert(kgateway::counter_get(active) == 0);
+    channel::release(inbox.jobs);
+    kgateway::counter_free(active);
+}
+
 fn main() {
+    test_tunnel_reservation_rollback();
     test_knative_autoscaler_math();
     test_concurrency_limiter_inmem_and_sqlite();
     test_udp_bidirectional_proxy();

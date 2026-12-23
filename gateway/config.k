@@ -60,6 +60,7 @@ struct EntrypointCfg {
     client_ca_file: Span,
     require_client_cert: bool = false,
     tls13: bool = false,
+    http3: bool = false,
     acme: bool = false,
     acme_staging: bool = false,
     acme_email: Span = Span { .. },
@@ -70,6 +71,12 @@ struct EntrypointCfg {
     allowed_ips: Span[..16],
     allowed_ip_count: i64 = 0,
     max_connections: i64 = 0,
+}
+
+struct RouterRuleOp {
+    kind: u8 = 0, // 1=Path, 2=PathPrefix, 3=PathTemplate, 4=PathGlob, 5=Method, 6=Host, 7=HostSuffix, 8=QueryKey, 9=QueryKV, 10=ClientIP, 11=Headers, 12=HeadersContains, 20=NOT, 21=AND, 22=OR
+    arg1: Span = Span { .. },
+    arg2: Span = Span { .. },
 }
 
 struct RouterCfg {
@@ -85,6 +92,13 @@ struct RouterCfg {
     mirror_service: Span,
     mirror_percent: i64 = 0,
     accept_delegation: bool = false,
+    fast_kind: u8 = 0, // 0=VM/fallback, 1=PathPrefix, 2=Path, 3=Host, 4=Host&&PathPrefix, 5=Method&&PathPrefix, 6=PathTemplate, 7=PathGlob
+    fast_arg1: Span = Span { .. },
+    fast_arg2: Span = Span { .. },
+    rule_ops_off: i64 = 0,
+    rule_ops_len: i64 = 0,
+    compiled: bool = false,
+    resolved_service_idx: i64 = -1,
 }
 
 struct ServerCfg {
@@ -94,6 +108,13 @@ struct ServerCfg {
     target_id: Span = Span { .. },
     unit_id: Span = Span { .. },
     target_generation: i64 = 0,
+    parsed_ok: bool = false,
+    use_tls: bool = false,
+    port: i32 = 0,
+    host: Span = Span { .. },
+    base_path: Span = Span { .. },
+    authority: Span = Span { .. },
+    url_hash: u64 = 0,
 }
 
 struct RevisionCfg {
@@ -130,6 +151,8 @@ fn parse_service_timeout(key: const u8[:], raw: const u8[:], svc: ServiceCfg&) -
 struct ServiceCfg {
     name: Span,
     strategy: Span,
+    strategy_kind: u8 = 0, // 0=round_robin, 1=weighted, 2=least_conn
+    all_plain_http: bool = false,
     connect_timeout_ms: i64 = 10000,
     request_timeout_ms: i64 = 30000,
     stream_idle_timeout_ms: i64 = 300000,
@@ -314,6 +337,8 @@ root struct GatewayConfig {
     discovery_enabled: bool = false,
     entrypoints: EntrypointCfg[>..] = [],
     routers: RouterCfg[>..] = [],
+    router_order: i64[>..] = [],
+    compiled_ops: RouterRuleOp[>..] = [],
     services: ServiceCfg[>..] = [],
     middlewares: MiddlewareCfg[>..] = [],
     inference_workers: InferenceWorkerCfg[>..] = [],
@@ -731,6 +756,9 @@ fn parse_entrypoint_block(text: const u8[:], name: const u8[:], start: i64, end:
         } else if bytes_eq(key, "max_connections") {
             let mv, mok = parse_i64_slice(val);
             if mok && mv >= 0 { ep.max_connections = mv; }
+        } else if bytes_eq(key, "http3") {
+            if !bytes_eq(val, "true") && !bytes_eq(val, "false") { return false; }
+            ep.http3 = bytes_eq(val, "true");
         }
         p = vnp;
     }
@@ -2410,6 +2438,7 @@ fn parse_gateway_json(text: const u8[:], cfg: GatewayConfig&, err: u8[>..]&) -> 
             if (udp_max > 0 || udp_timeout_secs > 0) && !bytes_eq(proto, "udp") { return false; }
             let utm, utok = json::as_i64(json::member(c, "udp_session_timeout_ms"));
             let mc, mcok = json::as_i64(json::member(c, "max_connections"));
+            let h3_en, _ = json::as_bool(json::member(c, "http3"));
             let tls = json::member(c, "tls");
             var tls_source: json::Node? = null;
             tls_source .= c;
@@ -2450,6 +2479,7 @@ fn parse_gateway_json(text: const u8[:], cfg: GatewayConfig&, err: u8[>..]&) -> 
                 client_ca_file: arena_push(cfg.buf, if ca_ok { ca } else { "" }),
                 require_client_cert: mtls,
                 tls13: bytes_eq(min_tls, "1.3"),
+                http3: h3_en,
                 acme: acme,
                 acme_staging: staging,
                 acme_email: arena_push(cfg.buf, email),
@@ -2851,8 +2881,22 @@ fn validate_gateway_config(cfg: GatewayConfig&, err: u8[>..]&) -> bool {
         let ep_proto = cfg_str(cfg, cfg.entrypoints[i].protocol);
         let ep = cfg.entrypoints[i];
         let udp = bytes_eq(ep_proto, "udp");
+        let is_tcp = bytes_eq(ep_proto, "tcp");
+        let is_h3 = bytes_eq(ep_proto, "http3");
+        if ep_proto.len > 0 && !bytes_eq(ep_proto, "http") && !is_tcp && !udp && !is_h3 {
+            err.append("entrypoint protocol must be http, tcp, udp, or http3");
+            return false;
+        }
+        if (is_h3 || ep.http3) && (udp || is_tcp) {
+            err.append("http3 cannot be combined with tcp or udp entrypoint");
+            return false;
+        }
+        if (is_h3 || ep.http3) && (ep.cert_file.len == 0 || ep.key_file.len == 0) {
+            err.append("http3 entrypoint requires TLS cert_file and key_file");
+            return false;
+        }
         let explicit = if udp && ep.udp_service.len > 0 { ep.udp_service } else { ep.tcp_service };
-        if (udp || bytes_eq(ep_proto, "tcp")) && explicit.len > 0 {
+        if (udp || is_tcp) && explicit.len > 0 {
             let si = find_service_index(cfg, cfg_str(cfg, explicit));
             if si < 0 || cfg.services[si].server_count == 0 {
                 err.append(if udp { "udp entrypoint requires valid udp_service with servers" }
@@ -3202,6 +3246,9 @@ fn parse_and_validate_gateway_config(text: const u8[:], cfg: GatewayConfig&, err
     };
     if !parsed { return false; }
     if !validate_gateway_config(cfg, err) { return false; }
+    if cfg.router_order.len == 0 && cfg.compiled_ops.len == 0 {
+        compile_gateway_hot_tables_append(cfg);
+    }
     var acme = AcmePlan { .. };
     return acme_load_plan(cfg, acme, err);
 }
@@ -3210,6 +3257,8 @@ fn gateway_config_reset(cfg: GatewayConfig&) {
     cfg.buf.clear();
     cfg.entrypoints.clear();
     cfg.routers.clear();
+    cfg.router_order.clear();
+    cfg.compiled_ops.clear();
     cfg.services.clear();
     cfg.middlewares.clear();
     cfg.mode_kind = Span { .. };

@@ -144,6 +144,38 @@ def verify_sessions(binary):
         print("PASS reloaded session limit applies without rebinding the listener", flush=True)
 
 
+def verify_shared_limit(binary):
+    """Race new sessions on one listener and check existing session ownership."""
+    limit = 17
+    policy = f"udp_max_sessions = {limit} udp_session_timeout_secs = 12"
+    with gateway(binary, policy) as (stack, upstream, address, _):
+        clients = [datagram_socket(stack) for _ in range(128)]
+        for client in clients:
+            client.settimeout(3)
+        first = wait_for_gateway(clients[0], upstream, address)
+        upstream.settimeout(3)
+        # Submit the entire burst before collecting any replies. The admitted
+        # peers can arrive in any order, but the quota is per entrypoint.
+        payloads = [b"admit" + i.to_bytes(2, "big") for i in range(len(clients))]
+        for client, data in zip(clients[1:], payloads[1:]):
+            client.sendto(data, address)
+        admitted = {0: first}
+        for _ in range(limit - 1):
+            packet, relay = upstream.recvfrom(65535)
+            index = payloads.index(packet)
+            assert index not in admitted and relay not in admitted.values(), (index, relay)
+            admitted[index] = relay
+            reply(clients[index], upstream, address, relay, packet)
+        expect_silence(upstream)
+        for index, relay in admitted.items():
+            assert exchange(clients[index], upstream, address, payloads[index]) == relay
+        for index, client in enumerate(clients):
+            if index not in admitted:
+                client.sendto(payloads[index], address)
+        expect_silence(upstream)
+        print("PASS 128 clients share an exact 17-session listener limit and preserve peers", flush=True)
+
+
 def verify_capacity(binary, count):
     with gateway(binary) as (stack, upstream, address, _):
         first = datagram_socket(stack)
@@ -186,4 +218,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     verify_validation(args.binary)
     verify_sessions(args.binary)
+    verify_shared_limit(args.binary)
     verify_capacity(args.binary, args.sessions)

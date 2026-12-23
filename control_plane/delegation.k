@@ -29,11 +29,11 @@ fn delegation_issue_ticket(
         out_err.append("invalid delegation identity or URN fields");
         return false;
     }
-    if req.depth < 1 || req.depth > MAX_DELEGATION_DEPTH {
+    if !delegation_depth_valid(req.depth, MAX_DELEGATION_DEPTH) {
         out_err.append("delegation depth must be 1..=3");
         return false;
     }
-    if req.ttl_sec <= 0 || req.ttl_sec > MAX_DELEGATION_TTL_SEC {
+    if !delegation_ttl_valid(req.ttl_sec, MAX_DELEGATION_TTL_SEC) {
         out_err.append("delegation TTL must be 1..=900 seconds");
         return false;
     }
@@ -123,7 +123,7 @@ fn delegation_verify_ticket(
         out_err.append("delegation ticket expired");
         return false;
     }
-    if !dok || depth < 1 || depth > MAX_DELEGATION_DEPTH {
+    if !dok || !delegation_depth_valid(depth, MAX_DELEGATION_DEPTH) {
         out_err.append("delegation depth out of bounds");
         return false;
     }

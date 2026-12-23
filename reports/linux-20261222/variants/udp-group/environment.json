@@ -1,0 +1,14 @@
+{
+  "layout": "balanced",
+  "profiles": [
+    "udp64"
+  ],
+  "seconds": 5,
+  "warmup": 1,
+  "proxy": "0-3",
+  "origin": "4-7",
+  "client": "8-11",
+  "started": "2026-12-22T06:31:39.936180+00:00",
+  "finished": "2026-12-22T06:32:24.712531+00:00",
+  "failed": false
+}

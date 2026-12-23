@@ -75,8 +75,11 @@ struct UpstreamConnEntry {
     ep_registered: bool = false,
 }
 
+const UPSTREAM_LOCAL_CAP: i64 = 128;
+const ACCEPT_BATCH_MAX: i64 = 64;
+
 root struct UpstreamPool {
-    entries: UpstreamConnEntry[16] = [UpstreamConnEntry { .. }; 16],
+    entries: UpstreamConnEntry[128] = [UpstreamConnEntry { .. }; 128],
     count: i64 = 0,
     shared: u64 = 0,
     http_workers: channel::Channel<H2HttpWorkerSlot> = channel::Channel<H2HttpWorkerSlot> { id: 0 },
@@ -120,13 +123,10 @@ fn upstream_pool_take(pool: UpstreamPool&, service: i64, url_hash: u64, now_us: 
         if now_us - e.last_used_us > 30000000 || e.fd <= 0 {
             upstream_close_raw(Transport { net_fd: e.fd, tls_ssl: e.ssl }, e.tls_ctx);
             upstream_pool_remove_at(pool, i);
+            i--;
+            continue;
         }
-        i--;
-    }
-    i = pool.count - 1;
-    while i >= 0 {
-        let e = pool.entries[i];
-        if e.service == service && e.url_hash == url_hash && e.fd > 0 {
+        if e.service == service && e.url_hash == url_hash {
             upstream_pool_remove_at(pool, i);
             let cached = Transport { net_fd: e.fd, tls_ssl: e.ssl, ep_registered: e.ep_registered };
             if !(e.ep_registered && pool.ep_fd > 0) && socket_peer_closed(e.fd) {
@@ -159,7 +159,7 @@ fn upstream_pool_take(pool: UpstreamPool&, service: i64, url_hash: u64, now_us: 
 // Timed HTTP exchanges leave reusable origin sockets nonblocking.
 fn upstream_pool_put(pool: UpstreamPool&, service: i64, url_hash: u64, t: Transport, tls_ctx: u64, now_us: i64) {
     if t.net_fd <= 0 { return; }
-    if pool.count < 16 {
+    if pool.count < UPSTREAM_LOCAL_CAP {
         pool.entries[pool.count] = UpstreamConnEntry {
             url_hash: url_hash,
             service: service,
@@ -393,78 +393,85 @@ fn build_upstream_http1_req(
     append_upstream_http1_fields(req, extra_req_hdrs, out_req);
 }
 
+fn trace_id_valid(id: const u8[:]) -> bool {
+    var nonzero = false;
+    for i in id.len {
+        if !is_lower_hex(id[i]) { return false; }
+        if id[i] != '0' { nonzero = true; }
+    }
+    return nonzero;
+}
+
 fn is_valid_traceparent(tp: const u8[:]) -> bool {
     let t = trim_ascii(tp);
-    if t.len < 55 { return false; }
+    if t.len != 55 { return false; }
     if t[0] != '0' || t[1] != '0' || t[2] != '-' || t[35] != '-' || t[52] != '-' { return false; }
-    for i in 3..35 {
-        if !is_lower_hex(t[i]) { return false; }
+    return trace_id_valid(t[3..35]) && trace_id_valid(t[36..52]) && is_lower_hex(t[53]) && is_lower_hex(t[54]);
+}
+
+fn trace_has_entropy(bytes: const u8[:]) -> bool {
+    for i in bytes.len {
+        if bytes[i] != 0 { return true; }
     }
-    return true;
+    return false;
 }
 
 fn prepare_trace_and_req_id(
     req: HttpMessage&,
     extra_req_hdrs: u8[>..]&,
     out_extra_resp_hdrs: u8[>..]&,
-) {
-    var rnd8: u8[>..] = [];
-    let _ = random_bytes(8, rnd8);
-    var span_hex: u8[>..] = [];
-    hex_encode(rnd8, span_hex);
-
-    var trace_hex: u8[>..] = [];
-    var trace_flags: u8[>..] = [];
-    trace_flags.append("01");
+) -> bool {
     let in_tp, has_tp = msg_header(req, "traceparent");
-    if has_tp && is_valid_traceparent(in_tp) {
-        let t = trim_ascii(in_tp);
-        trace_hex.append(t[3..35]);
-        if t.len >= 55 {
-            trace_flags.clear();
-            trace_flags.append(t[53..55]);
-        }
-    } else {
-        var b3_trace: u8[>..] = [];
-        var b3_sampled = true;
-        if trace_extract_b3(req, b3_trace, b3_sampled) {
-            trace_hex.append(b3_trace);
-            trace_flags.clear();
-            trace_flags.append(if b3_sampled { "01" } else { "00" });
-        } else {
-            var rnd16: u8[>..] = [];
-            let _ = random_bytes(16, rnd16);
-            hex_encode(rnd16, trace_hex);
-        }
-    }
-
-    var tp_val: u8[>..] = [];
-    tp_val.append("00-");
-    tp_val.append(trace_hex);
-    tp_val.push('-');
-    tp_val.append(span_hex);
-    tp_val.push('-');
-    tp_val.append(trace_flags);
-
-    var req_id_val: u8[>..] = [];
+    let tp = trim_ascii(in_tp);
+    let w3c = has_tp && is_valid_traceparent(tp);
+    var b3_trace: u8[>..] = [];
+    var sampled = true;
+    let b3 = !w3c && trace_extract_b3(req, b3_trace, sampled);
     let in_rid, has_rid = msg_header(req, "X-Request-Id");
-    if has_rid && trim_ascii(in_rid).len > 0 && trim_ascii(in_rid).len <= 128 {
-        req_id_val.append(trim_ascii(in_rid));
+    let rid = trim_ascii(in_rid);
+    let preserve_rid = has_rid && rid.len > 0 && rid.len <= 128;
+
+    // Draw once per request. The span, optional trace and optional UUID have
+    // disjoint ranges. Publish no partial headers on a random source failure.
+    let uuid_off: i64 = if w3c || b3 { 8 } else { 24 };
+    let wanted = uuid_off + (if preserve_rid { 0 } else { 16 });
+    var fresh: u8[>..] = [];
+    if !random_bytes(wanted, fresh) || fresh.len != wanted { return false; }
+    if !trace_has_entropy(fresh[..8]) || (uuid_off == 24 && !trace_has_entropy(fresh[8..24])) { return false; }
+
+    let start = extra_req_hdrs.len;
+    extra_req_hdrs.append("traceparent: 00-");
+    if w3c {
+        extra_req_hdrs.append(tp[3..35]);
+    } else if b3 {
+        extra_req_hdrs.append(b3_trace);
     } else {
-        let _ = uuid_v4(req_id_val);
+        hex_encode(fresh[8..24], extra_req_hdrs);
     }
-
-    extra_req_hdrs.append("traceparent: ");
-    extra_req_hdrs.append(tp_val);
+    extra_req_hdrs.push('-');
+    hex_encode(fresh[..8], extra_req_hdrs);
+    extra_req_hdrs.push('-');
+    if w3c {
+        extra_req_hdrs.append(tp[53..55]);
+    } else {
+        extra_req_hdrs.append(if sampled { "01" } else { "00" });
+    }
     extra_req_hdrs.append("\r\nx-request-id: ");
-    extra_req_hdrs.append(req_id_val);
+    if preserve_rid {
+        extra_req_hdrs.append(rid);
+    } else {
+        fresh[uuid_off + 6] = (fresh[uuid_off + 6] & 0x0F) | 0x40;
+        fresh[uuid_off + 8] = (fresh[uuid_off + 8] & 0x3F) | 0x80;
+        for i in 16 {
+            if i == 4 || i == 6 || i == 8 || i == 10 { extra_req_hdrs.push('-'); }
+            let byte = fresh[uuid_off + i];
+            extra_req_hdrs.push(HEX_LOWER[(byte >> 4) & 0x0F]);
+            extra_req_hdrs.push(HEX_LOWER[byte & 0x0F]);
+        }
+    }
     extra_req_hdrs.append("\r\n");
-
-    out_extra_resp_hdrs.append("traceparent: ");
-    out_extra_resp_hdrs.append(tp_val);
-    out_extra_resp_hdrs.append("\r\nx-request-id: ");
-    out_extra_resp_hdrs.append(req_id_val);
-    out_extra_resp_hdrs.append("\r\n");
+    out_extra_resp_hdrs.append(extra_req_hdrs[start..]);
+    return true;
 }
 
 fn pick_affinity_backend_idx(balancer: BalancerPool&, cfg: GatewayConfig&, svc_idx: i64, affinity_key: const u8[:]) -> i64 {
@@ -603,9 +610,11 @@ fn forward_request_impl_ex(
     out_streamed = false;
     out_sse_tail.clear();
     out_pool_hit = false;
+    if svc_idx < 0 || svc_idx >= cfg.services.len || svc_idx >= balancer.services.len { return false; }
     let srv_cnt = cfg.services[svc_idx].server_count;
     let max_attempts = if pinned_backend >= 0 { 1 } else { clamp(srv_cnt, 1, 3) };
     var picked_b_idx: i64 = -1;
+    var picked_u_hash: u64 = 0;
     var picked_reused = false;
     var up_t = Transport { net_fd: -1, tls_ssl: 0 };
     var up_tls_ctx: u64 = 0;
@@ -626,7 +635,7 @@ fn forward_request_impl_ex(
 
     for attempt in max_attempts {
         let b_idx = forward_pick_backend(cfg, balancer, svc_idx, if attempt == 0 { preferred_b_idx } else { -1 }, pinned_backend >= 0);
-        if b_idx < 0 {
+        if b_idx < 0 || b_idx >= cfg.services[svc_idx].servers.len || b_idx >= balancer.services[svc_idx].backends.len {
             if attempt == 0 {
                 last_status = 503;
                 last_err_kind = HTTP_EXCHANGE_NO_BACKEND;
@@ -646,7 +655,7 @@ fn forward_request_impl_ex(
         var out_req: u8[>..] = [];
         build_upstream_http1_req(req, u_host, u_port, base_path, rewritten_path, extra_req_hdrs, out_req);
         let u_hash = fnv1a_64(url);
-        let allow_sse = !capture_only || h2_stream_id > 0 || (managed_http && managed_http.stream);
+        let allow_sse = !capture_only || h2_stream_id > 0 || (http1_relay && http1_relay.h3_stream != 0) || (managed_http && managed_http.stream);
 
         var ok_exchange = false;
         var fatal_stream = false;
@@ -731,6 +740,7 @@ fn forward_request_impl_ex(
             up_t = cand_t;
             up_tls_ctx = tls_ctx;
             picked_b_idx = b_idx;
+            picked_u_hash = u_hash;
             picked_reused = reused;
             ok_exchange = true;
             break;
@@ -759,8 +769,9 @@ fn forward_request_impl_ex(
     }
 
     let b_idx = picked_b_idx;
+    if b_idx >= cfg.services[svc_idx].servers.len { return false; }
     let tls_ctx = up_tls_ctx;
-    let url_hash = fnv1a_64(cfg_str(cfg, cfg.services[svc_idx].servers[b_idx].url));
+    let url_hash = picked_u_hash;
     out_status = out_resp.status_code;
     if managed_http { managed_http.received_response = true; }
     out_pool_hit = picked_reused;
@@ -949,7 +960,12 @@ fn write_access_log(
 }
 
 fn match_edge_router(req: HttpMessage&, cfg: GatewayConfig&) -> i64 {
-    let host, _ = msg_header(req, "Host");
+    let host = if req.host_hdr_idx >= 0 && req.host_hdr_idx < req.h_vals.len {
+        msg_str(req, req.h_vals[req.host_hdr_idx])
+    } else {
+        let h, _ = msg_header(req, "Host");
+        h
+    };
     return match_router_ex(cfg, host, msg_str(req, req.method), msg_str(req, req.path),
         msg_str(req, req.query), resolve_client_ip(req), msg_str(req, req.ep_name),
         req.h_names, req.h_vals, req.buf);
@@ -1004,7 +1020,7 @@ fn edge_can_stream_grpc_request(req: HttpMessage&, cfg: GatewayConfig&) -> bool 
 }
 
 fn record_relay_outcome(cfg: GatewayConfig&, mw_state: MiddlewareState&, spool: UsageSpool&, stats: GatewayRuntimeStats&,
-    service: i64, route: i64, started: i64, concurrency_acquired: bool, status: i32, bytes: i64, ok: bool,
+    service_name: const u8[:], route_name: const u8[:], started: i64, concurrency_acquired: bool, status: i32, bytes: i64, ok: bool,
     method: const u8[:], path: const u8[:], client_ip: const u8[:], tenant: const u8[:], project: const u8[:],
     environment: const u8[:], operation: const u8[:], resource: const u8[:], extra_headers: const u8[:],
     prompt: i64 = 0, completion: i64 = 0,
@@ -1014,9 +1030,8 @@ fn record_relay_outcome(cfg: GatewayConfig&, mw_state: MiddlewareState&, spool: 
     let elapsed = now_unix_us() - started;
     stats_record_response(stats, status, elapsed);
     let _ = usage_spool_record_tokens(spool, tenant, project, environment, operation, resource, bytes, status, prompt, completion);
-    let service_name = cfg_str(cfg, cfg.services[service].name);
     write_access_log(cfg, method, path, status, elapsed, bytes, client_ip,
-        cfg_str(cfg, cfg.routers[route].name), service_name, extra_headers, prompt, completion);
+        route_name, service_name, extra_headers, prompt, completion);
     if concurrency_acquired { concurrency_release(mw_state, service_name, now_unix_us()); }
 }
 
@@ -1055,11 +1070,37 @@ fn execute_edge_request_ex(
     let start_us = now_unix_us();
     out_streamed = false;
     out_extra_resp_hdrs.clear();
+    if !req.is_http3 && req.ep_name.len > 0 {
+        let ep_idx = find_entrypoint_index(cfg, msg_str(req, req.ep_name));
+        if ep_idx >= 0 && cfg.entrypoints[ep_idx].http3 {
+            let _, ep_port, ep_ok = split_host_port(cfg_str(cfg, cfg.entrypoints[ep_idx].address), -1);
+            var h3_port = if ep_ok && ep_port > 0 { ep_port } else { 0 };
+            if h3_port <= 0 {
+                let host_hdr = if req.host_hdr_idx >= 0 && req.host_hdr_idx < req.h_vals.len {
+                    msg_str(req, req.h_vals[req.host_hdr_idx])
+                } else {
+                    let hh, has_hh = msg_header(req, "Host");
+                    if has_hh { hh } else { "" }
+                };
+                let _, hp, hok = split_host_port(host_hdr, -1);
+                if hok && hp > 0 { h3_port = hp; }
+            }
+            if h3_port > 0 {
+                out_extra_resp_hdrs.append("alt-svc: h3=\":");
+                format(out_extra_resp_hdrs, h3_port);
+                out_extra_resp_hdrs.append("\"; ma=86400\r\n");
+            }
+        }
+    }
     stats.total_requests += 1;
     let method = msg_str(req, req.method);
     let path = msg_str(req, req.path);
-    let host_h, has_host = msg_header(req, "Host");
-    let host = if has_host { host_h } else { "" };
+    let host = if req.host_hdr_idx >= 0 && req.host_hdr_idx < req.h_vals.len {
+        msg_str(req, req.h_vals[req.host_hdr_idx])
+    } else {
+        let host_h, has_host = msg_header(req, "Host");
+        if has_host { host_h } else { "" }
+    };
     var tmp_status: i32 = 200;
 
     if cfg.acme_runtime > 0 && starts_with(path, ACME_CHALLENGE_PATH) {
@@ -1092,6 +1133,9 @@ fn execute_edge_request_ex(
     }
 
     if (bytes_eq(path, "/healthz") || bytes_eq(path, "/readyz")) && bytes_eq(method, "GET") {
+        if out_extra_resp_hdrs.len > 0 {
+            return respond_edge_json_hdrs(client, capture_only, req.keep_alive, 200, "{\"status\":\"ok\"}", out_extra_resp_hdrs, out_resp, tmp_status, stats, start_us);
+        }
         return respond_edge_json_metric(client, capture_only, req.keep_alive, 200, "{\"status\":\"ok\"}", out_resp, tmp_status, stats, start_us);
     }
 
@@ -1112,17 +1156,21 @@ fn execute_edge_request_ex(
             stats, out_resp, out_extra_resp_hdrs, h2_stream_id, out_streamed, up_pool, start_us, h2_conn, "", http1_relay);
     }
     let svc_name = cfg_str(cfg, rt.service);
-    let svc_idx = find_service_index(cfg, svc_name);
+    let svc_idx = if rt.resolved_service_idx >= 0 && rt.resolved_service_idx < cfg.services.len {
+        rt.resolved_service_idx
+    } else {
+        find_service_index(cfg, svc_name)
+    };
     if svc_idx < 0 {
         stats.upstream_errors += 1;
         return respond_edge_json_metric(client, capture_only, req.keep_alive, 502, "{\"error\":{\"code\":\"unknown_service\",\"message\":\"router targets unknown service\"}}", out_resp, tmp_status, stats, start_us);
     }
 
-    var eff_path: u8[>..] = [];
-    eff_path.append(path);
+    var eff_path_buf: u8[>..] = [];
+    if rt.middleware_count > 0 { eff_path_buf.append(path); }
     var extra_req_hdrs: u8[>..] = [];
-    if cfg.tracing_enabled {
-        prepare_trace_and_req_id(req, extra_req_hdrs, out_extra_resp_hdrs);
+    if cfg.tracing_enabled && !prepare_trace_and_req_id(req, extra_req_hdrs, out_extra_resp_hdrs) {
+        return respond_edge_json_metric(client, capture_only, req.keep_alive, 503, "{\"error\":{\"code\":\"trace_id_unavailable\",\"message\":\"request identity generation failed\"}}", out_resp, tmp_status, stats, start_us);
     }
     var cors_preflight = false;
     var cb_enabled = false;
@@ -1142,7 +1190,7 @@ fn execute_edge_request_ex(
         if mw_idx < 0 { continue; }
         let mw = cfg.middlewares[mw_idx];
         let kind = cfg_str(cfg, mw.kind);
-        if rewrite_edge_path(cfg, mw, eff_path) { continue; }
+        if rewrite_edge_path(cfg, mw, eff_path_buf) { continue; }
         if bytes_eq(kind, "cors") {
             append_cors_headers(mw, cfg, out_extra_resp_hdrs);
             if ascii_eq_ignore_case(method, "OPTIONS") { cors_preflight = true; }
@@ -1263,6 +1311,7 @@ fn execute_edge_request_ex(
         return transport_write_all(client, pre) && req.keep_alive;
     }
 
+    let eff_path = if rt.middleware_count > 0 { eff_path_buf[..] } else { path };
     var op: u8[>..] = [];
     var maas_model: u8[>..] = [];
     var maas_cache_key: u8[>..] = [];
@@ -1283,15 +1332,22 @@ fn execute_edge_request_ex(
             return respond_edge_json_metric(client, capture_only, req.keep_alive, 403, "{\"error\":{\"code\":\"model_not_allowed\",\"message\":\"requested model is not permitted on this service\"}}", out_resp, tmp_status, stats, start_us);
         }
     }
+    let del_tick, has_del = msg_header(req, "X-Kense-Delegation-Ticket");
+    let has_del_val = has_del && trim_ascii(del_tick).len > 0;
+    let need_policy_meta = spool.spool_file.len > 0 || pa.keys.len > 0 || pa.policy_reader != 0 ||
+        pa.max_revocation_age_us > 0 || pa.signing_priv_pem.len > 0 || rt.accept_delegation ||
+        has_del_val || (req.body.len > 0 && bytes_eq(method, "POST"));
     var target_urn: u8[>..] = [];
     if maas_rc == 200 && maas_model.len > 0 {
-        target_urn.append("urn:plat:maas:model:");
-        target_urn.append(maas_model);
-    } else {
+        if need_policy_meta {
+            target_urn.append("urn:plat:maas:model:");
+            target_urn.append(maas_model);
+        }
+    } else if need_policy_meta {
         target_urn.append(svc_name);
     }
-    if maas_rc == 0 {
-        if !inspect_rpc_operation(path, msg_str(req, req.body), op) {
+    if maas_rc == 0 && need_policy_meta {
+        if !(req.body.len > 0 && inspect_rpc_operation(path, msg_str(req, req.body), op)) {
             op.append(svc_name);
             op.push('.');
             op.append(method);
@@ -1301,8 +1357,7 @@ fn execute_edge_request_ex(
     var del_verified = false;
     var del_tenant: u8[>..] = [];
     var del_sub: u8[>..] = [];
-    let del_tick, has_del = msg_header(req, "X-Kense-Delegation-Ticket");
-    if has_del && trim_ascii(del_tick).len > 0 {
+    if has_del_val {
         var del_claims: u8[>..] = [];
         var del_err: u8[>..] = [];
         let now_sec = now_unix_us() / 1000000;
@@ -1345,57 +1400,62 @@ fn execute_edge_request_ex(
     var env_lbl: u8[>..] = [];
     var subject_lbl: u8[>..] = [];
 
-    let auth_h, has_auth = msg_header(req, "Authorization");
-    let xkey_h, has_xkey = msg_header(req, "X-API-Key");
     // Keep-alive requests and new HTTP/2 streams may never re-enter the job queue.
     if !admission_refresh_policy(pa) {
         stats.rejected_requests += 1;
         return respond_edge_json_metric(client, capture_only, req.keep_alive, 503,
             "{\"error\":\"policy unavailable\"}", out_resp, tmp_status, stats, start_us);
     }
-    if del_verified && rt.accept_delegation && !has_auth && !has_xkey {
-        tenant_lbl.append(del_tenant);
-        subject_lbl.append(if del_sub.len > 0 { del_sub } else { "delegated" });
-    } else if pa.keys.len > 0 || pa.max_revocation_age_us > 0 {
-        var tok: u8[>..] = [];
-        if has_auth && starts_with(auth_h, "Bearer ") {
-            tok.append(auth_h[7..]);
-        } else if has_xkey {
-            tok.append(xkey_h);
-        }
-        var res_id: u8[>..] = [];
-        var adm_err: u8[>..] = [];
-        let now_us = now_unix_us();
-        let adm_st, key_idx = admission_check_and_reserve(pa, tok, op, now_us, res_id, adm_err);
-        if adm_st != 200 {
-            stats.rejected_requests += 1;
-            var ebody: u8[>..] = [];
-            ebody.append("{\"error\":{\"code\":\"admission_denied\",\"message\":");
-            write_json_string(ebody, adm_err);
-            ebody.append("}}");
-            return respond_edge_json_metric(client, capture_only, req.keep_alive, adm_st, ebody, out_resp, tmp_status, stats, start_us);
-        }
-        let rec = pa.keys[key_idx];
-        subject_lbl.append(span_slice(pa.buf, rec.id));
-        tenant_lbl.append(span_slice(pa.buf, rec.tenant));
-        project_lbl.append(span_slice(pa.buf, rec.project));
-        env_lbl.append(span_slice(pa.buf, rec.env_name));
-
-        if pa.signing_priv_pem.len > 0 {
-            var req_id: u8[>..] = [];
-            let _ = uuid_v4(req_id);
-            var rnd16: u8[>..] = [];
-            let _ = random_bytes(16, rnd16);
-            var trace_id: u8[>..] = [];
-            hex_encode(rnd16, trace_id);
-            var jwt: u8[>..] = [];
-            if mint_service_invocation_jwt(pa, key_idx, svc_name, target_urn, op, method, eff_path, req_id, trace_id, res_id, now_us, jwt) {
-                extra_req_hdrs.append("X-Kense-Service-Token: ");
-                extra_req_hdrs.append(jwt);
-                extra_req_hdrs.append("\r\n");
+    let has_auth_needed = (del_verified && rt.accept_delegation) || pa.keys.len > 0 || pa.max_revocation_age_us > 0;
+    if has_auth_needed {
+        let auth_h, has_auth = msg_header(req, "Authorization");
+        let xkey_h, has_xkey = msg_header(req, "X-API-Key");
+        if del_verified && rt.accept_delegation && !has_auth && !has_xkey {
+            tenant_lbl.append(del_tenant);
+            subject_lbl.append(if del_sub.len > 0 { del_sub } else { "delegated" });
+        } else if pa.keys.len > 0 || pa.max_revocation_age_us > 0 {
+            var tok: u8[>..] = [];
+            if has_auth && starts_with(auth_h, "Bearer ") {
+                tok.append(auth_h[7..]);
+            } else if has_xkey {
+                tok.append(xkey_h);
             }
+            var res_id: u8[>..] = [];
+            var adm_err: u8[>..] = [];
+            let now_us = now_unix_us();
+            let adm_st, key_idx = admission_check_and_reserve(pa, tok, op, now_us, res_id, adm_err);
+            if adm_st != 200 {
+                stats.rejected_requests += 1;
+                var ebody: u8[>..] = [];
+                ebody.append("{\"error\":{\"code\":\"admission_denied\",\"message\":");
+                write_json_string(ebody, adm_err);
+                ebody.append("}}");
+                return respond_edge_json_metric(client, capture_only, req.keep_alive, adm_st, ebody, out_resp, tmp_status, stats, start_us);
+            }
+            let rec = pa.keys[key_idx];
+            subject_lbl.append(span_slice(pa.buf, rec.id));
+            tenant_lbl.append(span_slice(pa.buf, rec.tenant));
+            project_lbl.append(span_slice(pa.buf, rec.project));
+            env_lbl.append(span_slice(pa.buf, rec.env_name));
+
+            if pa.signing_priv_pem.len > 0 {
+                var req_id: u8[>..] = [];
+                let _ = uuid_v4(req_id);
+                var rnd16: u8[>..] = [];
+                let _ = random_bytes(16, rnd16);
+                var trace_id: u8[>..] = [];
+                hex_encode(rnd16, trace_id);
+                var jwt: u8[>..] = [];
+                if mint_service_invocation_jwt(pa, key_idx, svc_name, target_urn, op, method, eff_path, req_id, trace_id, res_id, now_us, jwt) {
+                    extra_req_hdrs.append("X-Kense-Service-Token: ");
+                    extra_req_hdrs.append(jwt);
+                    extra_req_hdrs.append("\r\n");
+                }
+            }
+        } else if need_policy_meta {
+            subject_lbl.append("anonymous");
         }
-    } else {
+    } else if need_policy_meta {
         subject_lbl.append("anonymous");
     }
 
@@ -1430,52 +1490,54 @@ fn execute_edge_request_ex(
         }
     }
 
-    // MCP Signed Session Affinity unwrapping & backend pinning
+    // MCP Signed Session Affinity unwrapping & backend pinning (derive key lazily only on MCP traffic)
     var mcp_key32: u8[>..] = [];
     var mcp_active = false;
     var mcp_pinned_be: u8[>..] = [];
     if pa.signing_priv_pem.len > 0 {
-        let _ = mcp_session_derive_key(pa.signing_priv_pem, mcp_key32);
-    }
-    let mcp_sid_in, has_mcp_sid = msg_header(req, "Mcp-Session-Id");
-    if mcp_key32.len == 32 && (starts_with(op, "mcp.") || has_mcp_sid) {
-        mcp_active = true;
-        if has_mcp_sid && trim_ascii(mcp_sid_in).len > 0 {
-            var mcp_usid: u8[>..] = [];
-            if !mcp_session_verify(
-                mcp_key32,
-                trim_ascii(mcp_sid_in),
-                subject_lbl,
-                tenant_lbl,
-                project_lbl,
-                env_lbl,
-                target_urn,
-                eff_path,
-                now_unix_us() / 1000000,
-                mcp_pinned_be,
-                mcp_usid,
-            ) {
-                stats.rejected_requests += 1;
-                return respond_edge_json_metric(client, capture_only, req.keep_alive, 403, "{\"error\":{\"code\":\"mcp_session_invalid\",\"message\":\"invalid or cross-owner mcp-session-id\"}}", out_resp, tmp_status, stats, start_us);
-            }
-            for hi in req.h_names.len {
-                if ascii_eq_ignore_case(msg_str(req, req.h_names[hi]), "Mcp-Session-Id") {
-                    req.h_vals[hi] = arena_push(req.buf, mcp_usid);
+        let mcp_sid_in, has_mcp_sid = msg_header(req, "Mcp-Session-Id");
+        if starts_with(op, "mcp.") || has_mcp_sid {
+            let _ = mcp_session_derive_key(pa.signing_priv_pem, mcp_key32);
+            if mcp_key32.len == 32 {
+                mcp_active = true;
+                if has_mcp_sid && trim_ascii(mcp_sid_in).len > 0 {
+                    var mcp_usid: u8[>..] = [];
+                    if !mcp_session_verify(
+                        mcp_key32,
+                        trim_ascii(mcp_sid_in),
+                        subject_lbl,
+                        tenant_lbl,
+                        project_lbl,
+                        env_lbl,
+                        target_urn,
+                        eff_path,
+                        now_unix_us() / 1000000,
+                        mcp_pinned_be,
+                        mcp_usid,
+                    ) {
+                        stats.rejected_requests += 1;
+                        return respond_edge_json_metric(client, capture_only, req.keep_alive, 403, "{\"error\":{\"code\":\"mcp_session_invalid\",\"message\":\"invalid or cross-owner mcp-session-id\"}}", out_resp, tmp_status, stats, start_us);
+                    }
+                    for hi in req.h_names.len {
+                        if ascii_eq_ignore_case(msg_str(req, req.h_names[hi]), "Mcp-Session-Id") {
+                            req.h_vals[hi] = arena_push(req.buf, mcp_usid);
+                        }
+                    }
                 }
             }
         }
     }
 
     var tpm_key: u8[>..] = [];
-    tpm_key.append(svc_name);
-    tpm_key.push(':');
-    if tenant_lbl.len > 0 {
-        tpm_key.append(tenant_lbl);
-    } else {
-        tpm_key.append(resolve_client_ip(req));
-    }
     var tpm_reserved: i64 = 0;
     if maas_rc == 200 && maas_model.len > 0 && cfg.services[svc_idx].max_tpm > 0 {
+        tpm_key.append(svc_name);
+        tpm_key.push(':');
+        if tenant_lbl.len > 0 {
+            tpm_key.append(tenant_lbl);
+        } else {
+            tpm_key.append(resolve_client_ip(req));
+        }
         let est_toks = if cfg.managed_snapshot_generation > 0 {
             managed_inference_reservation(msg_str(req, req.body), op)
         } else {
@@ -1495,7 +1557,7 @@ fn execute_edge_request_ex(
         retry_max: retry_max, retry_backoff_ms: retry_backoff_ms, retry_fixed_interval: retry_fixed_interval,
         compress: compress_enabled, compress_min: compress_min, compress_level: compress_lvl,
         maas: maas_rc == 200, maas_stream: maas_stream,
-        path: arena_push(req.buf, eff_path), request_headers: arena_push(req.buf, extra_req_hdrs),
+        path: if rt.middleware_count > 0 { arena_push(req.buf, eff_path) } else { req.path }, request_headers: arena_push(req.buf, extra_req_hdrs),
         tenant: arena_push(req.buf, tenant_lbl), project: arena_push(req.buf, project_lbl),
         environment: arena_push(req.buf, env_lbl), subject: arena_push(req.buf, subject_lbl),
         operation: arena_push(req.buf, op), resource: arena_push(req.buf, target_urn), tpm_key: arena_push(req.buf, tpm_key),
@@ -1714,7 +1776,7 @@ fn execute_edge_forward(client: Transport, capture_only: bool, req: HttpMessage&
                 g_ok = grpc_forward_h2c_ex(cfg, balancer, svc_idx, req, eff_path, extra_req_hdrs, out_extra_resp_hdrs,
                     client, h2_stream_id, out_resp, g_trailers, g_status, g_bytes, out_streamed, h2_conn);
             }
-            record_relay_outcome(cfg, mw_state, spool, stats, svc_idx, rt_idx, start_us, conc_acquired,
+            record_relay_outcome(cfg, mw_state, spool, stats, svc_name, cfg_str(cfg, rt.name), start_us, conc_acquired,
                 g_status, g_bytes, g_ok, method, path, ip, tenant_lbl, project_lbl, env_lbl, op, target_urn, out_extra_resp_hdrs);
             if out_streamed || capture_only { return true; }
             if g_trailers.len > 0 { out_extra_resp_hdrs.append(g_trailers); }
@@ -2032,7 +2094,7 @@ fn execute_edge_forward(client: Transport, capture_only: bool, req: HttpMessage&
             let compression = if need_compress_buf { choose_compression_encoding(req) } else { 0 };
             if http1_start_distributed(http1_relay, client, distribution, eff_path, msg_str(req, req.body),
                 out_extra_resp_hdrs, req.keep_alive, compression, compress_min, compress_lvl, dist_deadline) {
-                http1_save_forward_account(http1_relay, req, forwarding, out_extra_resp_hdrs, target_svc_idx, conc_acquired, pool_acquired);
+                http1_save_forward_account(http1_relay, req, forwarding, out_extra_resp_hdrs, target_svc_idx, conc_acquired, pool_acquired, sched_svc_name);
                 if distribution.fallback {
                     var retry_forwarding = copy(forwarding);
                     retry_forwarding.target = target_svc_idx;
@@ -2078,17 +2140,20 @@ fn execute_edge_forward(client: Transport, capture_only: bool, req: HttpMessage&
         }
     }
     if !dist_handled {
-        if http1_relay && !capture_only {
+        // Dispatch ordinary H3 requests on the asynchronous origin path. A
+        // delayed header must not hold the worker serving other QUIC streams.
+        if http1_relay && (!capture_only || (http1_relay.h3_stream != 0 && !buffer_http && !req.is_websocket)) {
             let options = H2HttpRouteOptions { retries: if can_retry { retry_max } else { 0 },
                 backoff_ms: retry_backoff_ms, fixed_interval: retry_fixed_interval,
                 fallback_service: if buffer_http && has_fallback { fb_svc_idx } else { -1 },
-                relay_http_body: bytes_eq(msg_str(req, req.version), "HTTP/1.1") && !req.is_websocket && !maas_stream && !metered,
+                relay_http_body: (http1_relay.h3_stream != 0 || bytes_eq(msg_str(req, req.version), "HTTP/1.1")) &&
+                    !req.is_websocket && !maas_stream && !metered,
                 compression: if need_compress_buf { choose_compression_encoding(req) } else { 0 },
                 compression_min: compress_min, compression_level: compress_lvl, meter_tokens: metered, ..
             };
             if http1_start_upstream(http1_relay, client, req, target_svc_idx,
                 eff_path, extra_req_hdrs, affinity_key, options, buffer_http) {
-                http1_save_forward_account(http1_relay, req, forwarding, out_extra_resp_hdrs, target_svc_idx, conc_acquired, pool_acquired);
+                http1_save_forward_account(http1_relay, req, forwarding, out_extra_resp_hdrs, target_svc_idx, conc_acquired, pool_acquired, sched_svc_name);
                 if need_mcp_buf {
                     var signing = H2McpSigning { subject: arena_push(http1_relay.metadata, subject_lbl),
                         path: arena_push(http1_relay.metadata, eff_path), backend: arena_push(http1_relay.metadata, mcp_backend),
@@ -2139,7 +2204,7 @@ fn execute_edge_forward(client: Transport, capture_only: bool, req: HttpMessage&
                     && req.keep_alive && out_resp.status_code != 101;
             }
         } else {
-            let ordinary_http = if h2_conn { true }
+            let ordinary_http = if h2_conn || (http1_relay && http1_relay.h3_stream != 0) { true }
                 else { !capture_only && bytes_eq(msg_str(req, req.version), "HTTP/1.1") };
             let relay_http_body = ordinary_http && !req.is_websocket && !maas_stream && !metered;
             keep = forward_request_impl_ex(
@@ -2148,7 +2213,7 @@ fn execute_edge_forward(client: Transport, capture_only: bool, req: HttpMessage&
                 up_pool, affinity_key, sse_tail, pool_hit, relay_http_body, h2_conn, -1, null, http1_relay,
             );
             if http1_relay && http1_relay.state.active {
-                http1_save_forward_account(http1_relay, req, forwarding, out_extra_resp_hdrs, target_svc_idx, conc_acquired, pool_acquired);
+                http1_save_forward_account(http1_relay, req, forwarding, out_extra_resp_hdrs, target_svc_idx, conc_acquired, pool_acquired, sched_svc_name);
                 return keep;
             }
             if pool_hit { stats.upstream_pool_hits += 1; }
@@ -2539,13 +2604,14 @@ fn serve_http1_connection_ep(
     close_only: bool = false,
     cached_peer_ip: const u8[:] = "",
     sock_ready: bool = false,
+    worker_now: i64 = 0,
 ) -> i32 {
     // Only the worker owns this scratch space. Parked requests retain their
     // own image, and no borrowed bytes may survive the current dispatch.
     defer msg_reset(req);
     defer msg_reset(resp);
-    var peer_buf: u8[>..] = [];
-    if cached_peer_ip.len > 0 { peer_buf.append(cached_peer_ip); }
+    var peer_buf: u8[..64] = [];
+    if cached_peer_ip.len > 0 && cached_peer_ip.len <= 64 { peer_buf.append(cached_peer_ip); }
     var raw: u8[>..] = [];
     if http1_relay && (http1_relay.state.active || http1_relay.state.input.active) { raw.append(http1_relay.unread); }
     else { raw.append(pre_read); }
@@ -2564,7 +2630,7 @@ fn serve_http1_connection_ep(
         }
         if http1_relay && http1_relay.state.active {
             let result = if http1_relay.state.http.phase != 0 {
-                http1_drive_upstream(http1_relay, t, cfg, balancer, mw_state, up_pool, stats, close_only, resp)
+                http1_drive_upstream(http1_relay, t, cfg, balancer, mw_state, up_pool, stats, close_only, resp, worker_now)
             } else if http1_relay.state.websocket.active {
                 http1_relay.send.append(raw);
                 raw.clear();
@@ -2595,7 +2661,7 @@ fn serve_http1_connection_ep(
         }
         try_read = false;
         let was_first = if reading && http1_relay { http1_relay.state.input.first } else { first };
-        let rc = if http1_relay { http1_read_edge_request(http1_relay, t, raw, req, was_first) }
+        let rc = if http1_relay { http1_read_edge_request(http1_relay, t, raw, req, was_first, worker_now) }
             else { http_read_request_buffered(t, raw, req, false, -1, true) };
         if rc == HTTP1_INPUT_PENDING && http1_relay {
             http1_relay.unread.clear();
@@ -2604,13 +2670,15 @@ fn serve_http1_connection_ep(
         }
         first = false;
         if rc <= 0 { break; }
-        if peer_buf.len == 0 && t.net_fd > 0 { let _ = peer_ip(t.net_fd, peer_buf); }
+        if peer_buf.len == 0 && t.net_fd > 0 {
+            var tmp_peer: u8[>..] = [];
+            if peer_ip(t.net_fd, tmp_peer) && tmp_peer.len <= 64 { peer_buf.append(tmp_peer); }
+        }
         if peer_buf.len > 0 { req.client_ip = arena_push(req.buf, peer_buf); }
         if ep_name.len > 0 { req.ep_name = arena_push(req.buf, ep_name); }
-        if was_first && t.tls_ssl == 0 {
-            let upg, has_upg = msg_header(req, "Upgrade");
-            let _, has_h2s = msg_header(req, "HTTP2-Settings");
-            if has_upg && has_h2s && ascii_eq_ignore_case(trim_ascii(upg), "h2c") {
+        if was_first && t.tls_ssl == 0 && req.upgrade_hdr_idx >= 0 && req.h2s_hdr_idx >= 0 {
+            let upg = msg_str(req, req.h_vals[req.upgrade_hdr_idx]);
+            if ascii_eq_ignore_case(trim_ascii(upg), "h2c") {
                 if !transport_write_all(t, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n") {
                     break;
                 }
@@ -2842,6 +2910,7 @@ struct EdgeLocalConn {
     tcp_svc_idx: i64 = -1,
     rr_seed: i64 = 0,
     unhealthy_mask: u64[64] = [0; 64],
+    has_custom_health: bool = false,
     listener_id: i64 = -1,
     cancel: u64 = 0,
     ep_name: Span = Span { .. },
@@ -2864,6 +2933,7 @@ struct EdgeLocalConn {
     h2_direct_fds: i64[16] = [0; 16],
     h2_direct_events: u8[16] = [0; 16],
     has_local_relay: bool = false,
+    h2_local_slot: i64 = -1,
     relay_state: Http1RelayState = Http1RelayState { .. },
     relay_bufs: EdgeLocalRelayBufs = EdgeLocalRelayBufs { .. },
 }
@@ -3036,28 +3106,40 @@ fn edge_ep_sync_conn(ep: i64, slot: i64, ep_origins: EdgeEpOrigin[>..<]&, conn: 
         }
     }
 
-    // 3. Sync h2_direct_fds if any (parked H2 connection when other_conns > 0).
+    // 3. Sync h2_direct_fds if any (parked H2 / direct-gRPC connection when other_conns > 0).
     if conn.h2_direct_count > 0 || conn.h2_direct_ep_count > 0 {
-        edge_ep_detach_h2_direct(ep, ep_origins, conn);
-        for di in conn.h2_direct_count {
-            let dfd = conn.h2_direct_fds[di];
-            let dev = conn.h2_direct_events[di];
-            if dfd > 0 && dev != 0 {
-                for oi in ep_origins.len {
-                    if ep_origins[oi].fd == dfd {
-                        ep_origins[oi] = EdgeEpOrigin { .. };
-                        break;
-                    }
+        var h2_same = conn.h2_direct_count == conn.h2_direct_ep_count;
+        if h2_same {
+            for di in conn.h2_direct_count {
+                if conn.h2_direct_fds[di] != conn.h2_direct_ep_fds[di] ||
+                    conn.h2_direct_events[di] != conn.h2_direct_ep_masks[di] {
+                    h2_same = false;
+                    break;
                 }
-                let dtag = (slot << 5) | (2 + di);
-                if !epoll_ctl(ep, 1, dfd, dev, dtag) {
-                    let _ = epoll_ctl(ep, 2, dfd, dev, dtag);
-                }
-                conn.h2_direct_ep_fds[di] = dfd;
-                conn.h2_direct_ep_masks[di] = dev;
             }
         }
-        conn.h2_direct_ep_count = conn.h2_direct_count;
+        if !h2_same {
+            edge_ep_detach_h2_direct(ep, ep_origins, conn);
+            for di in conn.h2_direct_count {
+                let dfd = conn.h2_direct_fds[di];
+                let dev = conn.h2_direct_events[di];
+                if dfd > 0 && dev != 0 {
+                    for oi in ep_origins.len {
+                        if ep_origins[oi].fd == dfd {
+                            ep_origins[oi] = EdgeEpOrigin { .. };
+                            break;
+                        }
+                    }
+                    let dtag = (slot << 5) | (2 + di);
+                    if !epoll_ctl(ep, 1, dfd, dev, dtag) {
+                        let _ = epoll_ctl(ep, 2, dfd, dev, dtag);
+                    }
+                    conn.h2_direct_ep_fds[di] = dfd;
+                    conn.h2_direct_ep_masks[di] = dev;
+                }
+            }
+            conn.h2_direct_ep_count = conn.h2_direct_count;
+        }
     }
 }
 
@@ -3146,8 +3228,14 @@ fn edge_local_release_snapshot(snapshots: EdgePendingSnapshot[>..]&, sid: i64) {
 }
 
 fn edge_local_free_conn(pool: slice_pool<u8>&, cursor_pool: slice_pool<EdgeServiceCursor>&,
-    snapshots: EdgePendingSnapshot[>..]&, conn: EdgeLocalConn&,
+    snapshots: EdgePendingSnapshot[>..]&, local_h2s: EdgeLocalH2[>..<]&, free_h2_slots: i64[>..<]&,
+    h2_pools: EdgeLocalH2Pools&, conn: EdgeLocalConn&,
 ) {
+    if conn.h2_local_slot >= 0 && conn.h2_local_slot < local_h2s.len {
+        h2_local_close_idle(h2_pools, local_h2s[conn.h2_local_slot]);
+        free_h2_slots.push(conn.h2_local_slot);
+        conn.h2_local_slot = -1;
+    }
     edge_local_free_relay_bufs(pool, conn);
     edge_local_free_buf(pool, conn.ep_name);
     edge_local_free_buf(pool, conn.session_image);
@@ -3198,11 +3286,15 @@ fn edge_local_step_conn(
     expired: bool,
     other_conns: bool,
     sock_ready: bool,
+    worker_now: i64,
     worker_stats: GatewayRuntimeStats&,
     worker_recorded: i64&,
     local_bufs: slice_pool<u8>&,
     local_cursors: slice_pool<EdgeServiceCursor>&,
     snapshots: EdgePendingSnapshot[>..]&,
+    local_h2s: EdgeLocalH2[>..<]&,
+    free_h2_slots: i64[>..<]&,
+    h2_pools: EdgeLocalH2Pools&,
     cfg: GatewayConfig&,
     balancer: BalancerPool&,
     mw_state: MiddlewareState&,
@@ -3212,6 +3304,7 @@ fn edge_local_step_conn(
     cached_cfg_ver: i64&,
     edge_request: HttpMessage&,
     h2_decoder: HpackDynTable&,
+    work_direct_grpc: H2DirectGrpc&,
     http1_response: HttpMessage&,
     http1_relay: Http1Relay&,
     peer_scratch: u8[>..]&,
@@ -3219,7 +3312,10 @@ fn edge_local_step_conn(
 ) -> bool {
     // Switch only between requests. Never reinterpret an in-flight relay's
     // service indices, buffered body or origin socket under another config.
-    if conn.resumed_http1 && !conn.active_relay && !conn.is_tcp && !expired && !conn.close_only {
+    let can_upgrade_h2 = conn.h2_local_slot >= 0 && conn.h2_local_slot < local_h2s.len &&
+        local_h2s[conn.h2_local_slot].relays.len == 0 && local_h2s[conn.h2_local_slot].slots.len == 0 &&
+        local_h2s[conn.h2_local_slot].dg.active_count == 0 && local_h2s[conn.h2_local_slot].dg.fd <= 0;
+    if (conn.resumed_http1 || can_upgrade_h2) && !conn.active_relay && !conn.is_tcp && !expired && !conn.close_only {
         var version: i64 = -1;
         for s in snapshots {
             if s.id == conn.snapshot_id { version = s.config.cfg_version; break; }
@@ -3230,6 +3326,9 @@ fn edge_local_step_conn(
             s.references++;
             conn.snapshot_id = s.id;
             conn.unhealthy_mask = s.unhealthy;
+            var ch = false;
+            for ui in 64 { if s.unhealthy[ui] != 0 { ch = true; break; } }
+            conn.has_custom_health = ch;
             if conn.cursors.len > 0 {
                 free_slice(local_cursors, local_cursors.items[conn.cursors.off..conn.cursors.off + conn.cursors.len]);
                 conn.cursors = Span { .. };
@@ -3240,10 +3339,11 @@ fn edge_local_step_conn(
     }
     for snapshot in snapshots {
         if snapshot.id != conn.snapshot_id { continue; }
-        return edge_local_step_conn_cfg(init, ep, ep_origins, conn, expired, other_conns, sock_ready,
+        return edge_local_step_conn_cfg(init, ep, ep_origins, conn, expired, other_conns, sock_ready, worker_now,
             worker_stats, worker_recorded, snapshot.config, local_bufs, local_cursors,
+            local_h2s, free_h2_slots, h2_pools,
             cfg, balancer, mw_state, pa, spool, up_pool, cached_cfg_ver,
-            edge_request, h2_decoder, http1_response, http1_relay, peer_scratch, ep_scratch);
+            edge_request, h2_decoder, work_direct_grpc, http1_response, http1_relay, peer_scratch, ep_scratch);
     }
     edge_ep_detach_conn(ep, ep_origins, conn, false);
     edge_close_idle(conn.client_fd, conn.tls_ssl, conn.tls_ctx, conn.h2_wakeup, conn.client_nonblock);
@@ -3262,11 +3362,15 @@ fn edge_local_step_conn_cfg(
     expired: bool,
     other_conns: bool,
     sock_ready: bool,
+    worker_now: i64,
     worker_stats: GatewayRuntimeStats&,
     worker_recorded: i64&,
     saved: const EdgeJobConfig&,
     local_bufs: slice_pool<u8>&,
     local_cursors: slice_pool<EdgeServiceCursor>&,
+    local_h2s: EdgeLocalH2[>..<]&,
+    free_h2_slots: i64[>..<]&,
+    h2_pools: EdgeLocalH2Pools&,
     cfg: GatewayConfig&,
     balancer: BalancerPool&,
     mw_state: MiddlewareState&,
@@ -3276,6 +3380,7 @@ fn edge_local_step_conn_cfg(
     cached_cfg_ver: i64&,
     edge_request: HttpMessage&,
     h2_decoder: HpackDynTable&,
+    work_direct_grpc: H2DirectGrpc&,
     http1_response: HttpMessage&,
     http1_relay: Http1Relay&,
     peer_scratch: u8[>..]&,
@@ -3293,7 +3398,7 @@ fn edge_local_step_conn_cfg(
         return false;
     }
 
-    let resuming = conn.resumed_http1 || conn.session_image.len > 0 || conn.has_local_relay;
+    let resuming = conn.resumed_http1 || conn.session_image.len > 0 || conn.has_local_relay || conn.h2_local_slot >= 0;
     if !resuming {
         if conn.tls_deadline_ns == 0 && conn.client_fd > 0 {
             let _ = net::set_timeout(conn.client_fd, EDGE_CLIENT_IO_TIMEOUT_MS, EDGE_CLIENT_IO_TIMEOUT_MS);
@@ -3336,30 +3441,33 @@ fn edge_local_step_conn_cfg(
         cached_cfg_ver = saved.cfg_version;
     }
 
-    let cur_slice = local_cursors.items[conn.cursors.off..conn.cursors.off + conn.cursors.len];
-    for si in balancer.services.len {
-        if si < cur_slice.len {
-            balancer.services[si].rr_cursor = cur_slice[si].round_robin;
-            balancer.services[si].weighted_cursor = cur_slice[si].weighted;
-        } else {
-            balancer.services[si].rr_cursor = conn.rr_seed;
-            balancer.services[si].weighted_cursor = conn.rr_seed;
-        }
-        let scount = min(cfg.services[si].server_count, 16);
-        if si < 64 {
-            let mask = conn.unhealthy_mask[si];
-            for bi in scount {
-                balancer.services[si].backends[bi].healthy = ((mask >> bi) & 1) == 0;
+    let fast_bal = balancer.all_single_backend && edge_balancer_fast_skip_safe(1, conn.has_custom_health, balancer.worker_dirty);
+    if !fast_bal {
+        let cur_slice = local_cursors.items[conn.cursors.off..conn.cursors.off + conn.cursors.len];
+        for si in balancer.services.len {
+            if si < cur_slice.len {
+                balancer.services[si].rr_cursor = cur_slice[si].round_robin;
+                balancer.services[si].weighted_cursor = cur_slice[si].weighted;
+            } else {
+                balancer.services[si].rr_cursor = conn.rr_seed;
+                balancer.services[si].weighted_cursor = conn.rr_seed;
             }
+            let scount = min(cfg.services[si].server_count, 16);
+            if si < 64 {
+                let mask = conn.unhealthy_mask[si];
+                for bi in scount {
+                    balancer.services[si].backends[bi].healthy = ((mask >> bi) & 1) == 0;
+                }
+            }
+            for bi in scount { balancer.services[si].backends[bi].active_conns = 0; }
         }
-        for bi in scount { balancer.services[si].backends[bi].active_conns = 0; }
     }
 
     let ssl = conn.tls_ssl;
     let t = Transport { net_fd: conn.client_fd, tls_ssl: ssl, io_timeout_ms: EDGE_CLIENT_IO_TIMEOUT_MS, nonblocking: conn.client_nonblock };
     mw_state.revision_seq = conn.revision_seq;
     spool.recorded_count = 0;
-    var use_h2 = conn.session_image.len > 0 && !conn.resumed_http1;
+    var use_h2 = (conn.session_image.len > 0 || conn.h2_local_slot >= 0) && !conn.resumed_http1;
     var init_buf: u8[>..] = [];
     var probing = false;
     if !resuming && !conn.is_tcp {
@@ -3441,14 +3549,24 @@ fn edge_local_step_conn_cfg(
     } else if probing {
         1
     } else if use_h2 {
-        var grpc_origin_decoder = HpackDynTable { .. };
+        if !h2_local_slot_valid(conn.h2_local_slot, local_h2s.len) {
+            if free_h2_slots.len > 0 {
+                conn.h2_local_slot = free_h2_slots[free_h2_slots.len - 1];
+                free_h2_slots.pop();
+                local_h2s[conn.h2_local_slot] = EdgeLocalH2 { .. };
+            } else {
+                conn.h2_local_slot = local_h2s.len;
+                local_h2s.push(EdgeLocalH2 { .. });
+            }
+        }
         h2_serve_with_scratch(t, init_buf, true, cfg, balancer, mw_state, pa, spool, worker_stats, up_pool, ep_scratch,
-            h2_decoder, grpc_origin_decoder, edge_request, http1_response, null, h2_resume, h2_park, conn.client_ip,
-            init.inbox.reader, other_conns, conn.cancel, init.shared_stats)
+            h2_decoder, work_direct_grpc, edge_request, http1_response, null, h2_resume, h2_park, conn.client_ip,
+            init.inbox.reader, other_conns, conn.cancel, init.shared_stats,
+            local_h2s[conn.h2_local_slot], h2_pools)
     } else {
         relay_used = true;
         serve_http1_connection_ep(t, init_buf, cfg, balancer, mw_state, pa, spool, worker_stats, up_pool, ep_scratch,
-            edge_request, http1_response, true, conn.resumed_http1, h2_park, http1_relay, closing, conn.client_ip, sock_ready)
+            edge_request, http1_response, true, conn.resumed_http1, h2_park, http1_relay, closing, conn.client_ip, sock_ready, worker_now)
     };
     worker_recorded += spool.recorded_count;
 
@@ -3513,30 +3631,47 @@ fn edge_local_step_conn_cfg(
             if !handed_to_tunnel {
                 var probe_prefix: u8[..3] = [];
                 if probing { probe_prefix.append(init_buf); }
-                if conn.cursors.len != balancer.services.len {
-                    if conn.cursors.len > 0 {
-                        free_slice(local_cursors, local_cursors.items[conn.cursors.off..conn.cursors.off + conn.cursors.len]);
-                        conn.cursors = Span { .. };
-                    }
-                    if balancer.services.len > 0 {
-                        let s = alloc_slice(local_cursors, balancer.services.len);
-                        conn.cursors = Span { off: local_cursors.items.range_index(s), len: s.len };
-                    }
-                }
-                for si in balancer.services.len {
-                    let st .= balancer.services[si];
-                    local_cursors.items[conn.cursors.off + si] = EdgeServiceCursor {
-                        round_robin: st.rr_cursor,
-                        weighted: st.weighted_cursor,
-                    };
-                    if si < 64 {
-                        var m: u64 = 0;
-                        let scount = min(cfg.services[si].server_count, 16);
-                        for bi in scount { if !st.backends[bi].healthy { m = m | ((1 as u64) << bi); } }
-                        conn.unhealthy_mask[si] = m;
+                var still_clean = fast_bal;
+                if still_clean {
+                    for si in balancer.services.len {
+                        let b0 .= balancer.services[si].backends[0];
+                        if !b0.healthy || b0.active_conns != 0 {
+                            still_clean = false;
+                            balancer.worker_dirty = true;
+                            break;
+                        }
                     }
                 }
-                conn.resumed_http1 = !probing && (active_http1 || h2_park.image.len == 0);
+                if !still_clean {
+                    if conn.cursors.len != balancer.services.len {
+                        if conn.cursors.len > 0 {
+                            free_slice(local_cursors, local_cursors.items[conn.cursors.off..conn.cursors.off + conn.cursors.len]);
+                            conn.cursors = Span { .. };
+                        }
+                        if balancer.services.len > 0 {
+                            let s = alloc_slice(local_cursors, balancer.services.len);
+                            conn.cursors = Span { off: local_cursors.items.range_index(s), len: s.len };
+                        }
+                    }
+                    var any_unhealthy = false;
+                    for si in balancer.services.len {
+                        let st .= balancer.services[si];
+                        local_cursors.items[conn.cursors.off + si] = EdgeServiceCursor {
+                            round_robin: st.rr_cursor,
+                            weighted: st.weighted_cursor,
+                        };
+                        if si < 64 {
+                            var m: u64 = 0;
+                            let scount = min(cfg.services[si].server_count, 16);
+                            for bi in scount { if !st.backends[bi].healthy { m = m | ((1 as u64) << bi); } }
+                            conn.unhealthy_mask[si] = m;
+                            if m != 0 { any_unhealthy = true; }
+                        }
+                    }
+                    conn.has_custom_health = any_unhealthy;
+                    if any_unhealthy { balancer.worker_dirty = true; }
+                }
+                conn.resumed_http1 = !probing && (active_http1 || (h2_park.image.len == 0 && conn.h2_local_slot < 0));
                 conn.revision_seq = mw_state.revision_seq;
                 conn.wait_for = wait_for as! u8;
                 conn.probe_prefix = probe_prefix;
@@ -3550,8 +3685,8 @@ fn edge_local_step_conn_cfg(
                     else { http1_relay.state.origin.transport.net_fd }
                 } else if h2_park.active { h2_park.wakeup.reader } else { 0 };
                 conn.relay_events = if active_http1 { http1_relay.state.origin_events } else { 1 };
-                conn.deadline_ns = if active { 0 } else { clock_ns() + 30000000000 };
-                if !active_http1 && h2_park.active && h2_park.direct_count > 0 {
+                conn.deadline_ns = if active { 0 } else { (if worker_now > 0 { worker_now } else { clock_ns() }) + 30000000000 };
+                if !active_http1 && h2_park.direct_count > 0 {
                     conn.h2_direct_count = h2_park.direct_count;
                     conn.h2_direct_fds = h2_park.direct_fds;
                     conn.h2_direct_events = h2_park.direct_events;
@@ -3575,11 +3710,18 @@ fn edge_local_step_conn_cfg(
             else { let _ = http1_finish_relay(http1_relay, t, false, cfg, balancer, mw_state, spool, worker_stats, up_pool); }
         }
         if h2_park.active {
-            var active_image: u8[>..] = [];
-            active_image.append(h2_park.image);
             h2_park.close_only = true;
-            let _ = serve_h2_connection_ep(t, "", false, cfg, balancer, mw_state, pa, spool, worker_stats, up_pool, ep_scratch,
-                null, active_image, h2_park);
+            if conn.h2_local_slot >= 0 {
+                let _ = h2_serve_with_scratch(t, "", false, cfg, balancer, mw_state, pa, spool, worker_stats, up_pool, ep_scratch,
+                    h2_decoder, work_direct_grpc, edge_request, http1_response, null, "", h2_park, conn.client_ip,
+                    init.inbox.reader, other_conns, conn.cancel, init.shared_stats,
+                    local_h2s[conn.h2_local_slot], h2_pools);
+            } else {
+                var active_image: u8[>..] = [];
+                active_image.append(h2_park.image);
+                let _ = serve_h2_connection_ep(t, "", false, cfg, balancer, mw_state, pa, spool, worker_stats, up_pool, ep_scratch,
+                    null, active_image, h2_park);
+            }
         }
         worker_recorded += spool.recorded_count;
         transport_close(t);
@@ -3628,6 +3770,8 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
     var cached_cfg_ver: i64 = -1;
     var edge_request = HttpMessage { .. };
     var h2_decoder = HpackDynTable { .. };
+    var grpc_origin_decoder = HpackDynTable { .. };
+    var work_direct_grpc = H2DirectGrpc { decoder: grpc_origin_decoder, .. };
     var http1_response = HttpMessage { .. };
     var http1_relay = Http1Relay { .. };
     var peer_scratch: u8[>..] = [];
@@ -3635,6 +3779,26 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
 
     var local_bufs = slice_pool<u8> { .. };
     var local_cursors = slice_pool<EdgeServiceCursor> { .. };
+    var local_h2s: EdgeLocalH2[>..<] = [];
+    var free_h2_slots: i64[>..<] = [];
+    var h2_pool_bytes = slice_pool<u8> { .. };
+    var h2_pool_spans = slice_pool<Span> { .. };
+    var h2_pool_slots = slice_pool<H2StreamSlot> { .. };
+    var h2_pool_relays = slice_pool<H2RelayStream> { .. };
+    var h2_pool_dg_streams = slice_pool<H2DirectGrpcStream> { .. };
+    var h2_pool_headers = slice_pool<H2RequestHeader> { .. };
+    var h2_pool_free_headers = slice_pool<i64> { .. };
+    var h2_pool_runs = slice_pool<slice_pool_detail::node> { .. };
+    var h2_pools = EdgeLocalH2Pools {
+        bytes: h2_pool_bytes,
+        spans: h2_pool_spans,
+        slots: h2_pool_slots,
+        relays: h2_pool_relays,
+        dg_streams: h2_pool_dg_streams,
+        headers: h2_pool_headers,
+        free_headers: h2_pool_free_headers,
+        runs: h2_pool_runs,
+    };
     var snapshots: EdgePendingSnapshot[>..] = [];
     var next_snap_id: i64 = 0;
     var conns: EdgeLocalConn[>..<] = [];
@@ -3654,6 +3818,8 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
     var inbox_ready = true;
     var prev_edge_ev = false;
     var next_sweep = clock_ns() + 50000000;
+    var cached_next_timer: i64 = 0;
+    var last_stats_flush_ns: i64 = clock_ns();
 
     loop {
         if (inbox_ready || stop_requested()) && !inbox_closed {
@@ -3688,6 +3854,9 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
                         cspan = Span { off: local_cursors.items.range_index(s), len: s.len };
                     }
                     let cnb = job.client_fd > 0 && net::raw_set_nonblock((job.client_fd - 1) as! u64, true);
+                    let accept_now = clock_ns();
+                    var job_unhealthy = false;
+                    for ui in 64 { if job.unhealthy_mask[ui] != 0 { job_unhealthy = true; break; } }
                     var conn = EdgeLocalConn {
                         active: true,
                         client_fd: job.client_fd,
@@ -3699,6 +3868,7 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
                         tcp_svc_idx: job.tcp_svc_idx,
                         rr_seed: job.rr_seed,
                         unhealthy_mask: job.unhealthy_mask,
+                        has_custom_health: job_unhealthy,
                         listener_id: job.listener_id,
                         cancel: job.cancel,
                         ep_name: edge_local_save_buf(local_bufs, job.ep_name),
@@ -3716,12 +3886,13 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
                         relay_events: job.relay_events,
                         tls_deadline_ns: job.tls_deadline_ns,
                         client_ip: job.client_ip,
-                        deadline_ns: clock_ns() + 30000000000,
+                        deadline_ns: accept_now + 30000000000,
                     };
-                    if edge_local_step_conn(init, ep, ep_origins, conn, false, active_count > 0 || channel::len(init.inbox.jobs) > 0, false,
+                    if edge_local_step_conn(init, ep, ep_origins, conn, false, active_count > 0 || channel::len(init.inbox.jobs) > 0, false, accept_now,
                         worker_stats, worker_recorded, local_bufs, local_cursors, snapshots,
+                        local_h2s, free_h2_slots, h2_pools,
                         cfg, balancer, mw_state, pa, spool, up_pool, cached_cfg_ver,
-                        edge_request, h2_decoder, http1_response, http1_relay, peer_scratch, ep_scratch) {
+                        edge_request, h2_decoder, work_direct_grpc, http1_response, http1_relay, peer_scratch, ep_scratch) {
                         var slot: i64 = -1;
                         if free_slots.len > 0 {
                             slot = free_slots[free_slots.len - 1];
@@ -3734,8 +3905,14 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
                         }
                         active_count++;
                         if ep > 0 { edge_ep_sync_conn(ep, slot, ep_origins, conns[slot]); }
+                        if conns[slot].wake_at_ns > 0 && (cached_next_timer == 0 || conns[slot].wake_at_ns < cached_next_timer) {
+                            cached_next_timer = conns[slot].wake_at_ns;
+                        }
+                        if conns[slot].deadline_ns > 0 && (cached_next_timer == 0 || conns[slot].deadline_ns < cached_next_timer) {
+                            cached_next_timer = conns[slot].deadline_ns;
+                        }
                     } else {
-                        edge_local_free_conn(local_bufs, local_cursors, snapshots, conn);
+                        edge_local_free_conn(local_bufs, local_cursors, snapshots, local_h2s, free_h2_slots, h2_pools, conn);
                     }
                 }
             }
@@ -3752,12 +3929,13 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
                 if !conns[ci].active { continue; }
                 let draining_http1 = conns[ci].active_relay && conns[ci].resumed_http1 && !conns[ci].is_tcp;
                 if drain_expired || !draining_http1 {
-                    let keep = edge_local_step_conn(init, ep, ep_origins, conns[ci], true, true, false,
+                    let keep = edge_local_step_conn(init, ep, ep_origins, conns[ci], true, true, false, now,
                         worker_stats, worker_recorded, local_bufs, local_cursors, snapshots,
+                        local_h2s, free_h2_slots, h2_pools,
                         cfg, balancer, mw_state, pa, spool, up_pool, cached_cfg_ver,
-                        edge_request, h2_decoder, http1_response, http1_relay, peer_scratch, ep_scratch);
+                        edge_request, h2_decoder, work_direct_grpc, http1_response, http1_relay, peer_scratch, ep_scratch);
                     if !keep {
-                        edge_local_free_conn(local_bufs, local_cursors, snapshots, conns[ci]);
+                        edge_local_free_conn(local_bufs, local_cursors, snapshots, local_h2s, free_h2_slots, h2_pools, conns[ci]);
                         conns[ci] = EdgeLocalConn { .. };
                         free_slots.push(ci);
                         active_count--;
@@ -3771,13 +3949,20 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
             break;
         }
 
-        // Batch-publish accumulated worker stats once per poll cycle before sleeping.
-        edge_stats_publish_local(init.shared_stats, worker_stats, worker_recorded, cfg.metrics_enabled);
-        edge_stats_reset_local(worker_stats);
-        worker_recorded = 0;
+        // Coalesce shared stats mutex writes across poll cycles via verified trigger.
+        let pending_stats = worker_stats.proxied_requests + worker_stats.rejected_requests + worker_stats.upstream_errors + worker_recorded;
+        let stats_now = clock_ns();
+        let force_flush = stop_requested() || active_count == 0 || !prev_edge_ev;
+        let stats_elapsed = if stats_now >= last_stats_flush_ns { min(stats_now - last_stats_flush_ns, 1000000000000) } else { 0 };
+        if pending_stats > 0 && http1_stats_should_flush(min(pending_stats, 1000000), stats_elapsed, 64, 5000000, force_flush) {
+            edge_stats_publish_local(init.shared_stats, worker_stats, worker_recorded, cfg.metrics_enabled);
+            edge_stats_reset_local(worker_stats);
+            worker_recorded = 0;
+            last_stats_flush_ns = stats_now;
+        }
 
         if ep > 0 {
-            let poll_started = clock_ns();
+            let poll_started = stats_now;
             var poll_ms: i64 = if inbox_ready { 0 } else if active_count == 0 && !stop_requested() { 250 } else { 50 };
             if poll_ms > 0 && stop_requested() {
                 let drain = stream_drain_deadline();
@@ -3785,24 +3970,23 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
             }
             var has_due_timer = false;
             if poll_ms > 0 && active_count > 0 {
-                for si in conns.len {
-                    if !conns[si].active { continue; }
-                    let w = conns[si].wake_at_ns;
-                    if w > 0 {
-                        if w <= poll_started {
-                            poll_ms = 0;
-                            has_due_timer = true;
-                            break;
-                        }
-                        let rem_ms = (w - poll_started + 999999) / 1000000;
-                        if rem_ms < poll_ms { poll_ms = rem_ms; }
+                if cached_next_timer == 0 || poll_started >= cached_next_timer {
+                    var min_t: i64 = 9223372036854775807;
+                    for si in conns.len {
+                        if !conns[si].active { continue; }
+                        let w = conns[si].wake_at_ns;
+                        if w > 0 && w < min_t { min_t = w; }
+                        let d = conns[si].deadline_ns;
+                        if d > 0 && d < min_t { min_t = d; }
                     }
-                    let d = conns[si].deadline_ns;
-                    if d > 0 && d <= poll_started {
-                        poll_ms = 0;
-                        has_due_timer = true;
-                        break;
-                    }
+                    cached_next_timer = min_t;
+                }
+                if cached_next_timer <= poll_started {
+                    poll_ms = 0;
+                    has_due_timer = true;
+                } else if cached_next_timer < 9223372036854775807 {
+                    let rem_ms = (cached_next_timer - poll_started + 999999) / 1000000;
+                    if rem_ms < poll_ms { poll_ms = rem_ms; }
                 }
             }
             let edge_spin: i32 = if prev_edge_ev && poll_ms > 0 && active_count > 0 && !stop_requested() { 20 } else { 0 };
@@ -3872,25 +4056,32 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
                     if flags == 0 { continue; }
                     if pass == 0 && (flags & 2) == 0 { continue; }
                     slot_flags[slot] = 0;
-                    if slot < 0 || slot >= conns.len || !conns[slot].active { continue; }
+                    if slot < 0 || slot >= conns.len || !conns[slot].active { continue; } // bce:elide
                     let sock_ready = (flags & 1) != 0;
                     let rdhup = (flags & 4) != 0;
-                    let expired = conns[slot].wait_for != HTTP1_WATCH_CLEANUP && (
-                        (conns[slot].deadline_ns > 0 && now >= conns[slot].deadline_ns) ||
-                        (conns[slot].wait_for == HTTP1_WATCH_DISCONNECT && rdhup && !conns[slot].is_tcp &&
-                            socket_peer_closed(conns[slot].client_fd)));
+                    let expired = conns[slot].wait_for != HTTP1_WATCH_CLEANUP && ( // bce:elide
+                        (conns[slot].deadline_ns > 0 && now >= conns[slot].deadline_ns) || // bce:elide
+                        (conns[slot].wait_for == HTTP1_WATCH_DISCONNECT && rdhup && !conns[slot].is_tcp && // bce:elide
+                            socket_peer_closed(conns[slot].client_fd))); // bce:elide
                     let keep = edge_local_step_conn(init, ep, ep_origins, conns[slot], expired,
-                        active_count > 1 || inbox_ready || channel::len(init.inbox.jobs) > 0, sock_ready && !rdhup,
+                        active_count > 1 || inbox_ready || channel::len(init.inbox.jobs) > 0, sock_ready && !rdhup, now,
                         worker_stats, worker_recorded, local_bufs, local_cursors, snapshots,
+                        local_h2s, free_h2_slots, h2_pools,
                         cfg, balancer, mw_state, pa, spool, up_pool, cached_cfg_ver,
-                        edge_request, h2_decoder, http1_response, http1_relay, peer_scratch, ep_scratch);
+                        edge_request, h2_decoder, work_direct_grpc, http1_response, http1_relay, peer_scratch, ep_scratch);
                     if !keep {
-                        edge_local_free_conn(local_bufs, local_cursors, snapshots, conns[slot]);
+                        edge_local_free_conn(local_bufs, local_cursors, snapshots, local_h2s, free_h2_slots, h2_pools, conns[slot]);
                         conns[slot] = EdgeLocalConn { .. };
                         free_slots.push(slot);
                         active_count--;
                     } else {
                         edge_ep_sync_conn(ep, slot, ep_origins, conns[slot]);
+                        if conns[slot].wake_at_ns > 0 && conns[slot].wake_at_ns < cached_next_timer {
+                            cached_next_timer = conns[slot].wake_at_ns;
+                        }
+                        if conns[slot].deadline_ns > 0 && conns[slot].deadline_ns < cached_next_timer {
+                            cached_next_timer = conns[slot].deadline_ns;
+                        }
                     }
                 }
             }
@@ -3905,20 +4096,28 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
                         dial_cancel_requested(conns[si].cancel));
                     if wake_due || expired {
                         let keep = edge_local_step_conn(init, ep, ep_origins, conns[si], expired,
-                            active_count > 1 || inbox_ready || channel::len(init.inbox.jobs) > 0, false,
+                            active_count > 1 || inbox_ready || channel::len(init.inbox.jobs) > 0, false, now,
                             worker_stats, worker_recorded, local_bufs, local_cursors, snapshots,
+                            local_h2s, free_h2_slots, h2_pools,
                             cfg, balancer, mw_state, pa, spool, up_pool, cached_cfg_ver,
-                            edge_request, h2_decoder, http1_response, http1_relay, peer_scratch, ep_scratch);
+                            edge_request, h2_decoder, work_direct_grpc, http1_response, http1_relay, peer_scratch, ep_scratch);
                         if !keep {
-                            edge_local_free_conn(local_bufs, local_cursors, snapshots, conns[si]);
+                            edge_local_free_conn(local_bufs, local_cursors, snapshots, local_h2s, free_h2_slots, h2_pools, conns[si]);
                             conns[si] = EdgeLocalConn { .. };
                             free_slots.push(si);
                             active_count--;
                         } else {
                             edge_ep_sync_conn(ep, si, ep_origins, conns[si]);
+                            if conns[si].wake_at_ns > 0 && conns[si].wake_at_ns < cached_next_timer {
+                                cached_next_timer = conns[si].wake_at_ns;
+                            }
+                            if conns[si].deadline_ns > 0 && conns[si].deadline_ns < cached_next_timer {
+                                cached_next_timer = conns[si].deadline_ns;
+                            }
                         }
                     }
                 }
+                cached_next_timer = 0;
             }
             continue;
         }
@@ -3977,12 +4176,13 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
                 dial_cancel_requested(conns[idx].cancel) ||
                 (conns[idx].wait_for == HTTP1_WATCH_DISCONNECT && (sock_ready || sweep_disconnects) && !conns[idx].is_tcp && socket_peer_closed(conns[idx].client_fd)));
             if expired || sock_ready || wake_ready {
-                let keep = edge_local_step_conn(init, ep, ep_origins, conns[idx], expired, active_count > 1 || channel::len(init.inbox.jobs) > 0, sock_ready,
+                let keep = edge_local_step_conn(init, ep, ep_origins, conns[idx], expired, active_count > 1 || channel::len(init.inbox.jobs) > 0, sock_ready, now,
                     worker_stats, worker_recorded, local_bufs, local_cursors, snapshots,
+                    local_h2s, free_h2_slots, h2_pools,
                     cfg, balancer, mw_state, pa, spool, up_pool, cached_cfg_ver,
-                    edge_request, h2_decoder, http1_response, http1_relay, peer_scratch, ep_scratch);
+                    edge_request, h2_decoder, work_direct_grpc, http1_response, http1_relay, peer_scratch, ep_scratch);
                 if !keep {
-                    edge_local_free_conn(local_bufs, local_cursors, snapshots, conns[idx]);
+                    edge_local_free_conn(local_bufs, local_cursors, snapshots, local_h2s, free_h2_slots, h2_pools, conns[idx]);
                     conns[idx] = EdgeLocalConn { .. };
                     free_slots.push(idx);
                     active_count--;
@@ -3993,11 +4193,12 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
 
     for rem in conns.len {
         if !conns[rem].active { continue; }
-        let _ = edge_local_step_conn(init, ep, ep_origins, conns[rem], true, true, false,
+        let _ = edge_local_step_conn(init, ep, ep_origins, conns[rem], true, true, false, 0,
             worker_stats, worker_recorded, local_bufs, local_cursors, snapshots,
+            local_h2s, free_h2_slots, h2_pools,
             cfg, balancer, mw_state, pa, spool, up_pool, cached_cfg_ver,
-            edge_request, h2_decoder, http1_response, http1_relay, peer_scratch, ep_scratch);
-        edge_local_free_conn(local_bufs, local_cursors, snapshots, conns[rem]);
+            edge_request, h2_decoder, work_direct_grpc, http1_response, http1_relay, peer_scratch, ep_scratch);
+        edge_local_free_conn(local_bufs, local_cursors, snapshots, local_h2s, free_h2_slots, h2_pools, conns[rem]);
     }
     edge_stats_publish_local(init.shared_stats, worker_stats, worker_recorded, cfg.metrics_enabled);
 }
@@ -4296,11 +4497,26 @@ fn run_gateway_server_full(
         let _ = acme_read_certificate(acme_plan.storage, acme_first_domain(acme_plan.domains), acme_cert);
     }
 
-    var live = GatewayListeners { .. };
+    let shared_stats = edge_stats_new();
+    if shared_stats == 0 {
+        write_stderr("kgateway: failed opening shared edge stats\n");
+        return 1;
+    }
+    defer edge_stats_free(shared_stats);
+    let shared_runtime_db = db_open_memory();
+    defer db_close(shared_runtime_db);
+    if shared_runtime_db == 0 || !static_cache_init_db(shared_runtime_db) ||
+        !middleware_init_policy_schema(shared_runtime_db) || !admission_init_budget_schema(shared_runtime_db) {
+        write_stderr("kgateway: failed opening shared in-memory gateway state\n");
+        return 1;
+    }
+
+    var live = GatewayListeners { shared_stats: shared_stats, shared_runtime_db: shared_runtime_db, .. };
     defer {
         for listener in live.listeners {
             close_gateway_listener(listener);
             if listener.tls != 0 { tls_ctx_free(listener.tls); }
+            if listener.quic_ctx != 0 { tls_ctx_free(listener.quic_ctx); }
         }
         for connection in live.connections { dial_cancel_free(connection.cancel); }
     }
@@ -4315,6 +4531,8 @@ fn run_gateway_server_full(
         let listener .= item.listener;
         if listener.is_udp {
             if ready_port_out == 0 { ready_port_out = udp_local_port(listener.fd); }
+        } else if listener.is_http3 {
+            if ready_port_out == 0 { ready_port_out = quic_listener_port(listener.quic_listener); }
         } else {
             ready_port_out = net::local_port(listener.fd);
             break;
@@ -4451,12 +4669,6 @@ fn run_gateway_server_full(
     }
 
     let n_workers = clamp(available_cpus(), 4, 16);
-    let shared_stats = edge_stats_new();
-    if shared_stats == 0 {
-        write_stderr("kgateway: failed opening shared edge stats\n");
-        return 1;
-    }
-    defer edge_stats_free(shared_stats);
     var wakeup_read: i64 = 0;
     var wakeup_write: i64 = 0;
     if !edge_wakeup_open(wakeup_read, wakeup_write) {
@@ -4465,7 +4677,7 @@ fn run_gateway_server_full(
     }
     defer net::close(wakeup_read);
     defer net::close(wakeup_write);
-    let upstream_cache = upstream_cache_new(max(n_workers * 16, 64) as! i32);
+    let upstream_cache = upstream_cache_new(max(n_workers * 128, 1024) as! i32);
     if upstream_cache == 0 {
         write_stderr("kgateway: failed opening upstream connection cache\n");
         return 1;
@@ -4473,14 +4685,7 @@ fn run_gateway_server_full(
     defer upstream_cache_free(upstream_cache);
     let http_workers = channel::open<H2HttpWorkerSlot>(max(n_workers * 16, 64));
     defer h2_close_http_workers(http_workers);
-    let shared_runtime_db = db_open_memory();
-    defer db_close(shared_runtime_db);
     let volatile_policy_db = if runtime_db_path.len == 0 { shared_runtime_db } else { 0 };
-    if shared_runtime_db == 0 || !static_cache_init_db(shared_runtime_db) ||
-        (volatile_policy_db != 0 && (!middleware_init_policy_schema(volatile_policy_db) || !admission_init_budget_schema(volatile_policy_db))) {
-        write_stderr("kgateway: failed opening shared in-memory gateway state\n");
-        return 1;
-    }
     mgmt_ms.volatile_policy_db = volatile_policy_db;
     pa.policy_writer = policy_open();
     if pa.policy_writer == 0 { return 1; }
@@ -4536,7 +4741,7 @@ fn run_gateway_server_full(
         var wreader: i64 = 0;
         var wwriter: i64 = 0;
         if !edge_wakeup_open(wreader, wwriter) { break; }
-        let winbox = EdgeWorkerInbox { jobs: channel::open_bytes(256), reader: wreader, writer: wwriter };
+        let winbox = EdgeWorkerInbox { jobs: channel::open_bytes(512), reader: wreader, writer: wwriter };
         let wid = thread_spawn_contained(edge_worker, EdgeWorkerInit {
             inbox: winbox,
             shared_stats: shared_stats,
@@ -4580,8 +4785,10 @@ fn run_gateway_server_full(
     var stats = GatewayRuntimeStats { started_at_us: now_unix_us(), .. };
     var rr_seq: i64 = 0;
     var cfg_ver: i64 = 1;
-    var published_ver: i64 = 1;
+    var published_ver: i64 = 0;
     var refresh_index: i64 = 0;
+    var worker_sent_ver: i64[>..] = [];
+    for _ in edge_inboxes.len { worker_sent_ver.push(0); }
     var last_cfg_sha256: u8[>..] = [];
     var rejected_cfg_sha256: u8[>..] = [];
     if cfg_path.len > 0 {
@@ -4806,6 +5013,7 @@ fn run_gateway_server_full(
         // Queue the committed route snapshot in order. Retry a saturated
         // worker on the next poll instead of blocking the accept loop.
         if published_ver != cfg_ver {
+            update_gateway_h3(live, cfg, cfg_ver, snap.acl_text, pa, runtime_db_path, spool.dir_path);
             published_ver = cfg_ver;
             refresh_index = 0;
         }
@@ -4825,11 +5033,13 @@ fn run_gateway_server_full(
                 }, ..
             };
             if !edge_worker_send(edge_inboxes[refresh_index], update) { break; }
+            worker_sent_ver[refresh_index] = cfg_ver;
             refresh_index++;
         }
         read_handles.clear();
         for listener in live.listeners {
-            read_handles.push(if listener.is_udp { 0 } else { listener.fd });
+            if !listener.is_udp && !listener.is_http3 && listener.fd > 0 { let _ = set_listener_nonblock(listener.fd); }
+            read_handles.push(if listener.is_udp || listener.is_http3 { 0 } else { listener.fd });
         }
         let mgmt_index = read_handles.len;
         read_handles.push(max(0, mgmt_listener));
@@ -4847,10 +5057,18 @@ fn run_gateway_server_full(
             listener_index++;
             if stop_requested() { break; }
             if read_ready[listener_index] == 0 { continue; }
-            let cfd = net::accept(listener.fd, 0);
-            if cfd > 0 {
-                let ename = listener.name;
-                let match_ei = find_entrypoint_index(cfg, ename);
+            let ename = listener.name;
+            let match_ei = find_entrypoint_index(cfg, ename);
+            let umask = edge_health_mask(balancer);
+            let tcp_svc_idx = if listener.is_tcp && match_ei >= 0 {
+                l4_entrypoint_service(cfg, cfg.entrypoints[match_ei], false)
+            } else { -1 };
+            var ename_bld: u8[>..] = [];
+            ename_bld.append(ename);
+            for _ in ACCEPT_BATCH_MAX {
+                if stop_requested() { break; }
+                let cfd = accept_nonblock(listener.fd);
+                if cfd <= 0 { break; }
                 if match_ei >= 0 && cfg.entrypoints[match_ei].allowed_ip_count > 0 {
                     var cpip: u8[>..] = [];
                     let _ = peer_ip(cfd, cpip);
@@ -4865,9 +5083,6 @@ fn run_gateway_server_full(
                     stats.rejected_requests += 1;
                     continue;
                 }
-                let umask = edge_health_mask(balancer);
-                var ename_bld: u8[>..] = [];
-                ename_bld.append(ename);
                 // Keep a separate descriptor so retiring a listener can interrupt
                 // its accepted sockets without touching a descriptor reused by the OS.
                 let cancel = dial_cancel_new();
@@ -4877,31 +5092,44 @@ fn run_gateway_server_full(
                     stats.rejected_requests++;
                     continue;
                 }
+                let w_idx = rr_seq % edge_inboxes.len;
+                let need_full_cfg = worker_sent_ver[w_idx] != cfg_ver;
                 let job = EdgeConnJob {
                     client_fd: cfd,
                     tls_ctx: listener.tls,
                     is_tcp: listener.is_tcp,
-                    tcp_svc_idx: if listener.is_tcp && match_ei >= 0 {
-                        l4_entrypoint_service(cfg, cfg.entrypoints[match_ei], false)
-                    } else { -1 },
+                    tcp_svc_idx: tcp_svc_idx,
                     rr_seed: rr_seq,
                     unhealthy_mask: umask,
                     listener_id: listener.id,
                     cancel: cancel,
                     ep_name: copy(ename_bld),
-                    config: EdgeJobConfig {
-                        cfg_version: cfg_ver,
-                        managed_snapshot_generation: cfg.managed_snapshot_generation,
-                        managed_snapshot_expiry: cfg.managed_snapshot_expiry,
-                        cfg_text: copy(snap.acl_text),
-                        signing_priv: copy(pa.signing_priv_pem),
-                        signing_kid: copy(pa.signing_kid),
-                        issuer: copy(pa.issuer),
-                        usage_dir: copy(spool.dir_path),
+                    config: if need_full_cfg {
+                        EdgeJobConfig {
+                            cfg_version: cfg_ver,
+                            managed_snapshot_generation: cfg.managed_snapshot_generation,
+                            managed_snapshot_expiry: cfg.managed_snapshot_expiry,
+                            cfg_text: copy(snap.acl_text),
+                            signing_priv: copy(pa.signing_priv_pem),
+                            signing_kid: copy(pa.signing_kid),
+                            issuer: copy(pa.issuer),
+                            usage_dir: copy(spool.dir_path),
+                        }
+                    } else {
+                        EdgeJobConfig {
+                            cfg_version: cfg_ver,
+                            managed_snapshot_generation: cfg.managed_snapshot_generation,
+                            managed_snapshot_expiry: cfg.managed_snapshot_expiry,
+                            cfg_text: [],
+                            signing_priv: [],
+                            signing_kid: [],
+                            issuer: [],
+                            usage_dir: [],
+                        }
                     },
                     revision_seq: rr_seq,
                 };
-                let target_inbox = edge_inboxes[rr_seq % edge_inboxes.len];
+                let target_inbox = edge_inboxes[w_idx];
                 rr_seq++;
                 if !edge_worker_send(target_inbox, job) {
                     dial_cancel_free(cancel);
@@ -4910,6 +5138,7 @@ fn run_gateway_server_full(
                     stats.rejected_requests += 1;
                     continue;
                 }
+                if need_full_cfg { worker_sent_ver[w_idx] = cfg_ver; }
                 live.connections.push(GatewayConnection { listener_id: listener.id, cancel: cancel });
                 listener.active++;
             }

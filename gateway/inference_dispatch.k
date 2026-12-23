@@ -492,7 +492,8 @@ fn managed_inference_admit(
             outgoing.h_names.append(req.h_names);
             outgoing.h_vals.append(req.h_vals);
             outgoing.body = arena_push(outgoing.buf, routed);
-            if http1_relay && !capture && http1_start_upstream(http1_relay, client, outgoing, attempt.service, path, headers, "",
+            if http1_relay && (!capture || http1_relay.h3_stream != 0) &&
+                http1_start_upstream(http1_relay, client, outgoing, attempt.service, path, headers, "",
                 H2HttpRouteOptions { relay_http_body: false, meter_tokens: true,
                     pinned_backend: attempt.backend, managed_inference: true, .. }, false) {
                 http1_save_inference_account(http1_relay, grant, reservation, started, key, admitted_pool,

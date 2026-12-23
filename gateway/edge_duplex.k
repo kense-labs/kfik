@@ -90,11 +90,11 @@ fn edge_drive_duplex(relay: Http1Relay&, client: Transport) -> i32 {
     let origin = relay.state.origin.transport;
     let up .= duplex.to_origin;
     let down .= duplex.to_client;
+    let now = clock_ns();
+    if now >= duplex.idle_deadline { return 1; }
+    if (up.write_deadline > 0 && now >= up.write_deadline) ||
+        (down.write_deadline > 0 && now >= down.write_deadline) { return -1; }
     for _ in 24 {
-        let now = clock_ns();
-        if now >= duplex.idle_deadline { return 1; }
-        if (up.write_deadline > 0 && now >= up.write_deadline) ||
-            (down.write_deadline > 0 && now >= down.write_deadline) { return -1; }
         let wrote_client = if relay.output.len > 0 && up.read_events != 2 {
             edge_duplex_write(client, down, relay.output, now)
         } else { 0 };
@@ -110,7 +110,16 @@ fn edge_drive_duplex(relay: Http1Relay&, client: Transport) -> i32 {
             edge_duplex_read(origin, down, relay.output, now)
         } else { 0 };
         if read_client < 0 || read_origin < 0 { return 1; }
-        if wrote_client + wrote_origin + read_client + read_origin > 0 {
+
+        let flush_origin = if read_client > 0 && relay.send.len > 0 && down.read_events != 2 {
+            edge_duplex_write(origin, up, relay.send, now)
+        } else { 0 };
+        let flush_client = if read_origin > 0 && relay.output.len > 0 && up.read_events != 2 {
+            edge_duplex_write(client, down, relay.output, now)
+        } else { 0 };
+        if flush_origin < 0 || flush_client < 0 { return -1; }
+
+        if wrote_client + wrote_origin + read_client + read_origin + flush_origin + flush_client > 0 {
             duplex.idle_deadline = now + EDGE_DUPLEX_IDLE_NS;
             continue;
         }
@@ -123,6 +132,6 @@ fn edge_drive_duplex(relay: Http1Relay&, client: Transport) -> i32 {
         return 0;
     }
     relay.state.client_events = HTTP1_WATCH_DISCONNECT;
-    relay.state.wake_at = clock_ns();
+    relay.state.wake_at = now;
     return 0;
 }

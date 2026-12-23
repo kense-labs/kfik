@@ -194,6 +194,12 @@ extern fn udp_recv(handle: i64, out_data: u8[>..]&) -> i64 = "kgw_udp_recv";
 extern fn udp_send(handle: i64, data: const u8[:]) -> i64 = "kgw_udp_send";
 extern fn udp_sendto(handle: i64, host: const u8[:], port: i32, data: const u8[:]) -> i64 = "kgw_udp_sendto";
 extern fn udp_close(handle: i64) = "kgw_udp_close";
+extern fn udp_batch_new() -> u64 = "kgw_udp_batch_new";
+extern fn udp_batch_free(handle: u64) = "kgw_udp_batch_free";
+extern fn udp_batch_recv(batch: u64, listener: i64) -> i32 = "kgw_udp_batch_recv";
+extern fn udp_batch_key(batch: u64, idx: i32, out_key: u8[>..]&) -> bool = "kgw_udp_batch_key";
+extern fn udp_batch_send(batch: u64, idx: i32, upstream: i64) -> i32 = "kgw_udp_batch_send";
+extern fn udp_relay_reply_batch(batch: u64, listener: i64, upstream: i64, key: const u8[:]) -> i32 = "kgw_udp_relay_reply_batch";
 
 fn last_error() -> u8[>..] {
     var out: u8[>..] = [];
@@ -227,7 +233,31 @@ extern fn counter_free(handle: u64) = "kgw_counter_free";
 extern fn counter_add(handle: u64, delta: i64) -> i64 = "kgw_counter_add";
 extern fn counter_get(handle: u64) -> i64 = "kgw_counter_get";
 extern fn raw_buf_slice(handle: u64, off: i64, len: i64, out: u8[>..]&) = "kgw_raw_buf_slice";
-extern fn tunnel_forward_batch(count: i32, src_fds: const i64[:], dst_fds: const i64[:], dirs: const u8[:],
+extern fn tunnel_forward_batch(count: i32, src_fds: const i64[:], dst_fds: const i64[:], dirs: const u8[:], reply_first: bool,
     buf_handle: u64, out_rc: u8[:], out_lens: i64[:]) = "kgw_tunnel_forward_batch";
 extern fn epoll_wait_fast(ep: i64, out_data: i64[:], out_events: u8[:], timeout_ms: i32, spin_iters: i32) -> i32 = "kgw_epoll_wait_fast";
 extern fn pin_tunnel_worker_pair(worker_idx: i32) = "kgw_pin_tunnel_worker_pair";
+extern fn set_listener_nonblock(handle: i64) -> bool = "kgw_set_listener_nonblock";
+extern fn accept_nonblock(listen_handle: i64) -> i64 = "kgw_accept_nonblock";
+
+// OpenSSL 3.5+ RFC 9000 QUIC server transport bindings (for pure-K HTTP/3)
+extern fn quic_supported() -> bool = "kgw_quic_supported";
+extern fn quic_server_ctx_new(cert_path: const u8[:], key_path: const u8[:], client_ca_path: const u8[:]) -> u64 = "kgw_quic_server_ctx_new";
+extern fn quic_server_ctx_from_pem(cert_pem: const u8[:], key_pem: const u8[:], client_ca_path: const u8[:]) -> u64 = "kgw_quic_server_ctx_from_pem";
+extern fn quic_server_ctx_add_sni(parent_ctx: u64, server_name: const u8[:], cert_path: const u8[:], key_path: const u8[:]) -> bool = "kgw_quic_server_ctx_add_sni";
+extern fn quic_listener_new(ctx: u64, host: const u8[:], port: i32) -> u64 = "kgw_quic_listener_new";
+extern fn quic_listener_port(listener: u64) -> i32 = "kgw_quic_listener_port";
+extern fn quic_listener_wait_fd(listener: u64, timeout_ms: i32&) -> i64 = "kgw_quic_listener_wait_fd";
+extern fn quic_listener_poll(listener: u64, timeout_ms: i32) -> i32 = "kgw_quic_listener_poll";
+extern fn quic_listener_accept(listener: u64) -> u64 = "kgw_quic_listener_accept";
+extern fn quic_listener_free(listener: u64) = "kgw_quic_listener_free";
+extern fn quic_conn_tick(conn: u64) -> i32 = "kgw_quic_conn_tick";
+extern fn quic_conn_accept_stream(conn: u64, out_is_uni: u8&, out_stream_id: u64&) -> u64 = "kgw_quic_conn_accept_stream";
+extern fn quic_conn_open_uni_stream(conn: u64) -> u64 = "kgw_quic_conn_open_uni_stream";
+extern fn quic_stream_read(stream: u64, out: u8[>..]&, max_bytes: i64) -> i64 = "kgw_quic_stream_read";
+extern fn quic_stream_write(stream: u64, data: const u8[:]) -> i64 = "kgw_quic_stream_write";
+extern fn quic_stream_conclude(stream: u64) -> bool = "kgw_quic_stream_conclude";
+extern fn quic_stream_cancelled(stream: u64) -> bool = "kgw_quic_stream_cancelled";
+extern fn quic_stream_reset(stream: u64, app_err: u64) -> bool = "kgw_quic_stream_reset";
+extern fn quic_stream_free(stream: u64) = "kgw_quic_stream_free";
+extern fn quic_conn_close(conn: u64, app_err: u64) = "kgw_quic_conn_close";

@@ -15,19 +15,22 @@ struct Http1Input {
 
 // Only a complete request reaches admission. Preserve incremental chunk
 // parsing, the interim reply, and any following pipelined bytes across turns.
-fn http1_read_edge_request(relay: Http1Relay&, client: Transport, raw: u8[>..]&, req: HttpMessage&, first: bool) -> i32 {
+fn http1_read_edge_request(relay: Http1Relay&, client: Transport, raw: u8[>..]&, req: HttpMessage&, first: bool,
+    worker_now: i64 = 0,
+) -> i32 {
     let input .= relay.state.input;
     let fd = (client.net_fd - 1) as! u64;
+    var now = if worker_now > 0 { worker_now } else { clock_ns() };
     if !input.active {
         if !client.nonblocking && client.tls_ssl != 0 && !net::raw_set_nonblock(fd, true) { return -1; }
         tls_resume_writes(client.tls_ssl);
         input.active = true;
         input.first = first;
-        input.deadline = clock_ns() + HTTP1_IDLE_TIMEOUT_NS;
+        input.deadline = now + HTTP1_IDLE_TIMEOUT_NS;
     }
     var parsed = false;
-    for _ in 24 {
-        let now = clock_ns();
+    for iter in 24 {
+        if iter > 0 && worker_now == 0 { now = clock_ns(); }
         if now >= input.deadline { return -1; }
         if relay.request.len == 0 {
             let offset = take_http_request_head(raw, req);
@@ -35,6 +38,26 @@ fn http1_read_edge_request(relay: Http1Relay&, client: Transport, raw: u8[>..]&,
             if offset > 0 {
                 if !validate_http_request_framing(req) { return -1; }
                 parsed = true;
+                let cl = if req.has_cl { req.content_length } else { 0 };
+                if !req.has_expect_100 && raw.len <= 1048576 && cl <= 1048576 &&
+                    http1_single_shot_complete(offset, raw.len, req.is_chunked, cl) {
+                    if cl > 0 { req.body = arena_push(req.buf, raw[offset..offset + cl]); }
+                    let consumed = offset + cl;
+                    if consumed == raw.len {
+                        raw.clear();
+                    } else {
+                        var rem: u8[>..] = [];
+                        rem.append(raw[consumed..]);
+                        raw.clear();
+                        raw.append(rem);
+                    }
+                    if !client.nonblocking && client.tls_ssl != 0 && !net::raw_set_nonblock(fd, false) { return -1; }
+                    input.active = false;
+                    relay.unread.clear();
+                    relay.state.client_events = HTTP1_WATCH_DISCONNECT;
+                    relay.state.wake_at = 0;
+                    return 1;
+                }
                 if http_request_expects_continue(req, raw.len - offset) {
                     relay.output.append("HTTP/1.1 100 Continue\r\n\r\n");
                     relay.state.write_deadline = now + HTTP1_RELAY_WRITE_TIMEOUT_NS;
@@ -80,7 +103,8 @@ fn http1_read_edge_request(relay: Http1Relay&, client: Transport, raw: u8[>..]&,
             return HTTP1_INPUT_PENDING;
         }
         if count <= 0 { return -1; }
-        input.deadline = clock_ns() + HTTP1_IDLE_TIMEOUT_NS;
+        if worker_now == 0 { now = clock_ns(); }
+        input.deadline = now + HTTP1_IDLE_TIMEOUT_NS;
     }
     relay.state.client_events = 1;
     relay.state.wake_at = clock_ns();

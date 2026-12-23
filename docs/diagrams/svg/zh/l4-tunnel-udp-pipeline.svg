@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="466" viewBox="0 0 1000 466" role="img" aria-labelledby="title description">
+  <title id="title">KFIK · L4 4-WORKER 均衡溢出、128 KiB SPLICE 与 UDP64 批转发</title>
+  <desc id="description">小流奇偶绑核保持 L1 热态，超 primary_cap=48 均衡溢出；大流自动升级零拷贝 Linux splice</desc>
+  <rect width="1000" height="466" rx="14" fill="#F8F6F0"/>
+  <g font-family="Menlo, SFMono-Regular, Consolas, -apple-system, PingFang SC, sans-serif">
+    <rect x="36" y="24" width="928" height="42" rx="8" fill="#141413" stroke="none"/>
+    <text x="54" y="51" fill="#FDFCF9" font-size="18.5" text-anchor="start" font-weight="700">KFIK · L4 4-WORKER 均衡溢出、128 KiB SPLICE 与 UDP64 批转发</text>
+    <text x="36" y="90" fill="#645F56" font-size="14" text-anchor="start">小流奇偶绑核保持 L1 热态，超 primary_cap=48 均衡溢出；大流自动升级零拷贝 Linux splice</text>
+    <g>
+      <rect x="36" y="118" width="220" height="126" rx="8" fill="#FDFCF9" stroke="#141413" stroke-width="1.2"/>
+      <text x="146.0" y="156.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">L4 入口与 SNI 识别</text>
+      <text x="146.0" y="177.0" fill="#645F56" font-size="12" text-anchor="middle">原始 TCP · WebSocket</text>
+      <text x="146.0" y="198.0" fill="#645F56" font-size="12" text-anchor="middle">HostSNI TLS 零解密透传</text>
+      <text x="146.0" y="219.0" fill="#645F56" font-size="12" text-anchor="middle">ClientHello 首包嗅探</text>
+    </g>
+    <path d="M256 181H294" fill="none" stroke="#141413" stroke-width="1.6" stroke-linecap="round"/>
+    <polyline points="287,177 294,181 287,185" fill="none" stroke="#141413" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <g>
+      <rect x="294" y="118" width="318" height="126" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.2"/>
+      <text x="453.0" y="156.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">4-Worker 均衡溢出调度</text>
+      <text x="453.0" y="177.0" fill="#645F56" font-size="12" text-anchor="middle">主核心 Worker 0/1：上限 48</text>
+      <text x="453.0" y="198.0" fill="#645F56" font-size="12" text-anchor="middle">溢出后自动分配 4 核最轻负载</text>
+      <text x="453.0" y="219.0" fill="#645F56" font-size="12" text-anchor="middle">回复优先批处理降低尾延迟</text>
+    </g>
+    <path d="M612 181H650" fill="none" stroke="#394DF2" stroke-width="1.6" stroke-linecap="round"/>
+    <polyline points="643,177 650,181 643,185" fill="none" stroke="#394DF2" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <g>
+      <rect x="650" y="118" width="314" height="126" rx="8" fill="#141413" stroke="#141413" stroke-width="1.2"/>
+      <text x="807.0" y="156.0" fill="#FDFCF9" font-size="14.5" text-anchor="middle" font-weight="700">自适应零拷贝中继</text>
+      <text x="807.0" y="177.0" fill="#D4CDC0" font-size="12" text-anchor="middle">小包：无阻塞快速直接转发</text>
+      <text x="807.0" y="198.0" fill="#D4CDC0" font-size="12" text-anchor="middle">大流：128 KiB Linux splice 管道</text>
+      <text x="807.0" y="219.0" fill="#D4CDC0" font-size="12" text-anchor="middle">tcp-large 26.5k ops/s (2.41×)</text>
+    </g>
+    <g>
+      <rect x="36" y="274" width="928" height="112" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.2"/>
+      <text x="500.0" y="315.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">UDP64 二进制键 NAT 批量转发（gateway/udp.k）</text>
+      <text x="500.0" y="336.0" fill="#645F56" font-size="12" text-anchor="middle">批量 recvmmsg(2) / sendmmsg(2) 系统调用 · 二进制五元组会话表 · 自动 TTL 过期回收</text>
+      <text x="500.0" y="357.0" fill="#645F56" font-size="12" text-anchor="middle">实测对比 Traefik 3.7.19：372,495 vs 183,222 ops/s（2.03×）· P99 446.3 vs 1,158.2 µs（-61.5%）</text>
+    </g>
+    <rect x="36" y="408" width="928" height="38" rx="8" fill="#394DF2" stroke="none"/>
+    <text x="500.0" y="432" fill="#FDFCF9" font-size="13.5" text-anchor="middle" font-weight="600">tcp64 432k (1.54×) · tcp256 416k (1.64×) · ws64 428k (2.04×, P99 -65.4%) · udp64 372k (2.03×)</text>
+  </g>
+</svg>

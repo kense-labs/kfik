@@ -139,6 +139,8 @@ fn box_set_backends(cfg: GatewayConfig&, pool: BalancerPool&, idx: i64, endpoint
         count++;
     }
     cfg.services[idx].server_count = count;
+    pool.all_single_backend = false;
+    pool.worker_dirty = true;
     cfg.services[idx].box_endpoints = arena_push(cfg.buf, endpoints);
     for i in count..previous_count {
         box_reset_backend(pool, idx, i);

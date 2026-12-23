@@ -81,6 +81,8 @@ fn usage_spool_record_tokens(
     prompt_tokens: i64,
     completion_tokens: i64,
 ) -> bool {
+    sp.recorded_count += 1;
+    if sp.spool_file.len == 0 { return true; }
     var ts: u8[>..] = [];
     format_rfc3339(now_unix_us(), ts);
     var line: u8[>..] = [];
@@ -106,8 +108,6 @@ fn usage_spool_record_tokens(
     write_json_string(line, urn);
     line.append("}\n");
 
-    sp.recorded_count += 1;
-    if sp.spool_file.len == 0 { return true; }
     var lk: i64 = -1;
     if sp.lock_file.len > 0 { lk = flock_open(sp.lock_file); }
     defer if lk >= 0 { flock_close(lk); };

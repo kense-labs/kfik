@@ -4,12 +4,12 @@ FROM ${ALPINE_BASE} AS klang-builder
 RUN apk add --no-cache build-base linux-headers cmake git pkgconf ca-certificates \
     openssl-dev openssl-libs-static sqlite-dev sqlite-static zlib-dev zlib-static \
     yaml-dev yaml-static
-ARG KLANG_REF=05ef8cc1640684cf011a793d7e840e8e8816d4f9
+ARG KLANG_REF=708db40924734aa23f8a1e3bc5883991fbb9a800
 RUN git init /opt/klang-src \
     && git -C /opt/klang-src fetch --depth 1 https://github.com/kense-labs/klang.git "$KLANG_REF" \
     && git -C /opt/klang-src checkout --detach FETCH_HEAD \
     && test "$(git -C /opt/klang-src rev-parse HEAD)" = "$KLANG_REF" \
-    && cmake -S /opt/klang-src -B /opt/klang-src/build -DCMAKE_BUILD_TYPE=Release -DK_VERSION=v0.8.3 \
+    && cmake -S /opt/klang-src -B /opt/klang-src/build -DCMAKE_BUILD_TYPE=Release -DK_VERSION=v0.9.1 \
     && cmake --build /opt/klang-src/build --parallel 4
 RUN mkdir -p /opt/static \
     && printf '%s\n' '#!/bin/sh' 'exec /usr/bin/gcc -static "$@"' > /opt/static/gcc \
@@ -19,7 +19,7 @@ ENV KGATEWAY_STATIC_LINK=1 K_CC=/opt/static/gcc
 FROM klang-builder AS app-builder
 WORKDIR /src
 COPY . .
-RUN /opt/klang-src/build/k build cmd/main.k -O3 -o /tmp/kfik \
+RUN /opt/klang-src/build/k build cmd/main.k -O3 --lto -o /tmp/kfik \
     && strip /tmp/kfik \
     && ! readelf -l /tmp/kfik | grep -q INTERP \
     && /tmp/kfik --version

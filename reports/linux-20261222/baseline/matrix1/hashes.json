@@ -1,0 +1,7 @@
+{
+  "/tmp/kfik-base": "8389fa0d1dd30c4d11a3e31d1b08dc8221a2f3e465bcb0b7c235b2bf2ed2189f",
+  "/tmp/http3_load": "946938d5dd196a98dcacc41aa68968bb607af7ae43178dd23c0146f15c9d4d7d",
+  "traefik": "6e7923cce0b8a969221063952159abfdd9d6fed09eac0726caf3ccf42c4b158c",
+  "bench_load": "ea6681c7c3a60b8e16b09b50b8bb56057fb5d00864b00677d48502efb5af1945",
+  "bench_upstream": "c58cdda5f214be5814f0f71a3dc69b9399f005d6ebc56dc98c5d91136f4a2802"
+}

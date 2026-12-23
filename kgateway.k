@@ -8,6 +8,7 @@ import net;
 import .native.native;
 import .domain.encoding;
 import .domain.primitives;
+import .domain.verified_kernel;
 import .domain.canonical_json;
 import .domain.events;
 
@@ -62,6 +63,7 @@ import .gateway.static;
 import .gateway.h2;
 import .gateway.h2_relay;
 import .gateway.h2_admission;
+import .gateway.h3;
 import .gateway.grpc;
 import .gateway.udp;
 import .gateway.resilience;

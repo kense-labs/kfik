@@ -1,0 +1,22 @@
+{
+  "layout": "balanced",
+  "sha256": "a6bec1afc51bbecb3a21a20ce81d8675c4f1c3582f14ffb982935a9b4799f498",
+  "results": [
+    "wouldBlock",
+    "forwarded",
+    "partial",
+    "eof",
+    "error",
+    "large"
+  ],
+  "durationBinsUsExclusive": [
+    16,
+    32,
+    64,
+    128,
+    256,
+    512,
+    1024,
+    null
+  ]
+}

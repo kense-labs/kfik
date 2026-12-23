@@ -1,0 +1,14 @@
+{
+  "requests": 1024,
+  "readinessProbes": 4,
+  "concurrent": 16,
+  "calls": {
+    "ppoll": 1114,
+    "recvmmsg": 4481,
+    "sendmmsg": 2249,
+    "sendto": 1029,
+    "recvfrom": 2133,
+    "getpid": 1140
+  },
+  "sha256": "52bb0a2a28924779429d4399693dac7b2bfc62cdc449fc3573708c027660b777"
+}

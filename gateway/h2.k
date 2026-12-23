@@ -32,7 +32,7 @@ let H2_FLAG_PADDED: u8 = 0x8;
 let H2_FLAG_PRIORITY: u8 = 0x20;
 
 let H2_DEFAULT_MAX_FRAME_SIZE: i64 = 16384;
-let H2_RELAY_INPUT_STEPS = 4;
+let H2_RELAY_INPUT_STEPS = 8;
 let H2_DEFAULT_WINDOW_SIZE: i64 = 65535;
 let H2_MAX_WINDOW_SIZE: i64 = 2147483647;
 let H2_MAX_REQUEST_BYTES: i64 = 64 * 1024 * 1024;
@@ -43,6 +43,7 @@ let H2_ERR_FLOW_CONTROL_ERROR: u32 = 0x3;
 let H2_ERR_STREAM_CLOSED: u32 = 0x5;
 let H2_ERR_FRAME_SIZE_ERROR: u32 = 0x6;
 let H2_ERR_COMPRESSION_ERROR: u32 = 0x9;
+let H2_ERR_ENHANCE_YOUR_CALM: u32 = 0xb;
 
 struct HpackHuffNode {
     left: i32 = -1,
@@ -475,6 +476,8 @@ root struct H2Connection {
     header_block: u8[>..] = [],
     header_stream: u64 = 0,
     header_end_stream: bool = false,
+    header_cont_count: i64 = 0,
+    rst_stream_count: i64 = 0,
     last_stream: u64 = 0,
     response_stream: u64 = 0,
     response_window: i64 = 0,
@@ -559,6 +562,437 @@ struct H2SessionState {
     relays: H2RelayStream[],
     balancer: ServiceBalancerState[],
     box_endpoints: H2ParkedBox[],
+}
+
+// Fixed-size worker-local H2 & Direct-gRPC session state stored in per-worker
+// slice pools to eliminate per-wakeup to_bytes/from_bytes serialization and
+// keep multiplexed direct_grpc origin connections alive under other_conns > 0.
+struct EdgeLocalDirectGrpc {
+    has_state: bool = false,
+    fd: i64 = 0,
+    revision: i64 = -1,
+    service: i64 = -1,
+    backend: i64 = -1,
+    backend_generation: i64 = 0,
+    host: u8[..255] = [],
+    port: i32 = 0,
+    dial: EdgeOriginDial = EdgeOriginDial { .. },
+    dial_revision: i64 = -1,
+    dial_service: i64 = -1,
+    dial_backend: i64 = -1,
+    dial_generation: i64 = 0,
+    dial_host: u8[..255] = [],
+    dial_port: i32 = 0,
+    received_settings: bool = false,
+    goaway_received: bool = false,
+    no_reuse: bool = false,
+    goaway_last_stream: u64 = 0,
+    next_stream_id: u64 = 1,
+    conn_send_window: i64 = H2_DEFAULT_WINDOW_SIZE,
+    peer_init_stream_window: i64 = H2_DEFAULT_WINDOW_SIZE,
+    peer_max_frame_size: i64 = H2_DEFAULT_MAX_FRAME_SIZE,
+    peer_max_concurrent_streams: i64 = 1,
+    recv_consumed: i64 = 0,
+    rx: Span = Span { .. },
+    tx: Span = Span { .. },
+    hblock_acc: Span = Span { .. },
+    hblock_sid: u64 = 0,
+    hblock_end_stream: bool = false,
+    streams: Span = Span { .. },
+    active_count: i64 = 0,
+    hpack_max_size: i64 = 4096,
+    hpack_max_allowed_size: i64 = 4096,
+    hpack_byte_size: i64 = 0,
+    hpack_arena: Span = Span { .. },
+    hpack_names: Span = Span { .. },
+    hpack_values: Span = Span { .. },
+}
+
+struct EdgeLocalH2 {
+    initialized: bool = false,
+    preface_pending: bool = true,
+    settings_pending: bool = true,
+    last_stream: u64 = 0,
+    conn_send_window: i64 = 65535,
+    peer_init_stream_window: i64 = 65535,
+    peer_max_frame_size: i64 = 16384,
+    header_stream: u64 = 0,
+    header_end_stream: bool = false,
+    hpack_max_size: i64 = 4096,
+    hpack_max_allowed_size: i64 = 4096,
+    hpack_byte_size: i64 = 0,
+    unread: Span = Span { .. },
+    header_block: Span = Span { .. },
+    hpack_arena: Span = Span { .. },
+    hpack_names: Span = Span { .. },
+    hpack_values: Span = Span { .. },
+    buffered_bytes: i64 = 0,
+    relay_retry_bytes: i64 = 0,
+    relay_count: i64 = 0,
+    admission_count: i64 = 0,
+    admission_probes: i64 = 0,
+    request_bytes: Span = Span { .. },
+    free_runs: Span = Span { .. },
+    free_tree: slice_pool_detail::tree = slice_pool_detail::tree { root: 0, height: 0, chain: 0 },
+    headers: Span = Span { .. },
+    free_headers: Span = Span { .. },
+    slots: Span = Span { .. },
+    relays: Span = Span { .. },
+    dg: EdgeLocalDirectGrpc = EdgeLocalDirectGrpc { .. },
+}
+
+root struct EdgeLocalH2Pools {
+    bytes: slice_pool<u8>&,
+    spans: slice_pool<Span>&,
+    slots: slice_pool<H2StreamSlot>&,
+    relays: slice_pool<H2RelayStream>&,
+    dg_streams: slice_pool<H2DirectGrpcStream>&,
+    headers: slice_pool<H2RequestHeader>&,
+    free_headers: slice_pool<i64>&,
+    runs: slice_pool<slice_pool_detail::node>&,
+}
+
+fn h2_pool_save_u8(pool: slice_pool<u8>&, data: const u8[:]) -> Span {
+    if data.len == 0 { return Span { .. }; }
+    let s = alloc_copy(pool, data);
+    return Span { off: pool.items.range_index(s), len: s.len };
+}
+
+fn h2_pool_free_u8(pool: slice_pool<u8>&, sp: Span&) {
+    if sp.len > 0 {
+        free_slice(pool, pool.items[sp.off..sp.off + sp.len]);
+        sp = Span { .. };
+    }
+}
+
+fn h2_pool_save_spans(pool: slice_pool<Span>&, data: const Span[:]) -> Span {
+    if data.len == 0 { return Span { .. }; }
+    let s = alloc_slice(pool, data.len);
+    copy_from(s, data);
+    return Span { off: pool.items.range_index(s), len: s.len };
+}
+
+fn h2_pool_free_spans(pool: slice_pool<Span>&, sp: Span&) {
+    if sp.len > 0 {
+        free_slice(pool, pool.items[sp.off..sp.off + sp.len]);
+        sp = Span { .. };
+    }
+}
+
+fn h2_local_free_storage(pools: EdgeLocalH2Pools&, local: EdgeLocalH2&) {
+    h2_pool_free_u8(pools.bytes, local.unread);
+    h2_pool_free_u8(pools.bytes, local.header_block);
+    h2_pool_free_u8(pools.bytes, local.hpack_arena);
+    h2_pool_free_spans(pools.spans, local.hpack_names);
+    h2_pool_free_spans(pools.spans, local.hpack_values);
+    h2_pool_free_u8(pools.bytes, local.request_bytes);
+    if local.free_runs.len > 0 {
+        free_slice(pools.runs, pools.runs.items[local.free_runs.off..local.free_runs.off + local.free_runs.len]);
+        local.free_runs = Span { .. };
+    }
+    if local.headers.len > 0 {
+        free_slice(pools.headers, pools.headers.items[local.headers.off..local.headers.off + local.headers.len]);
+        local.headers = Span { .. };
+    }
+    if local.free_headers.len > 0 {
+        free_slice(pools.free_headers, pools.free_headers.items[local.free_headers.off..local.free_headers.off + local.free_headers.len]);
+        local.free_headers = Span { .. };
+    }
+    if local.slots.len > 0 {
+        free_slice(pools.slots, pools.slots.items[local.slots.off..local.slots.off + local.slots.len]);
+        local.slots = Span { .. };
+    }
+    if local.relays.len > 0 {
+        free_slice(pools.relays, pools.relays.items[local.relays.off..local.relays.off + local.relays.len]);
+        local.relays = Span { .. };
+    }
+    h2_pool_free_u8(pools.bytes, local.dg.rx);
+    h2_pool_free_u8(pools.bytes, local.dg.tx);
+    h2_pool_free_u8(pools.bytes, local.dg.hblock_acc);
+    h2_pool_free_u8(pools.bytes, local.dg.hpack_arena);
+    h2_pool_free_spans(pools.spans, local.dg.hpack_names);
+    h2_pool_free_spans(pools.spans, local.dg.hpack_values);
+    if local.dg.streams.len > 0 {
+        free_slice(pools.dg_streams, pools.dg_streams.items[local.dg.streams.off..local.dg.streams.off + local.dg.streams.len]);
+        local.dg.streams = Span { .. };
+    }
+}
+
+fn h2_local_close_idle(pools: EdgeLocalH2Pools&, local: EdgeLocalH2&) {
+    if local.dg.dial.worker > 0 || local.dg.dial.cancel != 0 {
+        edge_cancel_origin_dial(local.dg.dial);
+    }
+    if local.dg.fd > 0 {
+        net::close(local.dg.fd);
+        local.dg.fd = 0;
+    }
+    h2_local_free_storage(pools, local);
+    local = EdgeLocalH2 { .. };
+}
+
+fn h2_local_save(conn: H2Connection&, dg: H2DirectGrpc&, settings_pending: bool,
+    pools: EdgeLocalH2Pools&, local: EdgeLocalH2&, park: H2Park&,
+) {
+    h2_local_free_storage(pools, local);
+    local.initialized = true;
+    local.preface_pending = conn.preface_pending;
+    local.settings_pending = settings_pending;
+    local.last_stream = conn.last_stream;
+    local.conn_send_window = conn.state.conn_send_window;
+    local.peer_init_stream_window = conn.state.peer_init_stream_window;
+    local.peer_max_frame_size = conn.state.peer_max_frame_size;
+    local.header_stream = conn.header_stream;
+    local.header_end_stream = conn.header_end_stream;
+    local.unread = h2_pool_save_u8(pools.bytes, conn.rx[conn.rx_offset..]);
+    if conn.header_stream != 0 {
+        local.header_block = h2_pool_save_u8(pools.bytes, conn.header_block);
+    }
+    let decoder .= conn.decoder;
+    local.hpack_max_size = decoder.max_size;
+    local.hpack_max_allowed_size = decoder.max_allowed_size;
+    local.hpack_byte_size = decoder.byte_size;
+    if decoder.head < decoder.n_spans.len {
+        if decoder.head == 0 {
+            local.hpack_arena = h2_pool_save_u8(pools.bytes, decoder.arena);
+            local.hpack_names = h2_pool_save_spans(pools.spans, decoder.n_spans);
+            local.hpack_values = h2_pool_save_spans(pools.spans, decoder.v_spans);
+        } else {
+            var h_arena: u8[>..] = [];
+            var h_names: Span[>..] = [];
+            var h_vals: Span[>..] = [];
+            for i in decoder.head..decoder.n_spans.len {
+                h_names.push(arena_push(h_arena, span_slice(decoder.arena, decoder.n_spans[i])));
+                h_vals.push(arena_push(h_arena, span_slice(decoder.arena, decoder.v_spans[i])));
+            }
+            local.hpack_arena = h2_pool_save_u8(pools.bytes, h_arena);
+            local.hpack_names = h2_pool_save_spans(pools.spans, h_names);
+            local.hpack_values = h2_pool_save_spans(pools.spans, h_vals);
+        }
+    }
+    let active = conn.relay_count > 0;
+    local.buffered_bytes = conn.state.buffered_bytes;
+    local.relay_retry_bytes = conn.state.relay_retry_bytes;
+    local.relay_count = conn.relay_count;
+    local.admission_count = conn.admission_count;
+    local.admission_probes = conn.admission_probes;
+    if active {
+        local.request_bytes = h2_pool_save_u8(pools.bytes, conn.state.request_bytes.items);
+        if conn.state.request_bytes.nodes.len > 0 {
+            let rs = alloc_slice(pools.runs, conn.state.request_bytes.nodes.len);
+            copy_from(rs, conn.state.request_bytes.nodes);
+            local.free_runs = Span { off: pools.runs.items.range_index(rs), len: rs.len };
+        }
+        local.free_tree = conn.state.request_bytes.tree;
+        if conn.state.request_headers.items.len > 0 {
+            let hs = alloc_slice(pools.headers, conn.state.request_headers.items.len);
+            copy_from(hs, conn.state.request_headers.items);
+            local.headers = Span { off: pools.headers.items.range_index(hs), len: hs.len };
+        }
+        if conn.state.request_headers.free_slots.len > 0 {
+            let fhs = alloc_slice(pools.free_headers, conn.state.request_headers.free_slots.len);
+            copy_from(fhs, conn.state.request_headers.free_slots);
+            local.free_headers = Span { off: pools.free_headers.items.range_index(fhs), len: fhs.len };
+        }
+        if conn.state.slots.len > 0 {
+            let ss = alloc_slice(pools.slots, conn.state.slots.len);
+            copy_from(ss, conn.state.slots);
+            local.slots = Span { off: pools.slots.items.range_index(ss), len: ss.len };
+        }
+        if conn.relay_streams.len > 0 {
+            let rls = alloc_slice(pools.relays, conn.relay_streams.len);
+            copy_from(rls, conn.relay_streams);
+            local.relays = Span { off: pools.relays.items.range_index(rls), len: rls.len };
+        }
+    }
+    let has_dg = dg.fd > 0 || dg.dial.worker > 0 || dg.active_count > 0;
+    local.dg = EdgeLocalDirectGrpc { .. };
+    if has_dg {
+        local.dg.has_state = true;
+        local.dg.fd = dg.fd;
+        local.dg.revision = dg.revision;
+        local.dg.service = dg.service;
+        local.dg.backend = dg.backend;
+        local.dg.backend_generation = dg.backend_generation;
+        if dg.host.len <= 255 { local.dg.host.append(dg.host); }
+        local.dg.port = dg.port;
+        local.dg.dial = dg.dial;
+        local.dg.dial_revision = dg.dial_revision;
+        local.dg.dial_service = dg.dial_service;
+        local.dg.dial_backend = dg.dial_backend;
+        local.dg.dial_generation = dg.dial_generation;
+        if dg.dial_host.len <= 255 { local.dg.dial_host.append(dg.dial_host); }
+        local.dg.dial_port = dg.dial_port;
+        local.dg.received_settings = dg.received_settings;
+        local.dg.goaway_received = dg.goaway_received;
+        local.dg.no_reuse = dg.no_reuse;
+        local.dg.goaway_last_stream = dg.goaway_last_stream;
+        local.dg.next_stream_id = dg.next_stream_id;
+        local.dg.conn_send_window = dg.conn_send_window;
+        local.dg.peer_init_stream_window = dg.peer_init_stream_window;
+        local.dg.peer_max_frame_size = dg.peer_max_frame_size;
+        local.dg.peer_max_concurrent_streams = dg.peer_max_concurrent_streams;
+        local.dg.recv_consumed = dg.recv_consumed;
+        if dg.rx_off < dg.rx.len { local.dg.rx = h2_pool_save_u8(pools.bytes, dg.rx[dg.rx_off..]); }
+        if dg.tx_off < dg.tx.len { local.dg.tx = h2_pool_save_u8(pools.bytes, dg.tx[dg.tx_off..]); }
+        if dg.hblock_sid != 0 { local.dg.hblock_acc = h2_pool_save_u8(pools.bytes, dg.hblock_acc); }
+        local.dg.hblock_sid = dg.hblock_sid;
+        local.dg.hblock_end_stream = dg.hblock_end_stream;
+        local.dg.active_count = dg.active_count;
+        if dg.streams.len > 0 && (dg.active_count > 0 || active) {
+            let dss = alloc_slice(pools.dg_streams, dg.streams.len);
+            copy_from(dss, dg.streams);
+            local.dg.streams = Span { off: pools.dg_streams.items.range_index(dss), len: dss.len };
+        }
+        let ddec .= dg.decoder;
+        local.dg.hpack_max_size = ddec.max_size;
+        local.dg.hpack_max_allowed_size = ddec.max_allowed_size;
+        local.dg.hpack_byte_size = ddec.byte_size;
+        if ddec.head < ddec.n_spans.len {
+            if ddec.head == 0 {
+                local.dg.hpack_arena = h2_pool_save_u8(pools.bytes, ddec.arena);
+                local.dg.hpack_names = h2_pool_save_spans(pools.spans, ddec.n_spans);
+                local.dg.hpack_values = h2_pool_save_spans(pools.spans, ddec.v_spans);
+            } else {
+                var da: u8[>..] = [];
+                var dn: Span[>..] = [];
+                var dv: Span[>..] = [];
+                for i in ddec.head..ddec.n_spans.len {
+                    dn.push(arena_push(da, span_slice(ddec.arena, ddec.n_spans[i])));
+                    dv.push(arena_push(da, span_slice(ddec.arena, ddec.v_spans[i])));
+                }
+                local.dg.hpack_arena = h2_pool_save_u8(pools.bytes, da);
+                local.dg.hpack_names = h2_pool_save_spans(pools.spans, dn);
+                local.dg.hpack_values = h2_pool_save_spans(pools.spans, dv);
+            }
+        }
+    }
+    park.image.clear();
+    park.wakeup = conn.wakeup;
+    park.active = active;
+    park.next_wake_ns = if active || has_dg { h2_relay_next_wake(conn, dg) } else { 0 };
+    park.direct_count = 0;
+    if dg.dial.worker > 0 && dg.dial.wakeup.reader > 0 && h2_direct_fd_can_register(park.direct_count, 16) {
+        park.direct_fds[park.direct_count] = dg.dial.wakeup.reader;
+        park.direct_events[park.direct_count] = 1;
+        park.direct_count++;
+    }
+    if dg.fd > 0 && h2_direct_fd_can_register(park.direct_count, 16) {
+        park.direct_fds[park.direct_count] = dg.fd;
+        park.direct_events[park.direct_count] = if dg.tx_off < dg.tx.len { 3 } else { 1 };
+        park.direct_count++;
+    }
+    if active {
+        for s in conn.relay_streams {
+            if s.id != 0 && !s.cancelled && s.direct.phase > 0 && !s.direct.result_done && s.direct.events != 0 &&
+                s.http_upstream.transport.net_fd > 0 && h2_direct_fd_can_register(park.direct_count, 16) {
+                park.direct_fds[park.direct_count] = s.http_upstream.transport.net_fd;
+                park.direct_events[park.direct_count] = s.direct.events;
+                park.direct_count++;
+            }
+        }
+    }
+}
+
+fn h2_local_restore(conn: H2Connection&, dg: H2DirectGrpc&, settings_pending: bool&,
+    pools: EdgeLocalH2Pools&, local: EdgeLocalH2&,
+) {
+    conn.preface_pending = local.preface_pending;
+    settings_pending = local.settings_pending;
+    conn.last_stream = local.last_stream;
+    conn.state.conn_send_window = local.conn_send_window;
+    conn.state.peer_init_stream_window = local.peer_init_stream_window;
+    conn.state.peer_max_frame_size = local.peer_max_frame_size;
+    conn.header_stream = local.header_stream;
+    conn.header_end_stream = local.header_end_stream;
+    if local.unread.len > 0 { conn.rx.append(span_slice(pools.bytes.items, local.unread)); }
+    if local.header_block.len > 0 { conn.header_block.append(span_slice(pools.bytes.items, local.header_block)); }
+    conn.decoder.max_size = local.hpack_max_size;
+    conn.decoder.max_allowed_size = local.hpack_max_allowed_size;
+    conn.decoder.byte_size = local.hpack_byte_size;
+    if local.hpack_arena.len > 0 { conn.decoder.arena.append(span_slice(pools.bytes.items, local.hpack_arena)); }
+    if local.hpack_names.len > 0 {
+        conn.decoder.n_spans.append(pools.spans.items[local.hpack_names.off..local.hpack_names.off + local.hpack_names.len]);
+    }
+    if local.hpack_values.len > 0 {
+        conn.decoder.v_spans.append(pools.spans.items[local.hpack_values.off..local.hpack_values.off + local.hpack_values.len]);
+    }
+    conn.state.buffered_bytes = local.buffered_bytes;
+    conn.state.relay_retry_bytes = local.relay_retry_bytes;
+    conn.relay_count = local.relay_count;
+    conn.admission_count = local.admission_count;
+    conn.admission_probes = local.admission_probes;
+    if local.relay_count > 0 {
+        if local.request_bytes.len > 0 {
+            conn.state.request_bytes.items.append(span_slice(pools.bytes.items, local.request_bytes));
+        }
+        if local.free_runs.len > 0 {
+            conn.state.request_bytes.nodes.append(pools.runs.items[local.free_runs.off..local.free_runs.off + local.free_runs.len]);
+        }
+        conn.state.request_bytes.tree = local.free_tree;
+        if local.headers.len > 0 {
+            conn.state.request_headers.items.append(pools.headers.items[local.headers.off..local.headers.off + local.headers.len]);
+        }
+        if local.free_headers.len > 0 {
+            conn.state.request_headers.free_slots.append(pools.free_headers.items[local.free_headers.off..local.free_headers.off + local.free_headers.len]);
+        }
+        if local.slots.len > 0 {
+            conn.state.slots.append(pools.slots.items[local.slots.off..local.slots.off + local.slots.len]);
+        }
+        if local.relays.len > 0 {
+            conn.relay_streams.append(pools.relays.items[local.relays.off..local.relays.off + local.relays.len]);
+        }
+    }
+    if local.dg.has_state {
+        dg.fd = local.dg.fd;
+        dg.revision = local.dg.revision;
+        dg.service = local.dg.service;
+        dg.backend = local.dg.backend;
+        dg.backend_generation = local.dg.backend_generation;
+        dg.host.append(local.dg.host);
+        dg.port = local.dg.port;
+        dg.dial = local.dg.dial;
+        dg.dial_revision = local.dg.dial_revision;
+        dg.dial_service = local.dg.dial_service;
+        dg.dial_backend = local.dg.dial_backend;
+        dg.dial_generation = local.dg.dial_generation;
+        dg.dial_host.append(local.dg.dial_host);
+        dg.dial_port = local.dg.dial_port;
+        dg.received_settings = local.dg.received_settings;
+        dg.goaway_received = local.dg.goaway_received;
+        dg.no_reuse = local.dg.no_reuse;
+        dg.goaway_last_stream = local.dg.goaway_last_stream;
+        dg.next_stream_id = local.dg.next_stream_id;
+        dg.conn_send_window = local.dg.conn_send_window;
+        dg.peer_init_stream_window = local.dg.peer_init_stream_window;
+        dg.peer_max_frame_size = local.dg.peer_max_frame_size;
+        dg.peer_max_concurrent_streams = local.dg.peer_max_concurrent_streams;
+        dg.recv_consumed = local.dg.recv_consumed;
+        if local.dg.rx.len > 0 { dg.rx.append(span_slice(pools.bytes.items, local.dg.rx)); }
+        if local.dg.tx.len > 0 { dg.tx.append(span_slice(pools.bytes.items, local.dg.tx)); }
+        if local.dg.hblock_acc.len > 0 { dg.hblock_acc.append(span_slice(pools.bytes.items, local.dg.hblock_acc)); }
+        dg.hblock_sid = local.dg.hblock_sid;
+        dg.hblock_end_stream = local.dg.hblock_end_stream;
+        dg.active_count = local.dg.active_count;
+        if local.dg.streams.len > 0 {
+            dg.streams.append(pools.dg_streams.items[local.dg.streams.off..local.dg.streams.off + local.dg.streams.len]);
+        }
+        hpack_init(dg.decoder);
+        dg.decoder.max_size = local.dg.hpack_max_size;
+        dg.decoder.max_allowed_size = local.dg.hpack_max_allowed_size;
+        dg.decoder.byte_size = local.dg.hpack_byte_size;
+        if local.dg.hpack_arena.len > 0 { dg.decoder.arena.append(span_slice(pools.bytes.items, local.dg.hpack_arena)); }
+        if local.dg.hpack_names.len > 0 {
+            dg.decoder.n_spans.append(pools.spans.items[local.dg.hpack_names.off..local.dg.hpack_names.off + local.dg.hpack_names.len]);
+        }
+        if local.dg.hpack_values.len > 0 {
+            dg.decoder.v_spans.append(pools.spans.items[local.dg.hpack_values.off..local.dg.hpack_values.off + local.dg.hpack_values.len]);
+        }
+        // Transfer ownership of dg.fd and dg.dial to the active H2DirectGrpc so
+        // h2_local_free_storage or double-close can never close live handles.
+        local.dg.fd = 0;
+        local.dg.dial = EdgeOriginDial { .. };
+    }
+    h2_local_free_storage(pools, local);
 }
 
 fn h2_save_session(conn: H2Connection&, settings_pending: bool, cfg: GatewayConfig&, balancer: BalancerPool&, park: H2Park&) {
@@ -1048,7 +1482,7 @@ fn h2_parse_window_inc(payload: const u8[:]) -> i64 {
 }
 
 fn h2_apply_settings(conn: H2Connection&, payload: const u8[:]) -> u32 {
-    if payload.len % 6 != 0 { return H2_ERR_FRAME_SIZE_ERROR; }
+    if payload.len > 16777215 || !h2_settings_frame_len_valid(payload.len) { return H2_ERR_FRAME_SIZE_ERROR; }
     var p: i64 = 0;
     while p < payload.len {
         let id = ((payload[p] as i64) << 8) | payload[p + 1];
@@ -1250,8 +1684,15 @@ fn h2_accept_header_frame(
         conn.header_block.clear();
         conn.header_stream = stream_id;
         conn.header_end_stream = (flags & H2_FLAG_END_STREAM) != 0;
+        conn.header_cont_count = 0;
+    } else {
+        if !h2_continuation_flood_ok(conn.header_cont_count, 32) {
+            return h2_fail_connection(t, conn, H2_ERR_ENHANCE_YOUR_CALM);
+        }
+        conn.header_cont_count += 1;
     }
-    if conn.header_block.len + end - begin > 65536 {
+    let add_len = end - begin;
+    if add_len > 1048576 || conn.header_block.len > 1048576 || !h2_header_list_size_ok(conn.header_block.len, add_len, 65536) {
         return h2_fail_connection(t, conn, H2_ERR_COMPRESSION_ERROR);
     }
     conn.header_block.append(payload[begin..end]);
@@ -1374,6 +1815,10 @@ fn h2_process_frame(
     } else if kind == H2_FRAME_RST_STREAM {
         if stream_id == 0 { return h2_fail_connection(t, conn, H2_ERR_PROTOCOL_ERROR); }
         if payload.len != 4 { return h2_fail_connection(t, conn, H2_ERR_FRAME_SIZE_ERROR); }
+        if !h2_rst_stream_budget_ok(conn.rst_stream_count, 100) {
+            return h2_fail_connection(t, conn, H2_ERR_ENHANCE_YOUR_CALM);
+        }
+        conn.rst_stream_count += 1;
         if stream_id == conn.response_stream { conn.response_cancelled = true; }
         let grpc = h2_find_relay_stream(conn, stream_id);
         if grpc >= 0 { h2_cancel_relay_stream(conn.relay_streams[grpc]); }
@@ -1497,11 +1942,13 @@ fn h2_service_controls(t: Transport, conn: H2Connection&, deadline_ns: i64) -> b
         conn.closed = true;
         return false;
     }
-    let now = clock_ns();
-    let poll_until = if deadline_ns > 0 { min(deadline_ns, now + 1000000) } else { now + 1000000 };
-    while !conn.response_cancelled && !conn.closed && clock_ns() < poll_until && h2_input_ready(t, conn) {
-        let result = h2_receive(t, conn, poll_until, deadline_ns);
-        if result < 0 { break; }
+    if !conn.response_cancelled && !conn.closed && h2_input_ready(t, conn) {
+        let now = clock_ns();
+        let poll_until = if deadline_ns > 0 { min(deadline_ns, now + 1000000) } else { now + 1000000 };
+        while !conn.response_cancelled && !conn.closed && clock_ns() < poll_until && h2_input_ready(t, conn) {
+            let result = h2_receive(t, conn, poll_until, deadline_ns);
+            if result < 0 { break; }
+        }
     }
     return !conn.closed && !conn.response_cancelled;
 }
@@ -1589,6 +2036,32 @@ fn h2_send_response_fc(t: Transport, conn: H2Connection&, resp: HttpMessage&, ex
     let body = msg_str(resp, resp.body);
     hpack_encode_response(resp, extra_hdrs, hblock, !is_head && resp.status_code != 204 && resp.status_code != 304,
         if is_head || resp.status_code == 304 { resp.content_length } else { -1 });
+    if !h2_has_output_relay(t) && body.len > 0 && hblock.len <= 16777215 && body.len <= 16777215 &&
+        conn.state.peer_max_frame_size >= 16384 && conn.state.peer_max_frame_size <= 16777215 &&
+        conn.state.conn_send_window >= 0 && conn.state.conn_send_window <= 2147483647 &&
+        conn.response_window >= 0 && conn.response_window <= 2147483647 &&
+        h2_can_coalesce_response_frames(hblock.len, body.len, conn.state.peer_max_frame_size,
+            conn.state.conn_send_window, conn.response_window) {
+        if !h2_service_controls(t, conn, deadline) { return false; }
+        if deadline > 0 && clock_ns() >= deadline { return false; }
+        let cwin = conn.state.conn_send_window;
+        let swin = conn.response_window;
+        if conn.state.peer_max_frame_size >= 16384 && conn.state.peer_max_frame_size <= 16777215 &&
+            cwin >= 0 && cwin <= 2147483647 &&
+            swin >= 0 && swin <= 2147483647 &&
+            h2_can_coalesce_response_frames(hblock.len, body.len, conn.state.peer_max_frame_size, cwin, swin) {
+            var wire: u8[>..] = [];
+            h2_append_wire_frame(wire, H2_FRAME_HEADERS, H2_FLAG_END_HEADERS, conn.response_stream, hblock);
+            h2_append_wire_frame(wire, H2_FRAME_DATA, H2_FLAG_END_STREAM, conn.response_stream, body);
+            if !h2_write_wire(t, wire, deadline) {
+                conn.closed = true;
+                return false;
+            }
+            conn.state.conn_send_window = h2_window_consume(H2FlowWindow { avail: cwin }, body.len).avail;
+            conn.response_window = h2_window_consume(H2FlowWindow { avail: swin }, body.len).avail;
+            return true;
+        }
+    }
     if !h2_send_header_block_fc(t, conn, hblock, body.len == 0, deadline) { return false; }
     return body.len == 0 || h2_send_data_fc(t, conn, body, true, deadline) || conn.response_cancelled;
 }
@@ -1742,8 +2215,9 @@ fn serve_h2_connection_ep(
     var request = HttpMessage { .. };
     var response = HttpMessage { .. };
     var grpc_origin_decoder = HpackDynTable { .. };
+    var direct_grpc = H2DirectGrpc { decoder: grpc_origin_decoder, .. };
     return h2_serve_with_scratch(client, pre_read, send_initial_settings, cfg, balancer, mw_state, pa,
-        spool, stats, up_pool, ep_name, decoder, grpc_origin_decoder, request, response, upgraded_req, resume_from, park_state);
+        spool, stats, up_pool, ep_name, decoder, direct_grpc, request, response, upgraded_req, resume_from, park_state);
 }
 
 // A worker retains the immutable Huffman tree. h2_conn_init resets every
@@ -1752,7 +2226,7 @@ fn h2_serve_with_scratch(
     client: Transport, pre_read: const u8[:], send_initial_settings: bool, cfg: GatewayConfig&,
     balancer: BalancerPool&, mw_state: MiddlewareState&, pa: PlatformAdmission&,
     spool: UsageSpool&, stats: GatewayRuntimeStats&, up_pool: UpstreamPool&, ep_name: const u8[:],
-    decoder: HpackDynTable&, grpc_origin_decoder: HpackDynTable&, request: HttpMessage&, response: HttpMessage&,
+    decoder: HpackDynTable&, direct_grpc: H2DirectGrpc&, request: HttpMessage&, response: HttpMessage&,
     upgraded_req: HttpMessage? = null,
     resume_from: const u8[:] = "",
     park_state: H2Park? = null,
@@ -1761,6 +2235,8 @@ fn h2_serve_with_scratch(
     other_conns: bool = true,
     conn_cancel: u64 = 0,
     shared_stats: u64 = 0,
+    local_h2: EdgeLocalH2? = null,
+    local_pools: EdgeLocalH2Pools? = null,
 ) -> i32 {
     var t = client;
     var restore_h2_nonblock = false;
@@ -1774,19 +2250,44 @@ fn h2_serve_with_scratch(
         }
     }
     defer if restore_h2_nonblock { let _ = net::raw_set_nonblock((t.net_fd - 1) as! u64, false); };
+    let use_local = local_h2 != null && local_pools != null;
+    let resuming_local = local_h2 != null && local_pools != null && local_h2.initialized;
+    let has_resume = resume_from.len > 0;
     // Consecutive control, HEADERS and DATA frames must not wait on delayed ACKs.
-    if resume_from.len == 0 && t.net_fd > 0 {
+    if !has_resume && !resuming_local && t.net_fd > 0 {
         let _ = net::raw_set_nodelay((t.net_fd - 1) as! u64, true);
+    }
+    var ep_local: u8[..64] = [];
+    if ep_name.len <= 64 { ep_local.append(ep_name); }
+    var peer_local: u8[..64] = [];
+    if cached_peer_ip.len > 0 && cached_peer_ip.len <= 64 {
+        peer_local.append(cached_peer_ip);
+    } else if cached_peer_ip.len == 0 && t.net_fd > 0 {
+        var tmp_ip: u8[>..] = [];
+        if peer_ip(t.net_fd, tmp_ip) && tmp_ip.len <= 64 { peer_local.append(tmp_ip); }
     }
     var request_bytes = slice_pool<u8> { .. };
     var request_headers = slot_pool<H2RequestHeader> { .. };
     var state = H2ConnState { request_bytes: request_bytes, request_headers: request_headers, .. };
     h2_conn_init(state, decoder);
-    var direct_grpc = H2DirectGrpc { decoder: grpc_origin_decoder, .. };
-    direct_grpc.enabled = park_state != null && !other_conns && inbox_reader > 0;
     var conn = H2Connection { state: state, decoder: decoder, scheduler: park_state != null,
-        wakeup: if park_state { park_state.wakeup } else { H2Wakeup { .. } },
-        direct_grpc_enabled: direct_grpc.enabled, .. };
+        wakeup: if park_state { park_state.wakeup } else { H2Wakeup { .. } }, .. };
+    var settings_pending = send_initial_settings;
+    if !(local_h2 && local_pools && local_h2.initialized) {
+        if resume_from.len > 0 {
+            if !h2_restore_session(conn, resume_from, settings_pending, cfg, balancer) { return 0; }
+        } else {
+            conn.rx.append(pre_read);
+        }
+        h2_direct_grpc_reset_scratch(direct_grpc);
+    } else {
+        h2_direct_grpc_reset_scratch(direct_grpc);
+        h2_local_restore(conn, direct_grpc, settings_pending, local_pools, local_h2);
+    }
+    // With worker-local H2 state, direct_grpc stays alive and multiplexed across
+    // epoll wakeups even when other_conns == true.
+    direct_grpc.enabled = park_state != null && inbox_reader > 0 && (use_local || !other_conns);
+    conn.direct_grpc_enabled = direct_grpc.enabled;
     var suspended = false;
     defer if !suspended {
         h2_direct_grpc_close_streams(conn, direct_grpc, cfg, balancer, mw_state, spool, stats, up_pool);
@@ -1795,18 +2296,20 @@ fn h2_serve_with_scratch(
         if conn.wakeup.reader > 0 { net::close(conn.wakeup.reader); }
         if conn.wakeup.writer > 0 { net::close(conn.wakeup.writer); }
         if park_state { park_state.wakeup = H2Wakeup { .. }; }
+        if local_h2 && local_pools {
+            local_h2.initialized = false;
+            local_h2.dg = EdgeLocalDirectGrpc { .. };
+        }
     };
-    var settings_pending = send_initial_settings;
-    if resume_from.len > 0 {
-        if !h2_restore_session(conn, resume_from, settings_pending, cfg, balancer) { return 0; }
-    } else {
-        conn.rx.append(pre_read);
-    }
     if park_state && park_state.close_only { return 0; }
-    if !upgraded_req && conn.preface_pending && (resume_from.len == 0 || settings_pending) {
+    if !upgraded_req && conn.preface_pending && ((!has_resume && !resuming_local) || settings_pending) {
         let preface = h2_receive_preface(t, conn, 0, park_state != null);
         if park_state && (preface == -2 || preface == -3) {
-            h2_save_session(conn, settings_pending, cfg, balancer, park_state);
+            if local_h2 && local_pools {
+                h2_local_save(conn, direct_grpc, settings_pending, local_pools, local_h2, park_state);
+            } else {
+                h2_save_session(conn, settings_pending, cfg, balancer, park_state);
+            }
             suspended = true;
             return if preface == -3 { 2 } else { 1 };
         }
@@ -1827,10 +2330,6 @@ fn h2_serve_with_scratch(
         if !h2_dispatch_response_with_scratch(t, conn, upgraded_req, response, 1, window, cfg, balancer, mw_state, pa, spool, stats, up_pool) { return 0; }
     }
 
-    let stream_entrypoint = h2_owned_bytes(ep_name);
-    var conn_peer_ip: u8[>..] = [];
-    if cached_peer_ip.len > 0 { conn_peer_ip.append(cached_peer_ip); }
-    else if t.net_fd > 0 { let _ = peer_ip(t.net_fd, conn_peer_ip); }
     var input_steps = 0;
     var idle_deadline: i64 = 0;
     var direct_ready_mask: u64 = 0xffffffffffffffff;
@@ -1862,19 +2361,20 @@ fn h2_serve_with_scratch(
         }
         var ready: i64 = -1;
         var can_park = park_state != null && (conn.relay_count == 0 || conn.wakeup.reader > 0);
-        let available_slots = if h2_relay_has_capacity(conn) { conn.state.slots.len } else { 0 };
-        for slot in available_slots {
-            let pending = conn.state.slots[slot];
-            if !pending.active { continue; }
-            if conn.relay_count == 0 { can_park = false; }
-            if pending.headers_done && (pending.end_stream || !pending.wait_for_body) {
-                ready = slot;
-                break;
+        if h2_relay_has_capacity(conn) {
+            for slot in conn.state.slots.len {
+                let pending = conn.state.slots[slot]; // bce:elide
+                if !pending.active { continue; }
+                if conn.relay_count == 0 { can_park = false; }
+                if pending.headers_done && (pending.end_stream || !pending.wait_for_body) {
+                    ready = slot;
+                    break;
+                }
             }
         }
         if ready >= 0 {
             idle_deadline = 0;
-            if !h2_dispatch_stream_ep(t, conn, ready, cfg, balancer, mw_state, pa, spool, stats, up_pool, stream_entrypoint, request, response, conn_peer_ip) { break; }
+            if !h2_dispatch_stream_ep(t, conn, ready, cfg, balancer, mw_state, pa, spool, stats, up_pool, ep_local, request, response, peer_local) { break; }
             input_steps++;
         } else {
             let has_local_input = conn.rx.len > 0 || tls_has_pending(t.tls_ssl);
@@ -1889,7 +2389,7 @@ fn h2_serve_with_scratch(
                 else { h2_receive(t, conn, deadline, 0, can_park) };
             if received == -2 || received == -3 { client_read_ready = false; }
             if park_state && can_park && (received == -2 || received == -3) {
-                if input_steps > 0 {
+                if input_steps > 0 || (conn.relay_count > 0 && h2_relay_runnable(conn, direct_grpc)) {
                     input_steps = 0;
                     continue;
                 }
@@ -1914,6 +2414,7 @@ fn h2_serve_with_scratch(
                     }
                     poll_handles.clear();
                     poll_interests.clear();
+                    poll_ready.clear();
                     direct_slot_idx.clear();
                     poll_handles.push(t.net_fd);
                     poll_interests.push(if received == -3 { 2 } else { 1 });
@@ -1980,7 +2481,7 @@ fn h2_serve_with_scratch(
                         input_steps = 0;
                         continue;
                     }
-                    if direct_grpc.active_count > 0 {
+                    if !use_local && direct_grpc.active_count > 0 {
                         direct_grpc.enabled = false;
                         conn.direct_grpc_enabled = false;
                         direct_ready_mask = 0xffffffffffffffff;
@@ -1991,8 +2492,12 @@ fn h2_serve_with_scratch(
                         continue;
                     }
                 }
-                h2_direct_grpc_close(conn.state, direct_grpc);
-                h2_save_session(conn, false, cfg, balancer, park_state);
+                if local_h2 && local_pools {
+                    h2_local_save(conn, direct_grpc, false, local_pools, local_h2, park_state);
+                } else {
+                    h2_direct_grpc_close(conn.state, direct_grpc);
+                    h2_save_session(conn, false, cfg, balancer, park_state);
+                }
                 suspended = true;
                 return if received == -3 { 2 } else { 1 };
             }

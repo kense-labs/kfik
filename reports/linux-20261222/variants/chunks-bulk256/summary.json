@@ -1,0 +1,16 @@
+{
+  "binarySha256": "7ba909017df3505684db42a9e3dabfed389b7e9854536b64f4806e256209b63f",
+  "payloadSize": 262144,
+  "peers": 8,
+  "rounds": 128,
+  "expectedBytes": 536870912,
+  "largeReads": {
+    "262144": {
+      "reads": 2155,
+      "full": 1976,
+      "wouldBlock": 0,
+      "eof": 16,
+      "bytes": 536788992
+    }
+  }
+}

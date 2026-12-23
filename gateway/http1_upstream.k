@@ -106,13 +106,21 @@ fn http1_start_upstream(relay: Http1Relay&, client: Transport, req: HttpMessage&
     tls_resume_writes(client.tls_ssl);
     relay.state.active = true;
     relay.state.keep_alive = req.keep_alive;
-    var target: u8[>..] = [];
-    append_upstream_http1_target(req, path, target);
+    let target_sp = if path.len == 0 {
+        let raw_t = msg_str(req, req.target);
+        arena_push(relay.metadata, if raw_t.len > 0 { raw_t } else { "/" })
+    } else {
+        let t_off = relay.metadata.len;
+        append_upstream_http1_target(req, path, relay.metadata);
+        Span { off: t_off, len: relay.metadata.len - t_off }
+    };
     let method = msg_str(req, req.method);
-    let cookie, _ = msg_header(req, "Cookie");
+    let cookie = if req.cookie_hdr_idx >= 0 && req.cookie_hdr_idx < req.h_vals.len {
+        msg_str(req, req.h_vals[req.cookie_hdr_idx])
+    } else { "" };
     relay.state.http = Http1UpstreamRequest {
         phase: HTTP1_UPSTREAM_ROUTE, service: service, options: options, buffer_body: buffered,
-        method: arena_push(relay.metadata, method), target: arena_push(relay.metadata, target),
+        method: arena_push(relay.metadata, method), target: target_sp,
         cookie: arena_push(relay.metadata, cookie), affinity: arena_push(relay.metadata, affinity),
         head_only: bytes_eq(method, "HEAD"), websocket: req.is_websocket, platform_request: req.managed_platform_request,
         platform_mcp: http1_store_platform_mcp(relay.metadata, req.platform_mcp), ..
@@ -182,10 +190,16 @@ fn http1_release_origin(relay: Http1Relay&, cfg: GatewayConfig&, balancer: Balan
     success: bool, reuse: bool, cancelled: bool = false,
 ) {
     let origin = relay.state.origin;
-    if http_upstream_backend_current(cfg, balancer, origin) {
-        balancer.services[origin.service].backends[origin.backend] = relay.state.backend_state;
+    if relay.h3_retired {
+        upstream_close_raw(origin.transport, origin.tls_ctx);
+    } else {
+        // QUIC streams share one live balancer. Restoring a stream's snapshot
+        // would erase concurrent leases acquired after this one.
+        if relay.h3_stream == 0 && http_upstream_backend_current(cfg, balancer, origin) {
+            balancer.services[origin.service].backends[origin.backend] = relay.state.backend_state;
+        }
+        finish_http_upstream(cfg, balancer, pool, origin, success, reuse, cancelled);
     }
-    finish_http_upstream(cfg, balancer, pool, origin, success, reuse, cancelled);
     relay.state.origin = HttpUpstreamLease { .. };
     relay.state.reused = false;
 }
@@ -196,14 +210,13 @@ fn http1_cancel_upstream(relay: Http1Relay&, cfg: GatewayConfig&, balancer: Bala
 }
 
 fn http1_prepare_backend(relay: Http1Relay&, cfg: GatewayConfig&, balancer: BalancerPool&, pool: UpstreamPool&,
-    backend: i64, reuse: bool,
+    backend: i64, reuse: bool, cached_now: i64 = 0,
 ) -> bool {
     let http .= relay.state.http;
     let service = http.service;
-    let url = cfg_str(cfg, cfg.services[service].servers[backend].url);
-    let use_tls, host, port, base_path = parse_url_parts(url);
+    let use_tls, host, port, base_path, uhash = server_resolved_parts(cfg, service, backend);
     let runtime = balancer.services[service].backends[backend];
-    relay.state.origin = HttpUpstreamLease { service: service, backend: backend, url_hash: fnv1a_64(url),
+    relay.state.origin = HttpUpstreamLease { service: service, backend: backend, url_hash: uhash,
         generation: runtime.generation, .. };
     relay.state.backend_state = runtime;
     http.status = 502;
@@ -211,7 +224,7 @@ fn http1_prepare_backend(relay: Http1Relay&, cfg: GatewayConfig&, balancer: Bala
         http.failed_phase = HTTP_EXCHANGE_BAD_URL;
         return false;
     }
-    let now = clock_ns();
+    let now = if cached_now > 0 { cached_now } else { clock_ns() };
     let total = timeout_deadline_ns(now, cfg.services[service].stream_total_timeout_ms);
     http.timings = UpstreamResponseTimeouts {
         first_deadline_ns: min(total, timeout_deadline_ns(now, cfg.services[service].request_timeout_ms)),
@@ -241,7 +254,7 @@ fn http1_prepare_backend(relay: Http1Relay&, cfg: GatewayConfig&, balancer: Bala
 fn http1_backend_failed(relay: Http1Relay&, cfg: GatewayConfig&, balancer: BalancerPool&, pool: UpstreamPool&) {
     let http .= relay.state.http;
     let backend = relay.state.origin.backend;
-    let current = http_upstream_backend_current(cfg, balancer, relay.state.origin);
+    let current = !relay.h3_retired && http_upstream_backend_current(cfg, balancer, relay.state.origin);
     http1_release_origin(relay, cfg, balancer, pool, false, false);
     if current {
         if http.failed_phase == HTTP_EXCHANGE_BAD_URL { balancer.services[http.service].backends[backend].healthy = false; }
@@ -256,7 +269,7 @@ fn http1_origin_io_failed(relay: Http1Relay&, cfg: GatewayConfig&, balancer: Bal
     let http .= relay.state.http;
     http.status = status;
     http.failed_phase = phase;
-    if http.platform_request || http.options.managed_inference {
+    if relay.h3_retired || http.platform_request || http.options.managed_inference {
         http1_release_origin(relay, cfg, balancer, pool, false, false);
         http.attempts = 0;
         http.phase = HTTP1_UPSTREAM_BACKEND;
@@ -268,7 +281,7 @@ fn http1_origin_io_failed(relay: Http1Relay&, cfg: GatewayConfig&, balancer: Bal
         origin.transport = Transport { .. };
         origin.tls_ctx = 0;
         let backend = origin.backend;
-        balancer.services[http.service].backends[backend] = relay.state.backend_state;
+        if relay.h3_stream == 0 { balancer.services[http.service].backends[backend] = relay.state.backend_state; }
         if http1_prepare_backend(relay, cfg, balancer, pool, backend, false) { return; }
     }
     http1_backend_failed(relay, cfg, balancer, pool);
@@ -289,12 +302,16 @@ fn http1_queue_retry(relay: Http1Relay&) -> bool {
     return true;
 }
 
-fn http1_format_upstream_response(relay: Http1Relay&, resp: HttpMessage&) {
+fn http1_format_client_response(relay: Http1Relay&, resp: HttpMessage&, headers: const u8[:]) {
+    if relay.h3_stream != 0 {
+        h3_format_response(resp, headers, relay.state.http.head_only, relay.send, relay.output);
+    } else {
+        format_http_response(resp, headers, relay.state.keep_alive, relay.output);
+    }
+}
+
+fn http1_format_upstream_response(relay: Http1Relay&, resp: HttpMessage&, cached_now: i64 = 0) {
     let http .= relay.state.http;
-    var headers: u8[>..] = [];
-    headers.append(span_slice(relay.metadata, relay.state.account.extra_headers));
-    headers.append(span_slice(relay.metadata, http.sticky));
-    if http.fallback { headers.append(H2_HTTP_FALLBACK_HEADER); }
     let signing = http.signing;
     if signing.key.len == 32 {
         let account = relay.state.account.forwarding;
@@ -306,19 +323,28 @@ fn http1_format_upstream_response(relay: Http1Relay&, resp: HttpMessage&) {
     if http.options.meter_tokens {
         http.tokens_found = openai_extract_usage_tokens(msg_str(resp, resp.body), http.tokens_in, http.tokens_out);
     }
-    if http.options.compression > 0 {
-        let _ = compress_response_with_encoding(resp, http.options.compression, http.options.compression_min,
-            http.options.compression_level, headers);
-    }
+    let need_hdr_buf = http.sticky.len > 0 || http.fallback || http.options.compression > 0;
     http.buffered = true;
     http.phase = 0;
     relay.state.status = resp.status_code;
     relay.state.transmitted = msg_str(resp, resp.body).len;
     relay.state.finishing = true;
     relay.state.keep_alive = relay.state.keep_alive && resp.status_code != 101;
-    relay.state.write_deadline = clock_ns() + HTTP1_RELAY_WRITE_TIMEOUT_NS;
+    relay.state.write_deadline = (if cached_now > 0 { cached_now } else { clock_ns() }) + HTTP1_RELAY_WRITE_TIMEOUT_NS;
     relay.state.total_deadline = relay.state.write_deadline;
-    format_http_response(resp, headers, relay.state.keep_alive, relay.output);
+    if need_hdr_buf {
+        var headers: u8[>..] = [];
+        headers.append(span_slice(relay.metadata, relay.state.account.extra_headers));
+        headers.append(span_slice(relay.metadata, http.sticky));
+        if http.fallback { headers.append(H2_HTTP_FALLBACK_HEADER); }
+        if http.options.compression > 0 {
+            let _ = compress_response_with_encoding(resp, http.options.compression, http.options.compression_min,
+                http.options.compression_level, headers);
+        }
+        http1_format_client_response(relay, resp, headers);
+    } else {
+        http1_format_client_response(relay, resp, span_slice(relay.metadata, relay.state.account.extra_headers));
+    }
     relay.request.clear();
     relay.replay_request.clear();
     relay.send.clear();
@@ -326,12 +352,12 @@ fn http1_format_upstream_response(relay: Http1Relay&, resp: HttpMessage&) {
 }
 
 fn http1_complete_origin(relay: Http1Relay&, cfg: GatewayConfig&, balancer: BalancerPool&, pool: UpstreamPool&,
-    stats: GatewayRuntimeStats&, resp: HttpMessage&,
+    mw: MiddlewareState&, stats: GatewayRuntimeStats&, resp: HttpMessage&, cached_now: i64 = 0,
 ) -> bool {
     let http .= relay.state.http;
     http.status = resp.status_code;
     if http.websocket && resp.status_code == 101 {
-        http1_format_upstream_response(relay, resp);
+        http1_format_upstream_response(relay, resp, cached_now);
         relay.state.websocket.active = true;
         return true;
     }
@@ -339,12 +365,21 @@ fn http1_complete_origin(relay: Http1Relay&, cfg: GatewayConfig&, balancer: Bala
     let can_pool = !http.websocket && resp.status_code != 101 && stream_body_reusable(resp);
     http1_release_origin(relay, cfg, balancer, pool, true, can_pool);
     if http1_queue_retry(relay) { return false; }
-    http1_format_upstream_response(relay, resp);
+    // A fully buffered terminal response has finished using the inference
+    // worker. Release its slot before the client can observe completion.
+    // Retries keep the lease and live streams release it during settlement.
+    let account .= relay.state.account;
+    if account.forwarding.pool_acquired && account.pool_name.len > 0 {
+        inference_pool_release(mw, span_slice(relay.metadata, account.pool_name));
+        account.forwarding.pool_acquired = false;
+    }
+    http1_format_upstream_response(relay, resp, cached_now);
     return true;
 }
 
-fn http1_upstream_read(relay: Http1Relay&, deadline: i64) -> i64 {
-    if clock_ns() >= deadline { return -4; }
+fn http1_upstream_read(relay: Http1Relay&, deadline: i64, cached_now: i64 = 0) -> i64 {
+    let now = if cached_now > 0 { cached_now } else { clock_ns() };
+    if now >= deadline { return -4; }
     let origin = relay.state.origin.transport;
     let n = if origin.tls_ssl != 0 { tls_read(origin.tls_ssl, relay.wire, 8192) }
         else { net::read_some(origin.net_fd, relay.wire, 8192) };
@@ -358,14 +393,17 @@ fn http1_upstream_read(relay: Http1Relay&, deadline: i64) -> i64 {
 
 fn http1_stream_origin(relay: Http1Relay&, client: Transport, resp: HttpMessage&, offset: i64) -> bool {
     let http .= relay.state.http;
+    // Decode the first payload in the existing receive buffer, which also
+    // contains the parsed HTTP head. Compact only when more input is needed.
+    let extra = span_slice(relay.metadata, relay.state.account.extra_headers);
     var headers: u8[>..] = [];
-    headers.append(span_slice(relay.metadata, relay.state.account.extra_headers));
-    if http.fallback { headers.append(H2_HTTP_FALLBACK_HEADER); }
-    var initial: u8[>..] = [];
-    initial.append(relay.wire[offset..]);
-    relay.wire.clear();
-    let rc = http1_begin_relay(relay, relay.state.origin.transport, client, resp, headers, initial, http.options.managed_inference,
-        relay.state.keep_alive && resp.status_code != 101, http.timings);
+    if http.fallback {
+        headers.append(extra);
+        headers.append(H2_HTTP_FALLBACK_HEADER);
+    }
+    let rc = http1_begin_relay(relay, relay.state.origin.transport, client, resp,
+        if http.fallback { headers } else { extra }, "", http.options.managed_inference,
+        relay.state.keep_alive && resp.status_code != 101, http.timings, offset);
     if rc < 0 { return false; }
     http.phase = 0;
     relay.request.clear();
@@ -413,12 +451,13 @@ fn http1_retry_inference_origin(relay: Http1Relay&, client: Transport, cfg: Gate
 
 fn http1_drive_upstream(relay: Http1Relay&, client: Transport, cfg: GatewayConfig&, balancer: BalancerPool&,
     mw: MiddlewareState&, pool: UpstreamPool&, stats: GatewayRuntimeStats&, closing: bool, resp: HttpMessage&,
+    worker_now: i64 = 0,
 ) -> i32 {
     let http .= relay.state.http;
     relay.state.client_events = HTTP1_WATCH_DISCONNECT;
     relay.state.origin_events = 0;
     let drain = stream_drain_deadline();
-    let current = clock_ns();
+    let current = if worker_now > 0 { worker_now } else { clock_ns() };
     if closing || relay.state.dial.cancelled || (drain > 0 && current >= drain) {
         relay.state.status = 502;
         return if edge_wait_origin_dial(relay, true) { 0 } else { -1 };
@@ -426,15 +465,21 @@ fn http1_drive_upstream(relay: Http1Relay&, client: Transport, cfg: GatewayConfi
 
     for _ in 24 {
         if http.phase == HTTP1_UPSTREAM_ROUTE {
-            if clock_ns() < http.restart_at {
+            if relay.h3_retired { return -1; }
+            if http.restart_at > 0 && current < http.restart_at {
                 relay.state.wake_at = http.restart_at;
                 return 0;
             }
-            var sticky: u8[>..] = [];
-            http.preferred = forward_affinity_backend(cfg, balancer, http.service, span_slice(relay.metadata, http.cookie),
-                span_slice(relay.metadata, http.affinity), sticky);
+            if cfg.services[http.service].sticky_cookie.len > 0 || http.affinity.len > 0 {
+                var sticky: u8[>..] = [];
+                http.preferred = forward_affinity_backend(cfg, balancer, http.service, span_slice(relay.metadata, http.cookie),
+                    span_slice(relay.metadata, http.affinity), sticky);
+                http.client_sticky = arena_push(relay.metadata, sticky);
+            } else {
+                http.preferred = -1;
+                http.client_sticky = Span { .. };
+            }
             if http.options.pinned_backend >= 0 { http.preferred = http.options.pinned_backend; }
-            http.client_sticky = arena_push(relay.metadata, sticky);
             http.sticky = Span { .. };
             http.attempts = if http.options.pinned_backend >= 0 { 1 } else { clamp(cfg.services[http.service].server_count, 1, 3) };
             http.status = 503;
@@ -442,24 +487,24 @@ fn http1_drive_upstream(relay: Http1Relay&, client: Transport, cfg: GatewayConfi
             http.phase = HTTP1_UPSTREAM_BACKEND;
         }
         if http.phase == HTTP1_UPSTREAM_BACKEND {
-            let backend = if http.attempts > 0 {
+            let backend = if !relay.h3_retired && http.attempts > 0 {
                 forward_pick_backend(cfg, balancer, http.service, http.preferred, http.options.pinned_backend >= 0)
             } else { -1 };
             http.preferred = -1;
             if backend < 0 {
                 if http1_queue_retry(relay) { continue; }
-                if http.options.managed_inference && !http.received_head &&
+                if !relay.h3_retired && http.options.managed_inference && !http.received_head &&
                     (http.failed_phase == UPSTREAM_EXCHANGE_CONNECT || http.failed_phase == HTTP_EXCHANGE_WRITE || http.failed_phase == HTTP_EXCHANGE_READ) {
                     if http.status == 502 { http.status = 503; }
                     if http1_retry_inference_origin(relay, client, cfg, balancer, mw) { continue; }
                 }
                 msg_reset(resp);
                 set_json_msg(resp, http.status, forward_error_body(http.status, http.failed_phase));
-                http1_format_upstream_response(relay, resp);
+                http1_format_upstream_response(relay, resp, current);
                 return HTTP1_UPSTREAM_RESPONSE_READY;
             }
             http.attempts--;
-            if !http1_prepare_backend(relay, cfg, balancer, pool, backend, true) {
+            if !http1_prepare_backend(relay, cfg, balancer, pool, backend, true, current) {
                 http1_backend_failed(relay, cfg, balancer, pool);
                 continue;
             }
@@ -480,7 +525,7 @@ fn http1_drive_upstream(relay: Http1Relay&, client: Transport, cfg: GatewayConfi
         let first = if drain > 0 { min(drain, http.timings.first_deadline_ns) } else { http.timings.first_deadline_ns };
         var just_sent = false;
         if http.phase == HTTP1_UPSTREAM_WRITE {
-            if clock_ns() >= first {
+            if current >= first {
                 http1_origin_io_failed(relay, cfg, balancer, pool, 504, HTTP_EXCHANGE_WRITE);
                 continue;
             }
@@ -509,13 +554,13 @@ fn http1_drive_upstream(relay: Http1Relay&, client: Transport, cfg: GatewayConfi
                 return 0;
             }
             msg_reset(resp);
-            let offset = if clock_ns() >= first { -4 } else { take_http_response_head(relay.wire, resp) };
+            let offset = if current >= first { -4 } else { take_http_response_head(relay.wire, resp) };
             if offset < 0 {
                 http1_origin_io_failed(relay, cfg, balancer, pool, if offset == -4 { 504 } else { 502 }, HTTP_EXCHANGE_READ);
                 continue;
             }
             if offset == 0 {
-                let n = http1_upstream_read(relay, first);
+                let n = http1_upstream_read(relay, first, current);
                 if n > 0 { continue; }
                 if n == -2 || n == -3 { return 0; }
                 http1_origin_io_failed(relay, cfg, balancer, pool, if n == -4 { 504 } else { 502 }, HTTP_EXCHANGE_READ);
@@ -530,19 +575,21 @@ fn http1_drive_upstream(relay: Http1Relay&, client: Transport, cfg: GatewayConfi
             let origin = relay.state.origin;
             let no_body = http.head_only || resp.status_code == 204 || resp.status_code == 304;
             let initial = relay.wire.len - offset;
-            let sticky_name = cfg_str(cfg, cfg.services[http.service].sticky_cookie);
+            let sticky_name = if relay.h3_retired { "" } else { cfg_str(cfg, cfg.services[http.service].sticky_cookie) };
             if !no_body && resp.status_code != 101 && !http.buffer_body &&
                 (resp.is_sse || (http.options.relay_http_body && sticky_name.len == 0 && can_relay_http_body(resp, initial))) {
                 if http1_stream_origin(relay, client, resp, offset) { return HTTP1_UPSTREAM_RESPONSE_READY; }
                 http1_origin_io_failed(relay, cfg, balancer, pool, 504, HTTP_EXCHANGE_READ);
                 continue;
             }
-            var sticky: u8[>..] = [];
-            if http_upstream_backend_current(cfg, balancer, origin) {
+            if sticky_name.len > 0 && http_upstream_backend_current(cfg, balancer, origin) {
+                var sticky: u8[>..] = [];
                 forward_sticky_header(sticky_name, cfg_str(cfg, cfg.services[http.service].servers[origin.backend].url),
                     span_slice(relay.metadata, http.client_sticky), sticky);
+                http.sticky = arena_push(relay.metadata, sticky);
+            } else {
+                http.sticky = Span { .. };
             }
-            http.sticky = arena_push(relay.metadata, sticky);
             if no_body || resp.status_code == 101 || (!resp.is_chunked && resp.content_length >= 0 && initial >= resp.content_length) {
                 if no_body {
                     if initial > 0 { resp.keep_alive = false; }
@@ -552,7 +599,7 @@ fn http1_drive_upstream(relay: Http1Relay&, client: Transport, cfg: GatewayConfi
                     if initial > resp.content_length { resp.keep_alive = false; }
                     if resp.content_length > 0 { resp.body = arena_push(resp.buf, relay.wire[offset..offset + resp.content_length]); }
                 }
-                if http1_complete_origin(relay, cfg, balancer, pool, stats, resp) { return HTTP1_UPSTREAM_RESPONSE_READY; }
+                if http1_complete_origin(relay, cfg, balancer, pool, mw, stats, resp, current) { return HTTP1_UPSTREAM_RESPONSE_READY; }
                 continue;
             }
             http.origin_head = arena_push(relay.metadata, relay.wire[..offset]);
@@ -589,7 +636,7 @@ fn http1_drive_upstream(relay: Http1Relay&, client: Transport, cfg: GatewayConfi
                 }
                 if relay.state.body.offset != relay.wire.len || !stream_body_reusable(resp) { resp.keep_alive = false; }
                 resp.body = arena_push(resp.buf, relay.send);
-                if http1_complete_origin(relay, cfg, balancer, pool, stats, resp) { return HTTP1_UPSTREAM_RESPONSE_READY; }
+                if http1_complete_origin(relay, cfg, balancer, pool, mw, stats, resp) { return HTTP1_UPSTREAM_RESPONSE_READY; }
                 continue;
             }
             if step < 0 {

@@ -216,9 +216,27 @@ fn test_sse_streaming_tokens_and_kv_affinity_and_trace() {
     make_ent_req("GET", "/hello", "", "", "", treq);
     var ex_req: u8[>..] = [];
     var ex_resp: u8[>..] = [];
-    kgateway::prepare_trace_and_req_id(treq, ex_req, ex_resp);
+    assert(kgateway::prepare_trace_and_req_id(treq, ex_req, ex_resp));
     let tp_idx = kgateway::find_bytes(ex_resp, "traceparent: 00-");
     assert(tp_idx >= 0);
+    assert(kgateway::bytes_eq(ex_req, ex_resp));
+    assert(kgateway::is_valid_traceparent(ex_resp[13..68]));
+    let rid_start = kgateway::find_bytes(ex_resp, "x-request-id: ") + 14;
+    let generated = ex_resp[rid_start..ex_resp.len - 2];
+    assert(generated.len == 36 && generated[14] == '4');
+    assert(generated[19] == '8' || generated[19] == '9' || generated[19] == 'a' || generated[19] == 'b');
+    for i in generated.len {
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            assert(generated[i] == '-');
+        } else {
+            assert(kgateway::is_lower_hex(generated[i]));
+        }
+    }
+    assert(!kgateway::is_valid_traceparent("00-00000000000000000000000000000000-00f067aa0ba902b7-01"));
+    assert(!kgateway::is_valid_traceparent("00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01"));
+    assert(!kgateway::is_valid_traceparent("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-XX"));
+    assert(!kgateway::is_valid_traceparent("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-010"));
+    assert(!kgateway::trace_has_entropy([0, 0, 0]));
     assert(kgateway::find_bytes(ex_resp, "x-request-id: ") >= 0);
 }
 

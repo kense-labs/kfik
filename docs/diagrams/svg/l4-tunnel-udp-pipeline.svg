@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="466" viewBox="0 0 1000 466" role="img" aria-labelledby="title description">
+  <title id="title">KFIK · L4 4-WORKER BALANCED SPILL, 128 KiB SPLICE &amp; UDP64 BATCH</title>
+  <desc id="description">Parity pinning keeps L1 hot; spills past primary_cap=48 across 4 workers; bulk flows use 128 KiB splice</desc>
+  <rect width="1000" height="466" rx="14" fill="#F8F6F0"/>
+  <g font-family="Menlo, SFMono-Regular, Consolas, -apple-system, PingFang SC, sans-serif">
+    <rect x="36" y="24" width="928" height="42" rx="8" fill="#141413" stroke="none"/>
+    <text x="54" y="51" fill="#FDFCF9" font-size="18.5" text-anchor="start" font-weight="700">KFIK · L4 4-WORKER BALANCED SPILL, 128 KiB SPLICE &amp; UDP64 BATCH</text>
+    <text x="36" y="90" fill="#645F56" font-size="14" text-anchor="start">Parity pinning keeps L1 hot; spills past primary_cap=48 across 4 workers; bulk flows use 128 KiB splice</text>
+    <g>
+      <rect x="36" y="118" width="220" height="126" rx="8" fill="#FDFCF9" stroke="#141413" stroke-width="1.2"/>
+      <text x="146.0" y="156.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">L4 Ingress &amp; SNI</text>
+      <text x="146.0" y="177.0" fill="#645F56" font-size="12" text-anchor="middle">Raw TCP · WebSocket</text>
+      <text x="146.0" y="198.0" fill="#645F56" font-size="12" text-anchor="middle">HostSNI TLS Passthrough</text>
+      <text x="146.0" y="219.0" fill="#645F56" font-size="12" text-anchor="middle">(Zero-Decrypt Peek)</text>
+    </g>
+    <path d="M256 181H294" fill="none" stroke="#141413" stroke-width="1.6" stroke-linecap="round"/>
+    <polyline points="287,177 294,181 287,185" fill="none" stroke="#141413" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <g>
+      <rect x="294" y="118" width="318" height="126" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.2"/>
+      <text x="453.0" y="156.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">4-Worker Spill Dispatcher</text>
+      <text x="453.0" y="177.0" fill="#645F56" font-size="12" text-anchor="middle">Primary Workers 0 &amp; 1: cap = 48</text>
+      <text x="453.0" y="198.0" fill="#645F56" font-size="12" text-anchor="middle">Overflow -&gt; least-loaded of 0..3</text>
+      <text x="453.0" y="219.0" fill="#645F56" font-size="12" text-anchor="middle">Reply-first L1-hot event batch</text>
+    </g>
+    <path d="M612 181H650" fill="none" stroke="#394DF2" stroke-width="1.6" stroke-linecap="round"/>
+    <polyline points="643,177 650,181 643,185" fill="none" stroke="#394DF2" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <g>
+      <rect x="650" y="118" width="314" height="126" rx="8" fill="#141413" stroke="#141413" stroke-width="1.2"/>
+      <text x="807.0" y="156.0" fill="#FDFCF9" font-size="14.5" text-anchor="middle" font-weight="700">Adaptive Relay Engine</text>
+      <text x="807.0" y="177.0" fill="#D4CDC0" font-size="12" text-anchor="middle">Small frames: direct nonblocking rw</text>
+      <text x="807.0" y="198.0" fill="#D4CDC0" font-size="12" text-anchor="middle">Bulk TCP: 128 KiB Linux splice(2)</text>
+      <text x="807.0" y="219.0" fill="#D4CDC0" font-size="12" text-anchor="middle">tcp-large: 26.5k ops/s (2.41×)</text>
+    </g>
+    <g>
+      <rect x="36" y="274" width="928" height="112" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.2"/>
+      <text x="500.0" y="315.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">UDP64 Binary-Keyed NAT Relay (gateway/udp.k)</text>
+      <text x="500.0" y="336.0" fill="#645F56" font-size="12" text-anchor="middle">Batch recvmmsg(2) / sendmmsg(2) syscalls · Lock-free 5-tuple binary session table · TTL eviction</text>
+      <text x="500.0" y="357.0" fill="#645F56" font-size="12" text-anchor="middle">Measured vs Traefik 3.7.19: 372,495 vs 183,222 ops/s (2.03×) · P99 446.3 vs 1,158.2 µs (-61.5%)</text>
+    </g>
+    <rect x="36" y="408" width="928" height="38" rx="8" fill="#394DF2" stroke="none"/>
+    <text x="500.0" y="432" fill="#FDFCF9" font-size="13.5" text-anchor="middle" font-weight="600">tcp64 432k (1.54×) · tcp256 416k (1.64×) · ws64 428k (2.04×, P99 -65.4%) · udp64 372k (2.03×)</text>
+  </g>
+</svg>

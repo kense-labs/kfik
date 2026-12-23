@@ -179,7 +179,7 @@ fn ip_matches_rule(peer: const u8[:], rule: const u8[:]) -> bool {
     let net_ip, ok1 = parse_ipv4_u32(rule[..slash]);
     let peer_ip, ok2 = parse_ipv4_u32(peer);
     let prefix, ok3 = parse_i64_slice(rule[slash + 1..]);
-    if !ok1 || !ok2 || !ok3 || prefix < 0 || prefix > 32 { return false; }
+    if !ok1 || !ok2 || !ok3 || !ipv4_cidr_prefix_valid(prefix) { return false; }
     if prefix == 0 { return true; }
     let mask: u32 = if prefix == 32 { 0xFFFFFFFF } else { (0xFFFFFFFF << (32 - prefix)) as! u32 };
     return (peer_ip & mask) == (net_ip & mask);
@@ -229,13 +229,14 @@ fn rate_limit_allow(ms: MiddlewareState&, client_key: const u8[:], rpm: i64, now
     }
     for i in ms.windows.len {
         if ms.windows[i].key_hash == kh {
-            if ms.windows[i].window_sec != win {
-                ms.windows[i].window_sec = win;
-                ms.windows[i].count = 1;
-                return true;
-            }
-            if ms.windows[i].count >= rpm { return false; }
-            ms.windows[i].count++;
+            let next_cnt, allow = rl_fixed_window_admit(
+                clamp(ms.windows[i].count, 0, 1000000000),
+                clamp(rpm, 1, 1000000000),
+                ms.windows[i].window_sec == win,
+            );
+            if ms.windows[i].window_sec != win { ms.windows[i].window_sec = win; }
+            if !allow { return false; }
+            ms.windows[i].count = next_cnt;
             return true;
         }
     }

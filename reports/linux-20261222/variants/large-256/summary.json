@@ -1,0 +1,21 @@
+{
+  "tcp-large": {
+    "winning_rounds": [
+      0,
+      1,
+      2
+    ],
+    "medians": {
+      "before": {
+        "operations_per_second": 14014.348244265395,
+        "p50_latency_us": 451.331,
+        "p99_latency_us": 2351.573
+      },
+      "after": {
+        "operations_per_second": 14669.19690942666,
+        "p50_latency_us": 423.79,
+        "p99_latency_us": 1825.242
+      }
+    }
+  }
+}

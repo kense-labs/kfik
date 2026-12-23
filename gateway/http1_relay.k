@@ -10,6 +10,7 @@ const HTTP1_RELAY_WRITE_TIMEOUT_NS: i64 = 30000000000;
 
 struct Http1RelayAccounting {
     forwarding: EdgeForwarding,
+    pool_name: Span,
     method: Span,
     path: Span,
     client_ip: Span,
@@ -56,6 +57,9 @@ struct Http1RelayState {
 }
 
 root struct Http1Relay {
+    // Borrowed only while driving a stream on its owning QUIC worker.
+    h3_stream: u64 = 0,
+    h3_retired: bool = false,
     state: Http1RelayState,
     metadata: u8[>..] = [],
     wire: u8[>..] = [],
@@ -112,6 +116,8 @@ fn http1_restore_relay(relay: Http1Relay&, image: const u8[:]) -> bool {
 }
 
 fn http1_reset_relay(relay: Http1Relay&) {
+    relay.h3_stream = 0;
+    relay.h3_retired = false;
     let s .= relay.state;
     s.origin = HttpUpstreamLease { .. };
     if s.dial.worker != 0 || s.dial.cancel != 0 || s.dial.cancelled { s.dial = EdgeOriginDial { .. }; }
@@ -135,6 +141,7 @@ fn http1_reset_relay(relay: Http1Relay&) {
     s.eof = false;
     s.finishing = false;
     s.account.forwarding = EdgeForwarding { .. };
+    s.account.pool_name = Span { .. };
     s.account.method = Span { .. };
     s.account.path = Span { .. };
     s.account.client_ip = Span { .. };
@@ -165,11 +172,13 @@ fn http1_reset_relay(relay: Http1Relay&) {
 
 fn http1_begin_relay(relay: Http1Relay&, upstream: Transport, client: Transport,
     response: HttpMessage&, extra_headers: const u8[:], initial: const u8[:],
-    stop_at_done: bool, keep_alive: bool, timeouts: UpstreamResponseTimeouts,
+    stop_at_done: bool, keep_alive: bool, timeouts: UpstreamResponseTimeouts, body_offset: i64 = 0,
 ) -> i32 {
+    if body_offset < 0 || body_offset > relay.wire.len { return -1; }
     let now = clock_ns();
     let total = if timeouts.total_deadline_ns > 0 { timeouts.total_deadline_ns } else { 9223372036854775807 };
     if now >= total { return -4; }
+    if relay.h3_stream != 0 && !net::raw_set_nonblock((upstream.net_fd - 1) as! u64, true) { return -1; }
     if !client.nonblocking && !net::raw_set_nonblock((client.net_fd - 1) as! u64, true) { return -1; }
     tls_resume_writes(client.tls_ssl);
     relay.state.active = true;
@@ -184,10 +193,21 @@ fn http1_begin_relay(relay: Http1Relay&, upstream: Transport, client: Transport,
     relay.state.total_deadline = total;
     relay.state.idle_deadline = timeout_deadline_ns(now, relay.state.idle_ms);
     relay.state.write_deadline = now + HTTP1_RELAY_WRITE_TIMEOUT_NS;
-    relay.state.body = StreamBodyDecoder { remaining: if response.is_chunked { 0 } else { response.content_length },
-        chunked: response.is_chunked, .. };
+    relay.state.body = StreamBodyDecoder { offset: body_offset,
+        remaining: if response.is_chunked { 0 } else { response.content_length }, chunked: response.is_chunked, .. };
     relay.wire.append(initial);
-    format_stream_response_head(response, relay.output, extra_headers, keep_alive, relay.state.fixed_length);
+    if relay.h3_stream != 0 {
+        relay.send.clear();
+        h3_qpack_encode_response(response, extra_headers, relay.send, false,
+            if relay.state.fixed_length { response.content_length } else { -1 });
+        if !h3_append_frame(relay.output, H3_FRAME_HEADERS, relay.send) {
+            relay.state.active = false;
+            return -1;
+        }
+        relay.send.clear();
+    } else {
+        format_stream_response_head(response, relay.output, extra_headers, keep_alive, relay.state.fixed_length);
+    }
     return HTTP1_RELAY_PENDING;
 }
 
@@ -196,7 +216,8 @@ fn http1_flush_output(relay: Http1Relay&, client: Transport, deadline: i64, now_
     let now = if now_ns > 0 { now_ns } else { clock_ns() };
     if now >= until { return -1; }
     let remaining = relay.output[relay.state.write_offset..];
-    let sent = if client.tls_ssl != 0 { tls_write_some(client.tls_ssl, remaining) }
+    let sent = if relay.h3_stream != 0 { quic_stream_write(relay.h3_stream, remaining) }
+        else if client.tls_ssl != 0 { tls_write_some(client.tls_ssl, remaining) }
         else { net::write_some(client.net_fd, remaining) };
     if sent <= 0 {
         if sent == -1 || (sent == 0 && client.tls_ssl != 0) { return -1; }
@@ -224,7 +245,8 @@ fn http1_drive_relay(relay: Http1Relay&, client: Transport) -> i32 {
         let now = clock_ns();
         if now >= total { return -1; }
         var hit_cap = false;
-        if !relay.state.finishing {
+        // Never append to a QUIC write that is waiting for flow-control credit.
+        if !relay.state.finishing && (relay.h3_stream == 0 || relay.output.len == 0) {
             while relay.output.len < 65536 {
                 var data = Span { .. };
                 let early = relay.state.stop_at_done && managed_sse_done(relay.tail);
@@ -234,7 +256,7 @@ fn http1_drive_relay(relay: Http1Relay&, client: Transport) -> i32 {
                     relay.state.origin_reusable = relay.state.origin_reusable && relay.state.body.offset == relay.wire.len &&
                         (!early || (!relay.state.body.chunked && relay.state.body.remaining == 0));
                     relay.state.finishing = true;
-                    if !relay.state.fixed_length {
+                    if relay.h3_stream == 0 && !relay.state.fixed_length {
                         relay.output.append("0\r\n\r\n");
                         relay.state.write_deadline = now + HTTP1_RELAY_WRITE_TIMEOUT_NS;
                     }
@@ -243,7 +265,9 @@ fn http1_drive_relay(relay: Http1Relay&, client: Transport) -> i32 {
                 if step == STREAM_BODY_DATA {
                     let bytes = span_slice(relay.wire, data);
                     if relay.state.sse { sse_tail_push(relay.tail, bytes); }
-                    if relay.state.fixed_length { relay.output.append(bytes); }
+                    if relay.h3_stream != 0 {
+                        if !h3_append_frame(relay.output, H3_FRAME_DATA, bytes) { return -1; }
+                    } else if relay.state.fixed_length { relay.output.append(bytes); }
                     else { append_http1_chunk(relay.output, bytes); }
                     relay.state.payload_size += bytes.len;
                     relay.state.write_deadline = now + HTTP1_RELAY_WRITE_TIMEOUT_NS;
@@ -266,6 +290,7 @@ fn http1_drive_relay(relay: Http1Relay&, client: Transport) -> i32 {
                 relay.state.idle_deadline = timeout_deadline_ns(now, relay.state.idle_ms);
             }
             if relay.state.finishing { return 1; }
+            if relay.h3_stream != 0 { return 0; }
             if hit_cap { continue; }
         } else if relay.state.finishing {
             return 1;
@@ -288,12 +313,13 @@ fn http1_drive_relay(relay: Http1Relay&, client: Transport) -> i32 {
 }
 
 fn http1_save_forward_account(relay: Http1Relay&, request: HttpMessage&, forwarding: EdgeForwarding&,
-    headers: const u8[:], target: i64, concurrency_acquired: bool, pool_acquired: bool,
+    headers: const u8[:], target: i64, concurrency_acquired: bool, pool_acquired: bool, pool_name: const u8[:] = "",
 ) {
     var account = Http1RelayAccounting { forwarding: copy(forwarding), .. };
     account.forwarding.target = target;
     account.forwarding.concurrency_acquired = concurrency_acquired;
     account.forwarding.pool_acquired = pool_acquired;
+    if pool_acquired { account.pool_name = arena_push(relay.metadata, pool_name); }
     account.forwarding.tenant = arena_push(relay.metadata, msg_str(request, forwarding.tenant));
     account.forwarding.project = arena_push(relay.metadata, msg_str(request, forwarding.project));
     account.forwarding.environment = arena_push(relay.metadata, msg_str(request, forwarding.environment));
@@ -348,8 +374,18 @@ fn http1_finish_relay(relay: Http1Relay&, client: Transport, complete: bool, cfg
     return complete && relay.state.keep_alive && (client.nonblocking || net::raw_set_nonblock((client.net_fd - 1) as! u64, false));
 }
 
+// A QUIC connection can outlive multiple configuration generations. Offsets
+// in this snapshot refer to the stream's own metadata, never the live config.
+struct RelayLabels {
+    captured: bool = false,
+    service: Span,
+    route: Span,
+    circuit: Span,
+}
+
 fn http1_settle_relay(relay: Http1Relay&, client: Transport, complete: bool, cfg: GatewayConfig&,
-    mw: MiddlewareState&, spool: UsageSpool&, stats: GatewayRuntimeStats&,
+    mw: MiddlewareState&, spool: UsageSpool&, stats: GatewayRuntimeStats&, labels: RelayLabels = RelayLabels { .. },
+    quic_cancelled: bool = false,
 ) {
     let account = relay.state.account;
     let forwarding = account.forwarding;
@@ -383,7 +419,8 @@ fn http1_settle_relay(relay: Http1Relay&, client: Transport, complete: bool, cfg
             span_slice(bytes, inference.evidence), span_slice(bytes, inference.target_id), span_slice(bytes, inference.attempt_id),
             account.started, status,
             if distributed.active { result.terminal_status } else { status },
-            !complete && (if distributed.active { distributed.disconnected } else { socket_peer_closed(client.net_fd) }),
+            !complete && (if distributed.active { distributed.disconnected } else if labels.captured { quic_cancelled }
+                else { socket_peer_closed(client.net_fd) }),
             if distributed.active { result.usage_found } else { found },
             if distributed.active { result.prompt } else { prompt }, if distributed.active { result.completion } else { completion },
             if distributed.active { result.streamed && !complete } else { !complete }, inference.attempt_started);
@@ -394,7 +431,8 @@ fn http1_settle_relay(relay: Http1Relay&, client: Transport, complete: bool, cfg
         return;
     }
     if forwarding.circuit_breaker >= 0 {
-        let name = cfg_str(cfg, cfg.middlewares[forwarding.circuit_breaker].name);
+        let name = if labels.captured { span_slice(bytes, labels.circuit) }
+            else { cfg_str(cfg, cfg.middlewares[forwarding.circuit_breaker].name) };
         cb_record_outcome(mw, name, status < 500, forwarding.circuit_threshold,
             forwarding.circuit_recovery_ms, now_unix_us());
     }
@@ -412,10 +450,18 @@ fn http1_settle_relay(relay: Http1Relay&, client: Transport, complete: bool, cfg
         }
         settle_maas_tokens(mw, stats, span_slice(bytes, forwarding.tpm_key), forwarding.tpm_reserved, status, prompt, completion);
     }
-    record_relay_outcome(cfg, mw, spool, stats, forwarding.service, forwarding.route, forwarding.started,
+    let service_name = if labels.captured { span_slice(bytes, labels.service) }
+        else { cfg_str(cfg, cfg.services[forwarding.service].name) };
+    let route_name = if labels.captured { span_slice(bytes, labels.route) }
+        else { cfg_str(cfg, cfg.routers[forwarding.route].name) };
+    record_relay_outcome(cfg, mw, spool, stats, service_name, route_name, forwarding.started,
         forwarding.concurrency_acquired, status, sent, complete, span_slice(bytes, account.method),
         span_slice(bytes, account.path), span_slice(bytes, account.client_ip), span_slice(bytes, forwarding.tenant),
         span_slice(bytes, forwarding.project), span_slice(bytes, forwarding.environment), span_slice(bytes, forwarding.operation),
         span_slice(bytes, forwarding.resource), span_slice(bytes, account.extra_headers), prompt, completion);
-    if forwarding.pool_acquired { inference_pool_release(mw, cfg_str(cfg, cfg.services[forwarding.target].name)); }
+    if forwarding.pool_acquired {
+        let target = if account.pool_name.len > 0 { span_slice(bytes, account.pool_name) }
+            else { cfg_str(cfg, cfg.services[forwarding.target].name) };
+        inference_pool_release(mw, target);
+    }
 }

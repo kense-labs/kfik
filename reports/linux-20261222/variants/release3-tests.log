@@ -1,0 +1,12 @@
+k v0.9.1 (runtime 2cc3ef25422c)
+30ed68d14bf82bfe12dfc0043c270573640193c8a7185dbbff50a4d5be9aadc8  /tmp/kfik-release3
+PASS: enterprise-ga status verified (version=1.5.0, maturity=production-candidate, open_gates=['published-long-soak', 'independent-security-review', 'production-adoption'])
+Running http3_managed_e2e
+HTTP/3 OpenAI body TTFB 0.084s, first complete event in 0.084s before upstream completion
+PASS managed HTTP/3 SSE, cross-protocol grant, cancellation, terminal usage and 40 tokens
+Running tunnel_flow
+PASS 256 simultaneous tunnels, 1,016 sibling exchanges under bidirectional backpressure
+PASS 16 MiB backpressure and TCP half-close in both directions, active tunnel shutdown
+Running multi_conn_direct_grpc
+48-stream burst used 1 origin connections
+PASS: multi_conn_direct_grpc (16 concurrent conns x 20 calls + 48-stream single-conn burst = 368/368 OK)
