@@ -418,6 +418,147 @@ def generate_dark_svgs(out_dir):
             tree.write(os.path.join(dst_dir, os.path.basename(src_path)), encoding="utf-8", xml_declaration=True)
 
 
+_TBL_NUM_RE = re.compile(
+    r"^[~≈<>≤≥±+\-–—]?\s*(?:0x[0-9a-fA-F]+|v?\d[\d,_.]*(?:\s*[-–—/×x]\s*\d[\d,_.]*)?)"
+    r"(?:\s*(?:%|ms|µs|us|ns|s|min|h|d|B|KB|KiB|MB|MiB|GB|GiB|TB|bps|KB/s|MB/s|GB/s|ops/s|req/s|RPS|QPS|Hz|MHz|GHz|×|x|pt|px|rem|条|个|项|次|行|核|包|套|章|卷|层|级|年|天|小时|分钟|秒))?$"
+)
+_TBL_NEUTRAL_RE = re.compile(r"^[-–—/·•\s]*$|^(?:N/A|n/a|TBD|None|无)$")
+_TBL_RE = re.compile(r"(<div\s+class=\"table-wrap\">\s*)?<table\b([^>]*)>(.*?)</table>(\s*</div>)?", re.S)
+_TR_RE = re.compile(r"<tr\b([^>]*)>(.*?)</tr>", re.S)
+_CELL_RE = re.compile(r"<(t[hd])\b([^>]*)>(.*?)</\1>", re.S)
+
+
+def _tbl_visual_len(cell_html):
+    t = html.unescape(re.sub(r"<[^>]+>", "", cell_html))
+    t = re.sub(r"\s+", " ", t).strip()
+    n = 0.0
+    for ch in t:
+        n += 1.85 if (ord(ch) > 127 and ch not in "·•—–×±≤≥≈→←↔✓✗⚠✅❌") else 1.0
+    return n, t
+
+
+def _tbl_pct_val(vals, q):
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    return s[min(len(s) - 1, int(round((len(s) - 1) * q)))]
+
+
+def _add_cls_attr(attrs, cls_name):
+    if not cls_name:
+        return attrs
+    m = re.search(r'\bclass="([^"]*)"', attrs)
+    if m:
+        existing = m.group(1).split()
+        if cls_name in existing:
+            return attrs
+        return attrs[:m.start()] + f'class="{m.group(1)} {cls_name}"' + attrs[m.end():]
+    return f'{attrs} class="{cls_name}"'
+
+
+def optimize_tables_html(raw_html):
+    """Wrap doc tables in .table-wrap with content-aware <colgroup>, min-width, and semantic col classes."""
+    def repl(m):
+        pre_wrap, attrs, inner, post_wrap = m.group(1), m.group(2), m.group(3), m.group(4)
+        if 'class="' in attrs or "colspan" in inner or "rowspan" in inner or "<table" in inner:
+            return m.group(0)
+        rows_raw = _TR_RE.findall(inner)
+        grid = []
+        for _, r_inner in rows_raw:
+            cells = _CELL_RE.findall(r_inner)
+            if cells:
+                grid.append(cells)
+        if not grid:
+            return m.group(0)
+        ncols = max(len(r) for r in grid)
+        if ncols < 2:
+            return m.group(0)
+
+        cols = []
+        for ci in range(ncols):
+            hdr_w = 0.0
+            body_lens = []
+            num_hits = 0
+            non_neutral = 0
+            for ri, row in enumerate(grid):
+                if ci >= len(row):
+                    continue
+                tag, _, content = row[ci]
+                w, txt = _tbl_visual_len(content)
+                if ri == 0 and tag == "th":
+                    hdr_w = w
+                else:
+                    body_lens.append(w)
+                    if not _TBL_NEUTRAL_RE.match(txt):
+                        non_neutral += 1
+                        if _TBL_NUM_RE.match(txt):
+                            num_hits += 1
+            max_w = max(body_lens) if body_lens else 0.0
+            p75_w = _tbl_pct_val(body_lens, 0.75)
+            is_num = non_neutral >= 2 and (num_hits / non_neutral) >= 0.80 and hdr_w <= 22.0
+            hdr_px = min(180.0, hdr_w * 8.2 + 34.0)
+            if is_num:
+                cls = "col-num"
+                min_px = max(88.0, hdr_px, min(158.0, max_w * 7.6 + 34.0))
+                grow = 0.05
+            elif max_w <= 16.0 and hdr_w <= 16.0:
+                cls = "col-compact" if (max_w <= 14.0 and hdr_w <= 14.0) else ""
+                min_px = max(88.0, hdr_px, min(152.0, max_w * 7.6 + 34.0))
+                grow = 0.08 if cls else 0.16
+            elif p75_w <= 34.0:
+                cls = ""
+                rep = max(hdr_w, 0.75 * p75_w + 0.25 * max_w)
+                min_px = max(124.0, hdr_px, min(168.0, min(rep, 26.0) * 5.8 + 26.0))
+                grow = max(0.35, min(1.3, (rep / 24.0) ** 0.75))
+            else:
+                cls = ""
+                rep = max(hdr_w, 0.80 * p75_w + 0.20 * max_w)
+                min_px = max(172.0, hdr_px, min(220.0, 145.0 + min(rep, 120.0) * 0.50))
+                grow = max(1.5, min(6.0, 1.0 + ((max(rep, 25.0) - 24.0) ** 0.72) * 0.24))
+            cols.append((cls, min_px, grow))
+
+        sum_min = sum(c[1] for c in cols)
+        ref_w = max(800.0, sum_min)
+        surplus = max(0.0, ref_w - sum_min)
+        tot_grow = sum(c[2] for c in cols) or 1.0
+        widths_px = [c[1] + surplus * (c[2] / tot_grow) for c in cols]
+        tot_px = sum(widths_px)
+        pcts = [round(w / tot_px * 100.0, 1) for w in widths_px]
+        diff = round(100.0 - sum(pcts), 1)
+        idx_max = max(range(ncols), key=lambda i: pcts[i])
+        pcts[idx_max] = round(pcts[idx_max] + diff, 1)
+        tbl_min = round(min(sum_min, 1280.0))
+
+        colgroup = "<colgroup>" + "".join(
+            f'<col style="width:{pcts[i]}%"' + (f' class="{cols[i][0]}"' if cols[i][0] else "") + ">"
+            for i in range(ncols)
+        ) + "</colgroup>"
+
+        cleaned = re.sub(r"<colgroup\b[^>]*>.*?</colgroup>", "", inner, flags=re.S)
+        col_classes = [c[0] for c in cols]
+        if any(col_classes):
+            def row_repl(rm):
+                r_attrs, r_inner = rm.group(1), rm.group(2)
+                idx = [0]
+                def cell_repl(cm):
+                    ci = idx[0]
+                    idx[0] += 1
+                    tag, c_attrs, c_body = cm.group(1), cm.group(2), cm.group(3)
+                    cc = col_classes[ci] if ci < len(col_classes) else ""
+                    if cc:
+                        c_attrs = _add_cls_attr(c_attrs, cc)
+                    return f"<{tag}{c_attrs}>{c_body}</{tag}>"
+                return f"<tr{r_attrs}>{_CELL_RE.sub(cell_repl, r_inner)}</tr>"
+            cleaned = _TR_RE.sub(row_repl, cleaned)
+
+        new_table = f'<table{attrs} data-cols="{ncols}" style="--tbl-min-w:{tbl_min}px">{colgroup}{cleaned}</table>'
+        if pre_wrap and post_wrap:
+            return f"{pre_wrap}{new_table}{post_wrap}"
+        return f'<div class="table-wrap">{new_table}</div>'
+
+    return _TBL_RE.sub(repl, raw_html)
+
+
 def apply_kui_chrome(out_path, root, out_url, src_rel, groups, sym_index=None, is_source_page=False):
     raw = open(out_path, encoding="utf-8").read()
     is_home = out_url in ("index.html", "README.zh-CN.html")
@@ -499,6 +640,8 @@ def apply_kui_chrome(out_path, root, out_url, src_rel, groups, sym_index=None, i
     raw = raw.replace("<!--KUI_FOOTER-->", render_landing_footer(root, zh_mode, src_rel) if is_home else doc_footer)
     if sym_index is not None:
         raw = enhance_html_code_and_links(raw, root, out_url, zh_mode, sym_index, is_source_page=is_source_page)
+    if not is_source_page:
+        raw = optimize_tables_html(raw)
     with open(out_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(raw)
 

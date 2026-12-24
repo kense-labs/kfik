@@ -1917,20 +1917,67 @@ code span.va, code span.ot, code span.at { color: var(--doc-tag) !important; fon
 code span.pp { color: var(--doc-keyword) !important; }
 code span.er { color: var(--danger) !important; font-weight: 600; }
 
-/* ---------- KUI Tables ---------- */
+/* ---------- KUI Tables (Industry Best-Practice Layout) ---------- */
+.table-box {
+  margin: 1.25rem 0 1.65rem;
+}
+
+.table-scroll-hint {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0 0.35rem;
+  font-size: 0.74rem;
+  color: var(--muted);
+  user-select: none;
+}
+
+.table-scroll-hint[hidden] {
+  display: none;
+}
+
 .table-wrap {
-  margin: 1.15rem 0 1.5rem;
+  position: relative;
+  margin: 1.25rem 0 1.65rem;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.table-box > .table-wrap {
+  margin: 0;
+}
+
+.table-wrap.can-scroll-right {
+  box-shadow: inset -18px 0 18px -18px color-mix(in srgb, var(--ink) 22%, transparent);
+}
+
+.table-wrap.can-scroll-left {
+  box-shadow: inset 18px 0 18px -18px color-mix(in srgb, var(--ink) 22%, transparent);
+}
+
+.table-wrap.can-scroll-left.can-scroll-right {
+  box-shadow:
+    inset 18px 0 18px -18px color-mix(in srgb, var(--ink) 22%, transparent),
+    inset -18px 0 18px -18px color-mix(in srgb, var(--ink) 22%, transparent);
 }
 
 .doc-body table {
   border-collapse: collapse;
   width: 100%;
-  font-size: 0.84rem;
-  line-height: 1.5;
+  min-width: var(--tbl-min-w, 0px);
+  table-layout: auto;
+  margin: 0;
+  font-size: 0.855rem;
+  line-height: 1.62;
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-body table[data-cols] {
+  table-layout: fixed;
 }
 
 .doc-body thead {
@@ -1939,17 +1986,103 @@ code span.er { color: var(--danger) !important; font-weight: 600; }
 
 .doc-body th {
   text-align: left;
-  padding: 0.65rem 0.9rem;
-  font-size: 0.75rem;
-  font-weight: 550;
-  color: var(--muted);
+  vertical-align: bottom;
+  padding: 0.68rem 0.95rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.42;
+  color: var(--ink);
   border-bottom: 1px solid var(--border);
+  line-break: strict;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .doc-body td {
-  padding: 0.68rem 0.9rem;
+  padding: 0.72rem 0.95rem;
   border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
   vertical-align: top;
+  line-height: 1.64;
+  line-break: strict;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.doc-body tbody tr:first-child td {
+  border-top: 0;
+}
+
+.doc-body tbody tr:hover td {
+  background: color-mix(in srgb, var(--ink) 2.5%, transparent);
+}
+
+.doc-body tbody td:first-child {
+  color: var(--ink);
+}
+
+.doc-body th.col-num,
+.doc-body td.col-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.doc-body th.col-compact,
+.doc-body td.col-compact {
+  white-space: nowrap;
+}
+
+.doc-body td code,
+.doc-body th code {
+  font-size: 0.82em;
+  padding: 0.1em 0.36em;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  white-space: normal;
+}
+
+.doc-body td a {
+  text-underline-offset: 2px;
+}
+
+.doc-body table[data-cols="6"] th,
+.doc-body table[data-cols="6"] td,
+.doc-body table[data-cols="7"] th,
+.doc-body table[data-cols="7"] td,
+.doc-body table[data-cols="8"] th,
+.doc-body table[data-cols="8"] td,
+.doc-body table[data-cols="9"] th,
+.doc-body table[data-cols="9"] td,
+.doc-body table[data-cols="10"] th,
+.doc-body table[data-cols="10"] td {
+  padding: 0.6rem 0.78rem;
+  font-size: 0.815rem;
+}
+
+@media (max-width: 720px) {
+  .doc-body table {
+    font-size: 0.82rem;
+  }
+  .doc-body th,
+  .doc-body td {
+    padding: 0.58rem 0.75rem;
+  }
+}
+
+@media print {
+  .table-scroll-hint {
+    display: none !important;
+  }
+  .table-wrap {
+    overflow: visible;
+    box-shadow: none !important;
+  }
+  .doc-body table {
+    min-width: 0 !important;
+    table-layout: auto !important;
+  }
 }
 
 /* ---------- Callouts (Blockquote) ---------- */

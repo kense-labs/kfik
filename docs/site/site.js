@@ -2963,12 +2963,47 @@
   }
 
   function enhanceTables() {
+    var isZh = (document.documentElement.lang || "").toLowerCase().indexOf("zh") === 0;
+    var hintText = isZh ? "左右滚动查看完整表格 ↔" : "Scroll horizontally to view full table ↔";
     document.querySelectorAll(".doc-body table").forEach(function (tbl) {
-      if (tbl.parentElement && tbl.parentElement.classList.contains("table-wrap")) return;
-      var wrap = document.createElement("div");
-      wrap.className = "table-wrap";
-      tbl.parentNode.insertBefore(wrap, tbl);
-      wrap.appendChild(tbl);
+      var wrap = tbl.parentElement;
+      if (!wrap || !wrap.classList.contains("table-wrap")) {
+        wrap = document.createElement("div");
+        wrap.className = "table-wrap";
+        tbl.parentNode.insertBefore(wrap, tbl);
+        wrap.appendChild(tbl);
+      }
+      if (wrap.dataset.kTableEnhanced === "1") return;
+      wrap.dataset.kTableEnhanced = "1";
+      var box = wrap.parentElement;
+      if (!box || !box.classList.contains("table-box")) {
+        box = document.createElement("div");
+        box.className = "table-box";
+        wrap.parentNode.insertBefore(box, wrap);
+        box.appendChild(wrap);
+      }
+      var hint = document.createElement("div");
+      hint.className = "table-scroll-hint";
+      hint.setAttribute("aria-hidden", "true");
+      hint.textContent = hintText;
+      hint.hidden = true;
+      box.insertBefore(hint, wrap);
+      function syncScroll() {
+        var maxScroll = wrap.scrollWidth - wrap.clientWidth;
+        var scrollable = maxScroll > 2;
+        hint.hidden = !scrollable;
+        wrap.classList.toggle("can-scroll-left", scrollable && wrap.scrollLeft > 2);
+        wrap.classList.toggle("can-scroll-right", scrollable && wrap.scrollLeft < maxScroll - 2);
+      }
+      wrap.addEventListener("scroll", syncScroll, { passive: true });
+      if (typeof ResizeObserver === "function") {
+        var ro = new ResizeObserver(syncScroll);
+        ro.observe(wrap);
+        ro.observe(tbl);
+      } else {
+        window.addEventListener("resize", syncScroll, { passive: true });
+      }
+      syncScroll();
     });
   }
 
