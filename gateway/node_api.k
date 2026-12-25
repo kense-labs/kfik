@@ -565,6 +565,8 @@ fn handle_node_api_request_full(
             var id_cp: u8[>..] = [];
             var pp_cp: u8[>..] = [];
             var up_cp: u8[>..] = [];
+            var cup_cp: u8[>..] = [];
+            var cw_val: i64 = 0;
             var strip_p = true;
             {
                 var doc: json::Node[>..] = [];
@@ -576,6 +578,8 @@ fn handle_node_api_request_full(
                 let sid, iok = json::as_string(json::member(root, "id"));
                 let spp, pok = json::as_string(json::member(root, "path_prefix"));
                 let sup, uok = json::as_string(json::member(root, "upstream"));
+                let scup, cuok = json::as_string(json::member(root, "canary_upstream"));
+                let scw, cwok = json::as_i64(json::member(root, "canary_weight"));
                 let spv, sok = json::as_bool(json::member(root, "strip_prefix"));
                 if !iok || !pok || !uok {
                     return http_send_json(t, 422, "{\"error\":{\"code\":\"invalid_managed_service\",\"message\":\"missing id, path_prefix or upstream\"}}", req.keep_alive);
@@ -583,11 +587,13 @@ fn handle_node_api_request_full(
                 id_cp.append(sid);
                 pp_cp.append(spp);
                 up_cp.append(sup);
+                if cuok { cup_cp.append(scup); }
+                if cwok { cw_val = scw; }
                 if sok { strip_p = spv; }
             }
             var replayed = false;
             var uerr: u8[>..] = [];
-            if !managed_services_upsert(mstore, id_cp, pp_cp, up_cp, strip_p, replayed, uerr) {
+            if !managed_services_upsert_canary(mstore, id_cp, pp_cp, up_cp, cup_cp, cw_val, strip_p, replayed, uerr) {
                 var err_body: u8[>..] = [];
                 err_body.append("{\"error\":{\"code\":\"invalid_managed_service\",\"message\":");
                 write_json_string(err_body, uerr);

@@ -8,6 +8,8 @@ struct ManagedServiceBinding {
     id: Span = Span { .. },
     path_prefix: Span = Span { .. },
     upstream: Span = Span { .. },
+    canary_upstream: Span = Span { .. },
+    canary_weight: i64 = 0,
     strip_prefix: bool = true,
     active: bool = true,
 }
@@ -34,6 +36,12 @@ fn managed_services_save(store: ManagedServiceStore&) -> bool {
         write_json_string(raw, span_slice(store.buf, b.path_prefix));
         raw.append(",\"upstream\":");
         write_json_string(raw, span_slice(store.buf, b.upstream));
+        if b.canary_weight > 0 {
+            raw.append(",\"canary_upstream\":");
+            write_json_string(raw, span_slice(store.buf, b.canary_upstream));
+            raw.append(",\"canary_weight\":");
+            format(raw, b.canary_weight);
+        }
         raw.append(",\"strip_prefix\":");
         raw.append(if b.strip_prefix { "true" } else { "false" });
         raw.push('}');
@@ -65,12 +73,17 @@ fn managed_services_init(store: ManagedServiceStore&, state_path: const u8[:]) -
         let id, iok = json::as_string(json::member(ch, "id"));
         let pp, pok = json::as_string(json::member(ch, "path_prefix"));
         let up, uok = json::as_string(json::member(ch, "upstream"));
+        let cup, cuok = json::as_string(json::member(ch, "canary_upstream"));
+        let cw, cwok = json::as_i64(json::member(ch, "canary_weight"));
         let sp, sok = json::as_bool(json::member(ch, "strip_prefix"));
         if iok && pok && uok && id.len > 0 && pp.len > 0 && up.len > 0 {
+            let eff_cw = if cwok && cw >= 0 && cw <= 100 && cuok && cup.len > 0 { cw } else { 0 };
             store.items.push(ManagedServiceBinding {
                 id: arena_push(store.buf, id),
                 path_prefix: arena_push(store.buf, pp),
                 upstream: arena_push(store.buf, up),
+                canary_upstream: if eff_cw > 0 { arena_push(store.buf, cup) } else { Span { .. } },
+                canary_weight: eff_cw,
                 strip_prefix: if sok { sp } else { true },
                 active: true,
             });
@@ -80,11 +93,13 @@ fn managed_services_init(store: ManagedServiceStore&, state_path: const u8[:]) -
     return true;
 }
 
-fn managed_services_upsert(
+fn managed_services_upsert_canary(
     store: ManagedServiceStore&,
     id: const u8[:],
     path_prefix: const u8[:],
     upstream: const u8[:],
+    canary_upstream: const u8[:],
+    canary_weight: i64,
     strip_prefix: bool,
     out_replayed: bool&,
     out_err: u8[>..]&,
@@ -104,12 +119,26 @@ fn managed_services_upsert(
         out_err.append("invalid managed service upstream url");
         return false;
     }
+    if canary_weight < 0 || canary_weight > 100 {
+        out_err.append("invalid managed service canary_weight (expected 0..100)");
+        return false;
+    }
+    let eff_cup = if canary_weight > 0 { canary_upstream } else { "" };
+    if canary_weight > 0 {
+        let _, _, cport, _ = parse_url_parts(eff_cup);
+        if cport <= 0 {
+            out_err.append("invalid managed service canary_upstream url");
+            return false;
+        }
+    }
 
     for i in store.items.len {
         let b .= store.items[i];
         if b.active && bytes_eq(span_slice(store.buf, b.id), id) {
             if bytes_eq(span_slice(store.buf, b.path_prefix), path_prefix)
                 && bytes_eq(span_slice(store.buf, b.upstream), upstream)
+                && bytes_eq(span_slice(store.buf, b.canary_upstream), eff_cup)
+                && b.canary_weight == canary_weight
                 && b.strip_prefix == strip_prefix
             {
                 out_replayed = true;
@@ -117,6 +146,8 @@ fn managed_services_upsert(
             }
             b.path_prefix = arena_push(store.buf, path_prefix);
             b.upstream = arena_push(store.buf, upstream);
+            b.canary_upstream = if canary_weight > 0 { arena_push(store.buf, eff_cup) } else { Span { .. } };
+            b.canary_weight = canary_weight;
             b.strip_prefix = strip_prefix;
             return true;
         }
@@ -126,10 +157,24 @@ fn managed_services_upsert(
         id: arena_push(store.buf, id),
         path_prefix: arena_push(store.buf, path_prefix),
         upstream: arena_push(store.buf, upstream),
+        canary_upstream: if canary_weight > 0 { arena_push(store.buf, eff_cup) } else { Span { .. } },
+        canary_weight: canary_weight,
         strip_prefix: strip_prefix,
         active: true,
     });
     return true;
+}
+
+fn managed_services_upsert(
+    store: ManagedServiceStore&,
+    id: const u8[:],
+    path_prefix: const u8[:],
+    upstream: const u8[:],
+    strip_prefix: bool,
+    out_replayed: bool&,
+    out_err: u8[>..]&,
+) -> bool {
+    return managed_services_upsert_canary(store, id, path_prefix, upstream, "", 0, strip_prefix, out_replayed, out_err);
 }
 
 fn managed_services_delete(store: ManagedServiceStore&, id: const u8[:]) -> bool {
@@ -140,6 +185,17 @@ fn managed_services_delete(store: ManagedServiceStore&, id: const u8[:]) -> bool
         }
     }
     return false;
+}
+
+fn managed_gcd(a0: i64, b0: i64) -> i64 {
+    var a = if a0 < 0 { -a0 } else { a0 };
+    var b = if b0 < 0 { -b0 } else { b0 };
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    return if a > 0 { a } else { 1 };
 }
 
 fn managed_services_render_acl(
@@ -182,12 +238,34 @@ fn managed_services_render_acl(
         let id = span_slice(store.buf, b.id);
         let pp = span_slice(store.buf, b.path_prefix);
         let up = span_slice(store.buf, b.upstream);
+        let cup = span_slice(store.buf, b.canary_upstream);
 
         out_merged_acl.append("services \"managed-");
         out_merged_acl.append(id);
-        out_merged_acl.append("\" {\n  load_balancer {\n    servers = [{ url = ");
-        write_json_string(out_merged_acl, up);
-        out_merged_acl.append(" }]\n  }\n}\n");
+        out_merged_acl.append("\" {\n  load_balancer {\n");
+        if b.canary_weight <= 0 || cup.len == 0 {
+            out_merged_acl.append("    servers = [{ url = ");
+            write_json_string(out_merged_acl, up);
+            out_merged_acl.append(" }]\n");
+        } else if b.canary_weight >= 100 {
+            out_merged_acl.append("    servers = [{ url = ");
+            write_json_string(out_merged_acl, cup);
+            out_merged_acl.append(" }]\n");
+        } else {
+            let g = managed_gcd(100 - b.canary_weight, b.canary_weight);
+            let primary_weight = (100 - b.canary_weight) / g;
+            let canary_w = b.canary_weight / g;
+            out_merged_acl.append("    strategy = \"weighted\"\n    servers = [{ url = ");
+            write_json_string(out_merged_acl, up);
+            out_merged_acl.append(", weight = ");
+            format(out_merged_acl, primary_weight);
+            out_merged_acl.append(" }, { url = ");
+            write_json_string(out_merged_acl, cup);
+            out_merged_acl.append(", weight = ");
+            format(out_merged_acl, canary_w);
+            out_merged_acl.append(" }]\n");
+        }
+        out_merged_acl.append("  }\n}\n");
 
         if b.strip_prefix {
             out_merged_acl.append("middlewares \"managed-strip-");
@@ -229,6 +307,12 @@ fn managed_services_list_json(store: ManagedServiceStore&, out: u8[>..]&) {
         write_json_string(out, span_slice(store.buf, b.path_prefix));
         out.append(",\"upstream\":");
         write_json_string(out, span_slice(store.buf, b.upstream));
+        if b.canary_weight > 0 {
+            out.append(",\"canary_upstream\":");
+            write_json_string(out, span_slice(store.buf, b.canary_upstream));
+            out.append(",\"canary_weight\":");
+            format(out, b.canary_weight);
+        }
         out.append(",\"strip_prefix\":");
         out.append(if b.strip_prefix { "true" } else { "false" });
         out.push('}');
