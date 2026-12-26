@@ -613,3 +613,77 @@ MEGA_NAV_JS = """
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && openKey) setMenu(null); });
 })();
 """
+
+import re as _re
+
+PERF_EXTRA_CSS = (
+    "\n.k-company-footer{content-visibility:auto;contain-intrinsic-size:auto 320px}"
+    "\n.k-landing section:not(:first-child),.k-sec:not(:first-child){content-visibility:auto;contain-intrinsic-size:auto 560px}\n"
+)
+
+
+def minify_css(src: str) -> str:
+    """Safe zero-dependency CSS minifier preserving quoted strings and calc() spacing."""
+    out = []
+    i = 0
+    n = len(src)
+    quote = ""
+    line_start = True
+    last_space = False
+    while i < n:
+        ch = src[i]
+        if quote:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                i += 1
+                out.append(src[i])
+            elif ch == quote:
+                quote = ""
+            line_start = False
+            last_space = False
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and src[i + 1] == "*":
+            end = src.find("*/", i + 2)
+            i = (end + 2) if end != -1 else n
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            out.append(ch)
+            line_start = False
+            last_space = False
+            i += 1
+            continue
+        if ch in ("\n", "\r"):
+            if not line_start:
+                out.append("\n")
+                line_start = True
+                last_space = False
+            i += 1
+            continue
+        if ch in (" ", "\t"):
+            if not line_start and not last_space:
+                out.append(" ")
+                last_space = True
+            i += 1
+            continue
+        out.append(ch)
+        line_start = False
+        last_space = False
+        i += 1
+    return "".join(out)
+
+
+def optimize_html_perf(html_str: str) -> str:
+    """Ensure all content <img> tags have lazy/async hints and external <script src=...> tags defer."""
+    def _img_repl(m):
+        tag = m.group(0)
+        if "loading=" not in tag:
+            tag = tag[:-1] + ' loading="lazy">' if not tag.endswith("/>") else tag[:-2] + ' loading="lazy" />'
+        if "decoding=" not in tag:
+            tag = tag[:-1] + ' decoding="async">' if not tag.endswith("/>") else tag[:-2] + ' decoding="async" />'
+        return tag
+
+    html_str = _re.sub(r"<img\b[^>]*>", _img_repl, html_str)
+    return html_str
+

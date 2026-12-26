@@ -28,7 +28,7 @@ if SITE not in sys.path:
 
 from code_links import build_symbol_index, enhance_html_code_and_links
 from interactive_labs import replace_lab_placeholders
-from kense_nav import render_brand_split, render_unified_footer, render_unified_topnav
+from kense_nav import minify_css, optimize_html_perf, PERF_EXTRA_CSS, render_brand_split, render_unified_footer, render_unified_topnav
 from kui_shell import render_actions, render_topnav_island
 from landing import (
     render_landing,
@@ -578,7 +578,7 @@ def apply_kui_chrome(out_path, root, out_url, src_rel, groups, sym_index=None, i
     raw = raw.replace("<!--KUI_LANDING-->", render_landing(root, zh_mode) if is_home else "")
     raw, has_labs = replace_lab_placeholders(raw, zh=zh_mode)
     raw = raw.replace("<!--KUI_EXTRA_HEAD-->", "")
-    extra_scripts = f'<script src="{root}interactive_labs.js?v={LABS_VER}"></script>' if has_labs else ""
+    extra_scripts = f'<script src="{root}interactive_labs.js?v={LABS_VER}" defer></script>' if has_labs else ""
     raw = raw.replace("<!--KUI_EXTRA_SCRIPTS-->", extra_scripts)
     back_lbl = "返回顶部" if zh_mode else "Back to top"
     btt_fab = (
@@ -601,6 +601,7 @@ def apply_kui_chrome(out_path, root, out_url, src_rel, groups, sym_index=None, i
     raw = raw.replace("<!--KUI_BODY_CLASS-->", " home-readme-body" if is_home else "")
     raw = raw.replace("<!--KUI_PAGER-->", "" if is_home else render_pager(root, out_url, groups))
     raw = raw.replace("<!--KUI_FOOTER-->", render_landing_footer(root, zh_mode, src_rel) if is_home else doc_footer)
+    raw = optimize_html_perf(raw)
     if sym_index is not None:
         raw = enhance_html_code_and_links(raw, root, out_url, zh_mode, sym_index, is_source_page=is_source_page)
     if not is_source_page:
@@ -767,7 +768,13 @@ def main():
     os.makedirs(out_dir)
 
     for asset in ("style.css", "search.js", "site.js", "interactive_labs.js"):
-        shutil.copy(os.path.join(SITE, asset), os.path.join(out_dir, asset))
+        if asset == "style.css":
+            with open(os.path.join(SITE, asset), encoding="utf-8") as _f:
+                _css = minify_css(_f.read()) + PERF_EXTRA_CSS
+            with open(os.path.join(out_dir, asset), "w", encoding="utf-8") as _f:
+                _f.write(_css)
+        else:
+            shutil.copy(os.path.join(SITE, asset), os.path.join(out_dir, asset))
 
     from generate_search import build_index
 
