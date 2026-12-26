@@ -11,6 +11,7 @@ _KENSE_ZH = "https://kense-labs.github.io"
 
 _SILHOUETTE = {
     "kstudio": '<path fill="currentColor" fill-opacity="0.46" fill-rule="evenodd" d="M12 11h40a6 6 0 0 1 6 6v24a6 6 0 0 1-6 6H12a6 6 0 0 1-6-6V17a6 6 0 0 1 6-6Zm3 7v20h34V18H15Z"/><path fill="currentColor" fill-opacity="0.9" d="M21 23h9v10h-9Zm13 0h9v4h-9Zm0 6h9v4h-9ZM20 51h24l3 4H17Z"/>',
+    "kchat": '<path fill="currentColor" fill-opacity="0.88" d="M14 11h36a7 7 0 0 1 7 7v22a7 7 0 0 1-7 7H29l-11 8v-8h-4a7 7 0 0 1-7-7V18a7 7 0 0 1 7-7Z"/><circle cx="23" cy="29" r="3.2" fill="var(--bg, #fff)"/><circle cx="32" cy="29" r="3.2" fill="var(--bg, #fff)"/><circle cx="41" cy="29" r="3.2" fill="var(--bg, #fff)"/>',
     "kstore": '<rect x="8" y="12" width="48" height="42" rx="11" fill="currentColor" fill-opacity="0.88"/><rect x="17" y="21" width="12" height="11" rx="3" fill="var(--bg, #fff)"/><rect x="35" y="21" width="12" height="11" rx="3" fill="var(--bg, #fff)" fill-opacity="0.72"/><rect x="17" y="36" width="30" height="9" rx="3" fill="var(--bg, #fff)" fill-opacity="0.9"/>',
     "ktrade": '<rect x="7" y="10" width="50" height="44" rx="10" fill="currentColor" fill-opacity="0.88"/><path stroke="var(--bg, #fff)" stroke-width="3.2" stroke-linecap="round" d="M19 20v24M32 17v28M45 22v20"/><rect x="15.5" y="25" width="7" height="12" rx="2" fill="var(--bg, #fff)"/><rect x="28.5" y="21" width="7" height="14" rx="2" fill="var(--bg, #fff)"/><rect x="41.5" y="28" width="7" height="10" rx="2" fill="var(--bg, #fff)"/>',
     "kgame": '<path fill="currentColor" fill-opacity="0.88" fill-rule="evenodd" d="M18 16h28c7.2 0 12 5.4 12 12.6v9.8c0 5.4-4 9.6-9.2 9.6-3.1 0-5.8-1.5-7.6-4l-2.6-3.5H25.4L22.8 44c-1.8 2.5-4.5 4-7.6 4C10 48 6 43.8 6 38.4v-9.8C6 21.4 10.8 16 18 16Zm2 8.5v4.5h-4.5v4H20v4.5h4V33h4.5v-4H24v-4.5h-4Zm24 2a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2Zm-6 5.2a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2Z"/>',
@@ -26,6 +27,7 @@ _SILHOUETTE = {
 
 _DETAIL = {
     "kstudio": '<rect x="7" y="10" width="50" height="36" rx="8" fill="#0F766E"/><path fill="#14B8A6" d="M15 10h34a8 8 0 0 1 8 8v5H7v-5a8 8 0 0 1 8-8Z"/><rect x="13" y="18" width="16" height="20" rx="3.5" fill="#CCFBF1"/><rect x="33" y="18" width="18" height="8.5" rx="2.5" fill="#5EEAD4"/><rect x="33" y="29.5" width="18" height="8.5" rx="2.5" fill="#99F6E4"/><path fill="#115E59" d="M24 46h16l4 7.5a2 2 0 0 1-1.8 2.9H21.8a2 2 0 0 1-1.8-2.9Z"/>',
+    "kchat": '<path fill="#047857" d="M14 14h36a7 7 0 0 1 7 7v22a7 7 0 0 1-7 7H29l-11 8v-8h-4a7 7 0 0 1-7-7V21a7 7 0 0 1 7-7Z"/><path fill="#10B981" d="M14 10h36a7 7 0 0 1 7 7v22a7 7 0 0 1-7 7H29l-11 8v-8h-4a7 7 0 0 1-7-7V17a7 7 0 0 1 7-7Z"/><path fill="#6EE7B7" d="M14 10h36a7 7 0 0 1 7 7v4H7v-4a7 7 0 0 1 7-7Z" opacity="0.45"/><circle cx="23" cy="28" r="3.2" fill="#ECFDF5"/><circle cx="32" cy="28" r="3.2" fill="#ECFDF5"/><circle cx="41" cy="28" r="3.2" fill="#A7F3D0"/>',
     "kstore": '<rect x="8" y="14" width="48" height="42" rx="11" fill="#1D4ED8"/><rect x="8" y="10" width="48" height="42" rx="11" fill="#2563EB"/><path fill="#60A5FA" d="M19 10h26a11 11 0 0 1 11 11v4H8v-4a11 11 0 0 1 11-11Z"/><rect x="16" y="21" width="13" height="11" rx="3" fill="#EFF6FF"/><rect x="35" y="21" width="13" height="11" rx="3" fill="#BFDBFE"/><rect x="16" y="36" width="32" height="9" rx="3" fill="#DBEAFE"/>',
     "ktrade": '<rect x="7" y="13" width="50" height="42" rx="10" fill="#065F46"/><rect x="7" y="9" width="50" height="42" rx="10" fill="#047857"/><path fill="#34D399" d="M17 9h30a10 10 0 0 1 10 10v4H7v-4A10 10 0 0 1 17 9Z" opacity="0.35"/><path stroke="#A7F3D0" stroke-width="3" stroke-linecap="round" d="M19 19v24M32 16v28M45 21v20"/><rect x="15.5" y="25" width="7" height="12" rx="2" fill="#34D399"/><rect x="28.5" y="20" width="7" height="14" rx="2" fill="#ECFDF5"/><rect x="41.5" y="27" width="7" height="10" rx="2" fill="#F59E0B"/>',
     "kgame": '<path fill="#312E81" d="M18 18h28c7.2 0 12 5.4 12 12.6v9.4c0 5.4-4 9.6-9.2 9.6-3.1 0-5.8-1.5-7.6-4l-2.6-3.6H25.4l-2.6 3.6c-1.8 2.5-4.5 4-7.6 4C10 49.6 6 45.4 6 40v-9.4C6 23.4 10.8 18 18 18Z"/><path fill="#495DFC" d="M18 14h28c7.2 0 12 5.2 12 12.2v8.8c0 5.2-4 9.2-9.2 9.2-3.1 0-5.8-1.4-7.6-3.8l-2.6-3.4H25.4l-2.6 3.4c-1.8 2.4-4.5 3.8-7.6 3.8C10 44.2 6 40.2 6 35v-8.8C6 19.2 10.8 14 18 14Z"/><path fill="#818CF8" d="M18 14h28c5.6 0 9.8 3.2 11.3 8H6.7C8.2 17.2 12.4 14 18 14Z" opacity="0.55"/><path fill="#EEF2FF" d="M19.5 22h4v4.5H28v4h-4.5V35h-4v-4.5H15v-4h4.5V22Z"/><circle cx="44.5" cy="26" r="2.8" fill="#EEF2FF"/><circle cx="38.5" cy="31.5" r="2.8" fill="#A5B4FC"/>',
@@ -139,6 +141,15 @@ def render_unified_mega_panel(zh_mode):
             "AI 工程一体化研发平台，融合多智能体编排、原生 IDE 与 OpenVSX",
             "Unified AI engineering platform combining multi-agent workflows & native IDE",
             [("https://github.com/kense-labs/kstudio/releases", "https://github.com/kense-labs/kstudio/releases", "发行版与下载 ↗", "Releases & downloads ↗", True)],
+            ext=True,
+        ),
+        _mega_entry(
+            zh_mode, "kchat",
+            "https://github.com/kense-labs/kchat", "https://github.com/kense-labs/kchat",
+            "KChat", "KChat",
+            "原生 GPU 即时通讯桌面客户端与四服务平台，支持二进制 WS、群聊卡片与插件",
+            "Native GPU instant messaging client & 4-service DDD platform with binary WS",
+            [("https://github.com/kense-labs/kchat/releases", "https://github.com/kense-labs/kchat/releases", "发行版与下载 ↗", "Releases & downloads ↗", True)],
             ext=True,
         ),
         _mega_entry(
@@ -279,11 +290,12 @@ def render_unified_footer(zh_mode, footer_cls="k-company-footer k-bounds"):
     tagline_zh = "从系统编程语言、服务框架与跨端界面，到网关、算力、集群、沙箱与桌面应用的全栈自研软件生态。"
     tagline_en = "A vertically integrated software stack—from systems language, frameworks, and GPU UI to gateway, compute, cluster, sandbox, and desktop apps."
     col1_links = [
-        _bi_link(zh_mode, f"{_KENSE_ZH}/store/", f"{_KENSE_EN}/store/", "KStore 应用商店", "KStore App Store"),
+        _bi_link(zh_mode, f"{_KENSE_ZH}/store/", f"{_KENSE_EN}/store/", "KStore", "KStore"),
         '<a href="https://github.com/kense-labs/kstudio" target="_blank" rel="noreferrer">KStudio</a>',
+        '<a href="https://github.com/kense-labs/kchat" target="_blank" rel="noreferrer">KChat</a>',
         _bi_link(zh_mode, "https://kense-labs.github.io/ktrade/", "https://kense-labs.github.io/ktrade/?lang=en", "KTrade", "KTrade"),
         _bi_link(zh_mode, f"{_KENSE_ZH}/kgame/", f"{_KENSE_EN}/kgame/", "KGame", "KGame"),
-        _bi_link(zh_mode, "https://github.com/kense-labs/kx", "https://github.com/kense-labs/kx", "KX 引擎", "KX Engine", ext=True),
+        '<a href="https://github.com/kense-labs/kx" target="_blank" rel="noreferrer">KX</a>',
         '<a href="https://github.com/kense-labs/koffice" target="_blank" rel="noreferrer">KOffice</a>',
     ]
     col2_links = [
@@ -295,7 +307,7 @@ def render_unified_footer(zh_mode, footer_cls="k-company-footer k-bounds"):
         '<a href="https://github.com/kense-labs/kmq" target="_blank" rel="noreferrer">KMQ</a>',
     ]
     col3_links = [
-        _bi_link(zh_mode, "https://kense-labs.github.io/klang/README.zh-CN.html", "https://kense-labs.github.io/klang/", "K 语言官网", "K Language"),
+        _bi_link(zh_mode, "https://kense-labs.github.io/klang/README.zh-CN.html", "https://kense-labs.github.io/klang/", "K", "K"),
         _bi_link(zh_mode, "https://kense-labs.github.io/kact/", "https://kense-labs.github.io/kact/en/", "KAct", "KAct"),
         _bi_link(zh_mode, "https://kense-labs.github.io/kboot/README.zh-CN.html", "https://kense-labs.github.io/kboot/", "KBoot", "KBoot"),
         _bi_link(zh_mode, "https://kense-labs.github.io/KUI/", "https://kense-labs.github.io/KUI/en/", "KUI", "KUI"),
