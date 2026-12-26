@@ -28,6 +28,7 @@ if SITE not in sys.path:
 
 from code_links import build_symbol_index, enhance_html_code_and_links
 from interactive_labs import replace_lab_placeholders
+from kense_nav import render_brand_split, render_unified_footer, render_unified_topnav
 from kui_shell import render_actions, render_topnav_island
 from landing import (
     render_landing,
@@ -563,48 +564,10 @@ def apply_kui_chrome(out_path, root, out_url, src_rel, groups, sym_index=None, i
     raw = open(out_path, encoding="utf-8").read()
     is_home = out_url in ("index.html", "README.zh-CN.html")
     zh_mode = is_zh_page(out_url)
-    doc_footer = (
-        '<footer class="doc-footer">'
-        '<span data-en="kfik Edge Gateway · Kense Labs" data-zh="kfik 纯 K 边缘网关 · Kense Labs">'
-        + ("kfik 纯 K 边缘网关 · Kense Labs" if zh_mode else "kfik Edge Gateway · Kense Labs")
-        + "</span>"
-        + (
-            f'<span><span data-en="Built from" data-zh="源文件">{"源文件" if zh_mode else "Built from"}</span> '
-            f'<a href="https://github.com/kense-labs/kfik/blob/main/{html.escape(src_rel)}"><code>{html.escape(src_rel)}</code></a></span>'
-            if src_rel else ""
-        )
-        + "</footer>"
-    )
+    doc_footer = render_unified_footer(zh_mode)
     home_href = f"{root}README.zh-CN.html" if zh_mode else f"{root}index.html"
     home_title = "返回 kfik 首页" if zh_mode else "kfik home"
-    brand_lockup = (
-        '<div class="brand-split">'
-        f'<a class="brand-home" href="{home_href}" '
-        f'data-en-href="{root}index.html" data-zh-href="{root}README.zh-CN.html" '
-        f'aria-label="{home_title}" title="{home_title}" '
-        'data-en-title="kfik home" data-zh-title="返回 kfik 首页">'
-        '<svg class="k-brand-emblem" width="24" height="24" viewBox="0 0 100 100" fill="none" aria-hidden="true">'
-        '<defs><clipPath id="kense-bars-top">'
-        '<path d="M42.2 12.8H48.4L62.2 31.1L56.7 36.3L38.1 16.9L41.4 13.4Z"/>'
-        '<path d="M55.3 12.8H65.1L72.9 22.8L66.5 27.9L55.3 13.5Z"/>'
-        '<path d="M71.8 12.8H84.1L76.5 18.9L71.8 12.8Z"/>'
-        '</clipPath></defs>'
-        '<path fill="currentColor" d="M33.8 14.6V46.7L47.0 35.8L52.2 41.3L38.0 54.0H57.4L85.8 86.4H57.3L34.0 61.2V72.5L17.6 86.8H14.2V34.0Z"/>'
-        '<g fill="currentColor">'
-        '<path d="M42.2 12.8H48.4L62.2 31.1L56.7 36.3L38.1 16.9L41.4 13.4Z"/>'
-        '<path d="M55.3 12.8H65.1L72.9 22.8L66.5 27.9L55.3 13.5Z"/>'
-        '<path d="M71.8 12.8H84.1L76.5 18.9L71.8 12.8Z"/>'
-        '</g>'
-        '<path clip-path="url(#kense-bars-top)" fill="#4D60FD" d="M36 11H86V14.2C83.2 14.2 81.8 14.8 79.8 14.5C77.5 14.1 76.2 13.0 74.0 15.2C71.8 17.4 69.2 17.0 66.8 15.7C64.2 14.4 62.2 16.2 60.0 20.1C57.6 24.0 54.4 16.4 50.8 17.2C47.5 17.9 45.2 21.2 41.8 21.1C39.2 21.0 37.2 18.2 36 16.5Z"/>'
-        '</svg>'
-        '</a>'
-        f'<a class="brand-product brand-wordmark" href="{home_href}" '
-        f'data-en-href="{root}index.html" data-zh-href="{root}README.zh-CN.html" '
-        f'aria-label="{home_title}" title="{home_title}" '
-        'data-en-title="kfik home" data-zh-title="返回 kfik 首页" '
-        'data-en="kfik" data-zh="kfik">kfik</a>'
-        '</div>'
-    )
+    brand_lockup = render_brand_split('Kfik', 'Kfik', f"{root}index.html", f"{root}README.zh-CN.html", zh_mode)
     raw = raw.replace("<!--KUI_LAYOUT-->", "landing" if is_home else "docs")
     if "<!-- KFIK_SCROLLY_TOUR -->" in raw:
         raw = raw.replace("<!-- KFIK_SCROLLY_TOUR -->", render_scrolly_walkthrough(root, zh_mode, embedded=True))
