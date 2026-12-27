@@ -34,7 +34,7 @@ fn transport_read_blocking(t: Transport, out: u8[>..]&, max_bytes: i64) -> i64 {
         return tls_read(t.tls_ssl, out, max_bytes);
     }
     if t.net_fd <= 0 { return -1; }
-    return net::read(t.net_fd, out, max_bytes);
+    return net_read(t.net_fd, out, max_bytes);
 }
 
 fn transport_write_all(t: Transport, data: const u8[:]) -> bool {
@@ -48,7 +48,7 @@ fn transport_write_all(t: Transport, data: const u8[:]) -> bool {
         let n = if t.tls_ssl != 0 {
             tls_write(t.tls_ssl, data[off..])
         } else {
-            net::write(t.net_fd, data[off..])
+            net_write(t.net_fd, data[off..])
         };
         if n <= 0 { return false; }
         off += n;
@@ -68,7 +68,7 @@ fn upstream_wait_ready(fd: i64, events: i32, deadline_ns: i64, stop_on_signal: b
         let max_wait_ns = if stop_on_signal { 80000000 } else { 2147483647000000 };
         let wait_ms = ((min(remaining, max_wait_ns) + 999999) / 1000000) as! i32;
         var interrupted: i32 = 0;
-        let ready = net::raw_poll(socket_fd, events, wait_ms, interrupted);
+        let ready = net_raw_poll(socket_fd, events, wait_ms, interrupted);
         if ready > 0 { return 1; }
         if ready < 0 && interrupted == 0 { return -1; }
     }
@@ -80,7 +80,7 @@ fn upstream_write_until(t: Transport, data: const u8[:], deadline_ns: i64) -> i3
         if t.stop_on_signal && stop_requested() { return -1; }
         if deadline_ns > 0 && clock_ns() >= deadline_ns { return -4; }
         let n = if t.tls_ssl != 0 { tls_write_some(t.tls_ssl, data[offset..]) }
-            else { net::write_some(t.net_fd, data[offset..]) };
+            else { net_write_some(t.net_fd, data[offset..]) };
         if n > 0 {
             offset += n;
         } else {
@@ -105,7 +105,7 @@ fn upstream_read_until(upstream: Transport, out: u8[>..]&, max_bytes: i64, expir
         if deadline > 0 && now >= deadline { return -4; }
         if client_fd > 0 && socket_peer_closed(client_fd) { return -1; }
         let n = if upstream.tls_ssl != 0 { tls_read(upstream.tls_ssl, out, max_bytes) }
-            else { net::read_some(upstream.net_fd, out, max_bytes) };
+            else { net_read_some(upstream.net_fd, out, max_bytes) };
         if n != -2 && n != -3 { return if deadline <= 0 || clock_ns() < deadline { n } else { -4 }; }
         // A small upstream write can be waiting for the ACK of a previous
         // fragment. Ask Linux to acknowledge it before waiting for more bytes.
@@ -152,7 +152,7 @@ fn response_body_read(t: Transport, raw: u8[>..]&, max_bytes: i64, deadline: Bod
 
 fn transport_poll_read(t: Transport, timeout_ms: i32) -> i32 {
     if t.net_fd <= 0 { return -1; }
-    return net::poll_read(t.net_fd, timeout_ms);
+    return net_poll_read(t.net_fd, timeout_ms);
 }
 
 fn transport_close(t: Transport) {
@@ -160,7 +160,7 @@ fn transport_close(t: Transport) {
         tls_close(t.tls_ssl);
     }
     if t.net_fd > 0 {
-        net::close(t.net_fd);
+        net_close(t.net_fd);
     }
 }
 
@@ -871,8 +871,8 @@ fn relay_upstream_stream(
     if started_at >= total { return -4, false; }
     let socket_fd = (upstream.net_fd - 1) as! u64;
     var restore_tls = upstream.tls_ssl != 0 && timeouts.first_deadline_ns <= 0;
-    if restore_tls && !net::raw_set_nonblock(socket_fd, true) { return -1, false; }
-    defer if restore_tls { let _ = net::raw_set_nonblock(socket_fd, false); };
+    if restore_tls && !net_raw_set_nonblock(socket_fd, true) { return -1, false; }
+    defer if restore_tls { let _ = net_raw_set_nonblock(socket_fd, false); };
     var idle = timeout_deadline_ns(started_at, timeouts.idle_ms);
     let preserve_length = !response.is_sse && response.content_length >= 0 && !response.is_chunked;
     if h2_conn {
@@ -922,7 +922,7 @@ fn relay_upstream_stream(
         else { preserve_length || transport_write_all(client, "0\r\n\r\n") };
     response.sse_complete = complete;
     // An early [DONE] may leave unread origin bytes. Reuse only a fully framed message.
-    if restore_tls && net::raw_set_nonblock(socket_fd, false) { restore_tls = false; }
+    if restore_tls && net_raw_set_nonblock(socket_fd, false) { restore_tls = false; }
     response.keep_alive = complete && !restore_tls && fully_read && body.offset == wire.len && stream_body_reusable(response);
     return if complete { 1 } else { -1 }, true;
 }
@@ -1274,11 +1274,11 @@ fn http_client_request_timeout(
     let fd = if stop_on_signal { tcp_connect_interruptible(host, port) }
         else { tcp_connect_until(host, port, min(t, 5000), deadline) };
     if fd <= 0 { return false; }
-    if !absolute_deadline && !net::raw_set_nonblock((fd - 1) as! u64, false) {
-        net::close(fd);
+    if !absolute_deadline && !net_raw_set_nonblock((fd - 1) as! u64, false) {
+        net_close(fd);
         return false;
     }
-    if t > 0 { let _ = net::set_timeout(fd, t as! i32, t as! i32); }
+    if t > 0 { let _ = net_set_timeout(fd, t as! i32, t as! i32); }
 
     var ssl: u64 = 0;
     var ctx: u64 = 0;
@@ -1286,7 +1286,7 @@ fn http_client_request_timeout(
         ctx = if tls_unverified { tls_client_ctx_for_kube(ca_file, client_cert, client_key, true) }
             else { tls_client_ctx_new(ca_file, client_cert, client_key) };
         if ctx == 0 {
-            net::close(fd);
+            net_close(fd);
             return false;
         }
         let hostname = if server_name.len > 0 { server_name } else { host };
@@ -1294,7 +1294,7 @@ fn http_client_request_timeout(
             else { tls_connect(ctx, fd, hostname) };
         if ssl == 0 {
             tls_ctx_free(ctx);
-            net::close(fd);
+            net_close(fd);
             return false;
         }
     }

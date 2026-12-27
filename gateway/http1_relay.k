@@ -178,8 +178,8 @@ fn http1_begin_relay(relay: Http1Relay&, upstream: Transport, client: Transport,
     let now = clock_ns();
     let total = if timeouts.total_deadline_ns > 0 { timeouts.total_deadline_ns } else { 9223372036854775807 };
     if now >= total { return -4; }
-    if relay.h3_stream != 0 && !net::raw_set_nonblock((upstream.net_fd - 1) as! u64, true) { return -1; }
-    if !client.nonblocking && !net::raw_set_nonblock((client.net_fd - 1) as! u64, true) { return -1; }
+    if relay.h3_stream != 0 && !net_raw_set_nonblock((upstream.net_fd - 1) as! u64, true) { return -1; }
+    if !client.nonblocking && !net_raw_set_nonblock((client.net_fd - 1) as! u64, true) { return -1; }
     tls_resume_writes(client.tls_ssl);
     relay.state.active = true;
     relay.state.status = response.status_code;
@@ -218,7 +218,7 @@ fn http1_flush_output(relay: Http1Relay&, client: Transport, deadline: i64, now_
     let remaining = relay.output[relay.state.write_offset..];
     let sent = if relay.h3_stream != 0 { quic_stream_write(relay.h3_stream, remaining) }
         else if client.tls_ssl != 0 { tls_write_some(client.tls_ssl, remaining) }
-        else { net::write_some(client.net_fd, remaining) };
+        else { net_write_some(client.net_fd, remaining) };
     if sent <= 0 {
         if sent == -1 || (sent == 0 && client.tls_ssl != 0) { return -1; }
         relay.state.client_events = if sent == -2 { 1 } else { 2 };
@@ -298,8 +298,8 @@ fn http1_drive_relay(relay: Http1Relay&, client: Transport) -> i32 {
         relay.state.wake_at = min(relay.state.idle_deadline, total);
         if now >= relay.state.wake_at { return -1; }
         stream_body_compact(relay.state.body, relay.wire);
-        let received = if origin.tls_ssl != 0 { tls_read(origin.tls_ssl, relay.wire, 8192) }
-            else { net::read_some(origin.net_fd, relay.wire, 8192) };
+        let received = if origin.tls_ssl != 0 { tls_read(origin.tls_ssl, relay.wire, 16384) }
+            else { net_read_some(origin.net_fd, relay.wire, 65536) };
         if received == -1 { return -1; }
         if received == -2 || received == -3 {
             if received == -2 { tcp_quick_ack(origin.net_fd); }
@@ -371,7 +371,7 @@ fn http1_finish_relay(relay: Http1Relay&, client: Transport, complete: bool, cfg
     let distributed = relay.state.distributed;
     let delivered = complete || upgraded || (distributed.output_drained && distributed.terminal.wrote_response);
     http1_settle_relay(relay, client, delivered, cfg, mw, spool, stats);
-    return complete && relay.state.keep_alive && (client.nonblocking || net::raw_set_nonblock((client.net_fd - 1) as! u64, false));
+    return complete && relay.state.keep_alive && (client.nonblocking || net_raw_set_nonblock((client.net_fd - 1) as! u64, false));
 }
 
 // A QUIC connection can outlive multiple configuration generations. Offsets

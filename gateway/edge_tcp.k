@@ -53,7 +53,7 @@ fn edge_drive_tcp(relay: Http1Relay&, client: Transport, cfg: GatewayConfig&, ba
         return if edge_wait_origin_dial(relay, true) { relay.state.client_events } else { 0 };
     }
     if tcp.phase == 0 {
-        if !client.nonblocking && !net::raw_set_nonblock((client.net_fd - 1) as! u64, true) { return 0; }
+        if !client.nonblocking && !net_raw_set_nonblock((client.net_fd - 1) as! u64, true) { return 0; }
         tls_resume_writes(client.tls_ssl);
         if client.tls_ssl == 0 && cfg_has_hostsni_routers(cfg, entrypoint) {
             tcp.phase = EDGE_TCP_SNI;
@@ -64,7 +64,7 @@ fn edge_drive_tcp(relay: Http1Relay&, client: Transport, cfg: GatewayConfig&, ba
         if tcp.phase == EDGE_TCP_SNI {
             if clock_ns() >= tcp.deadline { return 0; }
             if !edge_tcp_has_hello_prefix(relay.request) {
-                let count = net::read_some(client.net_fd, relay.request, 16389 - relay.request.len);
+                let count = net_read_some(client.net_fd, relay.request, 16389 - relay.request.len);
                 if count == -2 {
                     relay.state.wake_at = tcp.deadline;
                     return 1;
@@ -118,7 +118,7 @@ fn edge_drive_tcp(relay: Http1Relay&, client: Transport, cfg: GatewayConfig&, ba
                 let bytes = relay.request[tcp.prefix_sent..];
                 let sent = if clock_ns() >= tcp.deadline { -1 }
                     else if origin.tls_ssl != 0 { tls_write_some(origin.tls_ssl, bytes) }
-                    else { net::write_some(origin.net_fd, bytes) };
+                    else { net_write_some(origin.net_fd, bytes) };
                 if sent == -2 || sent == -3 || (sent == 0 && origin.tls_ssl == 0) {
                     relay.state.origin_events = if sent == -2 { 1 } else { 2 };
                     relay.state.wake_at = tcp.deadline;

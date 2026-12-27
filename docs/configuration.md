@@ -75,7 +75,7 @@ services "orders_svc" {
 
 - **Rate Limiting**: Lock-free local token bucket or distributed **Redis RESP2** atomic rate limiter (`gateway/resilience.k`).
 - **Circuit Breakers & Retries**: Three-state breakers (`Closed` → `Open` → `Half-Open`), bounded retries with backoff, passive upstream ejection, and active HTTP/TCP health probes.
-- **Traffic Management**: Weighted load balancing, service failover, asynchronous traffic mirroring, sticky cookies, path rewriting, header mutation, IP allow/deny lists, CORS, gzip/deflate compression, and LRU static file hosting.
+- **Traffic Management**: Weighted load balancing, service failover, asynchronous traffic mirroring, sticky cookies, path rewriting, header mutation, IP allow/deny lists, CORS, gzip/deflate/Brotli compression, optional static `.br`/`.gz` precompressed assets (`static_precompressed = true`), and LRU static file hosting.
 - **Dynamic Providers**: File watcher, Docker Unix socket provider (`tests/docker_unix_contract.py`), Kubernetes Ingress/CRD/Box scaling (`gateway/box_scale.k`), and `kfik control` policy snapshot sync.
 
 ## Zero-Downtime `SIGHUP` Reload

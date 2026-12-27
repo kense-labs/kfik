@@ -4,8 +4,14 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
+
+
+TLC_VERSION = "1.8.0"
+TLC_SHA256 = "660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8"
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -61,13 +67,101 @@ def check_z3(source, label, witness=""):
     print("Z3 GatewayWorkers", label, answer.replace("\n", " "))
 
 
-def check_tlc(text, label, violation=""):
-    jar = Path(os.environ.get("TLA2TOOLS_JAR", "~/.cache/model-check-design/tla2tools-1.8.0.jar")).expanduser().resolve()
+def resolve_java():
+    """Find a working Java 17 runtime instead of trusting a platform stub."""
+    candidates = []
+    java_home = os.environ.get("JAVA_HOME")
+    if java_home:
+        candidates.append(Path(java_home) / "bin" / "java")
+    on_path = shutil.which("java")
+    if on_path:
+        candidates.append(Path(on_path))
+    if sys.platform == "darwin":
+        candidates.extend(
+            [
+                Path("/opt/homebrew/opt/openjdk@17/bin/java"),
+                Path("/usr/local/opt/openjdk@17/bin/java"),
+            ]
+        )
+        brew = shutil.which("brew")
+        if brew:
+            try:
+                prefix = subprocess.run(
+                    [brew, "--prefix", "openjdk@17"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=True,
+                ).stdout.strip()
+                if prefix:
+                    candidates.append(Path(prefix) / "bin" / "java")
+            except (OSError, subprocess.SubprocessError):
+                pass
+    seen = set()
+    for candidate in candidates:
+        candidate = candidate.expanduser()
+        if candidate in seen or not candidate.is_file():
+            continue
+        seen.add(candidate)
+        try:
+            runtime = subprocess.run(
+                [str(candidate), "-version"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        version = runtime.stderr + runtime.stdout
+        if runtime.returncode == 0 and re.search(r'version "17(?:\.|")', version):
+            return candidate
+    return None
+
+
+def resolve_tlc():
+    """Return a verified TLC 1.8.0 JAR and a working Java 17 executable.
+
+    The arithmetic/Z3 checks remain useful on hosts without Java. Returning
+    ``None`` records that environment blocker unless the strict CI flag is set.
+    """
+    def blocked(reason):
+        message = "BLOCKED TLC GatewayWorkers: " + reason
+        print(message)
+        if os.environ.get("KFI_TLC_REQUIRED") == "1":
+            raise RuntimeError(message)
+        return None
+
+    java = resolve_java()
+    if java is None:
+        return blocked("Java 17 runtime not found or unavailable")
+    configured = os.environ.get("TLA2TOOLS_JAR")
+    cache_root = os.environ.get("XDG_CACHE_HOME", "~/.cache")
+    jar_candidates = (
+        [Path(configured)]
+        if configured
+        else [
+            Path(cache_root) / "kfik" / "tlc" / f"tla2tools-{TLC_VERSION}.jar",
+            Path(f"~/.cache/model-check-design/tla2tools-{TLC_VERSION}.jar"),
+        ]
+    )
+    jar = next((candidate.expanduser().resolve() for candidate in jar_candidates if candidate.expanduser().is_file()), None)
+    if jar is None:
+        return blocked(f"TLA2TOOLS_JAR not found for TLC {TLC_VERSION}")
+    actual_sha256 = hashlib.sha256(jar.read_bytes()).hexdigest()
+    if actual_sha256 != TLC_SHA256:
+        return blocked(f"TLC {TLC_VERSION} checksum mismatch: {actual_sha256}")
+    return jar, java
+
+
+def check_tlc(text, label, violation="", jar=None, java=None):
+    if jar is None or java is None:
+        return False
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder)
         (path/"GatewayWorkers.tla").write_text(text)
         (path/"GatewayWorkers.cfg").write_bytes((HERE/"GatewayWorkers.cfg").read_bytes())
-        command = ["java", "-cp", str(jar), "tlc2.TLC", "-workers", "1"]
+        command = [str(java), "-cp", str(jar), "tlc2.TLC", "-workers", "1"]
         if violation:
             command.append("-continue")
         result = subprocess.run(command + ["GatewayWorkers"], cwd=path, text=True, timeout=180,
@@ -101,13 +195,17 @@ def main():
              "same-length", "(assert (and valid (= (str.len old) (str.len candidate))))")
     check_z3(mutate(source, "state.last[..] == accepted[..]", "state.last[..] != accepted[..]"),
              "stale", "(assert (and (= candidate old) (> (str.len local) 0)))")
+    resolved_tlc = resolve_tlc()
+    if resolved_tlc is None:
+        return
+    jar, java = resolved_tlc
     text = (HERE/"GatewayWorkers.tla").read_text()
-    check_tlc(text, "base")
+    check_tlc(text, "base", jar=jar, java=java)
     check_tlc(mutate(text, "IF file \\in Valid THEN file ELSE accepted", "file"),
-              "invalid", "Invariant LastValid is violated.")
+              "invalid", "Invariant LastValid is violated.", jar=jar, java=java)
     check_tlc(mutate(text, "selected == next", "selected == IF cached[i] # 0 THEN cached[i] ELSE next"),
-              "stale", "Invariant Consistent is violated.")
-    check_tlc(mutate(text, "WF_vars(Finish(i))", "TRUE"), "stall", "Temporal property Drain was violated.")
+              "stale", "Invariant Consistent is violated.", jar=jar, java=java)
+    check_tlc(mutate(text, "WF_vars(Finish(i))", "TRUE"), "stall", "Temporal property Drain was violated.", jar=jar, java=java)
 
 
 if __name__ == "__main__":

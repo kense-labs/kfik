@@ -87,6 +87,7 @@ uint8_t kgw_chmod_private(kgw_slice path);
 uint8_t kgw_hard_link(kgw_slice src, kgw_slice dst);
 uint8_t kgw_sync_path(kgw_slice path);
 uint8_t kgw_zlib_compress(kgw_slice data, uint8_t is_gzip, int32_t level, k_rref out);
+uint8_t kgw_brotli_compress(kgw_slice data, int32_t quality, k_rref out);
 uint8_t kgw_zlib_decompress(kgw_slice data, uint8_t is_gzip, k_rref out);
 
 /* Crypto primitives (`kgw_crypto.c`) */
@@ -283,5 +284,24 @@ uint8_t kgw_quic_stream_cancelled(uint64_t st_h);
 uint8_t kgw_quic_stream_reset(uint64_t st_h, uint64_t app_err);
 void kgw_quic_stream_free(uint64_t st_h);
 void kgw_quic_conn_close(uint64_t conn_h, uint64_t app_err);
+
+/* Unified cross-platform TCP/socket primitives (`kgw_sys.c`) so POSIX and Windows share one handle space */
+int64_t kgw_net_listen_tcp(kgw_slice host, int32_t port);
+int64_t kgw_net_accept(int64_t listener, int32_t timeout_ms);
+int64_t kgw_net_connect_tcp(kgw_slice host, int32_t port, int32_t timeout_ms);
+int64_t kgw_net_connect_unix(kgw_slice path);
+int32_t kgw_net_local_port(int64_t handle);
+int64_t kgw_net_read(int64_t handle, k_rref out, int64_t max_bytes);
+int64_t kgw_net_read_some(int64_t handle, k_rref out, int64_t max_bytes);
+int64_t kgw_net_write(int64_t handle, kgw_slice data);
+int64_t kgw_net_write_some(int64_t handle, kgw_slice data);
+int32_t kgw_net_poll_read(int64_t handle, int32_t timeout_ms);
+uint8_t kgw_net_set_timeout(int64_t handle, int32_t read_ms, int32_t write_ms);
+uint8_t kgw_net_shutdown_write(int64_t handle);
+void kgw_net_close(int64_t handle);
+uint8_t kgw_net_raw_set_nonblock(uint64_t raw, uint8_t on);
+uint8_t kgw_net_raw_set_nodelay(uint64_t raw, uint8_t on);
+int32_t kgw_net_raw_poll(uint64_t raw, int32_t events, int32_t timeout_ms, int32_t *out_eintr);
+int64_t kgw_net_connect_loopback_fast(kgw_slice host, int32_t port, int32_t timeout_ms);
 
 #endif

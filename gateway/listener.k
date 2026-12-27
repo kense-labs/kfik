@@ -126,7 +126,7 @@ fn close_gateway_listener(listener: GatewayListener&) {
     } else if listener.is_udp {
         udp_close(listener.fd);
     } else {
-        net::close(listener.fd);
+        net_close(listener.fd);
     }
     listener.fd = 0;
 }
@@ -240,7 +240,7 @@ fn stage_gateway_listeners(
         let listener .= item.listener;
         let host, port, _ = split_host_port(listener.address, 8080);
         if !listener.is_http3 {
-            listener.fd = if listener.is_udp { udp_bind(host, port) } else { net::listen_tcp(host, port) };
+            listener.fd = if listener.is_udp { udp_bind(host, port) } else { net_listen_tcp(host, port) };
             if listener.fd <= 0 {
                 err.append(str("failed to bind entrypoint ", listener.name, " on ", listener.address));
                 return false;
@@ -262,7 +262,7 @@ fn stage_gateway_listeners(
             }
         }
         if listener.http3_enabled {
-            var bind_port: i32 = if listener.fd > 0 && !listener.is_udp { net::local_port(listener.fd) }
+            var bind_port: i32 = if listener.fd > 0 && !listener.is_udp { net_local_port(listener.fd) }
                 else { port };
             let target_workers = clamp(available_cpus(), 1, 8);
             for wi in target_workers {

@@ -67,9 +67,9 @@ fn scale_buffer_wait(
             let url = cfg_str(cfg, cfg.services[svc_idx].servers[bi].url);
             let _, host, port, _ = parse_url_parts(url);
             if port > 0 && host.len > 0 {
-                let fd = net::connect_tcp(host, port, 200);
+                let fd = net_connect_tcp(host, port, 200);
                 if fd > 0 {
-                    net::close(fd);
+                    net_close(fd);
                     if svc_idx < balancer.services.len {
                         balancer.services[svc_idx].backends[bi].healthy = true;
                         balancer.services[svc_idx].backends[bi].ejected_until_us = 0;

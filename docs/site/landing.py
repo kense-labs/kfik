@@ -1,3 +1,4 @@
+from kense_nav import render_unified_footer
 """Flagship KUI landing page generator for kfik (aligned with KBoot & klang scroll-morphing spotlight)."""
 import html
 import re
@@ -531,7 +532,7 @@ def render_landing(root, zh):
     install_cmd = "curl -fsSL https://kense-labs.github.io/kfik/install.sh | sh"
     run_cmd = "kfik validate --config gateway.acl && kfik --config gateway.acl"
     verify_cmd = "make verify-native && make cbmc-verify && make formal && make test"
-    docker_cmd = "docker run --rm ghcr.io/kense-labs/kfik:1.5.0 --version"
+    docker_cmd = "docker run --rm ghcr.io/kense-labs/kfik:1.5.1 --version"
 
     doc_base = f"{root}docs/zh/" if zh else f"{root}docs/"
     docs_href = f"{doc_base}index.html"
@@ -660,9 +661,9 @@ services "kstack_llm" {
         (
             "oci-helm",
             _t(zh, "多架构 scratch OCI 镜像 & Helm Chart", "Multi-Arch Scratch OCI & Helm Chart"),
-            _t(zh, "GHCR 发布 linux/amd64 + linux/arm64 多架构镜像与 Helm Chart（v1.5.0），自带活跃与就绪探针。", "Multi-arch linux/amd64 + linux/arm64 GHCR OCI images and Helm chart (v1.5.0) with health probes."),
-            ["GHCR OCI", "Helm v1.5.0", "K8s Ingress"],
-            "docker run --rm ghcr.io/kense-labs/kfik:1.5.0 --version",
+            _t(zh, "GHCR 发布 linux/amd64 + linux/arm64 多架构镜像与 Helm Chart（v1.5.1），自带活跃与就绪探针。", "Multi-arch linux/amd64 + linux/arm64 GHCR OCI images and Helm chart (v1.5.1) with health probes."),
+            ["GHCR OCI", "Helm v1.5.1", "K8s Ingress"],
+            "docker run --rm ghcr.io/kense-labs/kfik:1.5.1 --version",
             qs_href,
             f"{root}k.kcl.html",
             _t(zh, "浏览 k.kcl 清单", "View k.kcl manifest"),
@@ -718,7 +719,7 @@ services "kstack_llm" {
       <div class="kb-hero-copy">
         <div class="kb-pill-note">
           <span class="kb-pill-dot" aria-hidden="true"></span>
-          <span>{_t(zh, "kfik v1.5.0 · klang v0.9.1 纯 K 网关 · HTTP/3 QUIC · 232/232 三引擎证明 + CBMC 244/244 · 35/35 E2E", "kfik v1.5.0 · Pure-K (klang v0.9.1) · HTTP/3 QUIC · 232/232 Triple-Engine Proofs + CBMC 244/244 · 35/35 E2E")}</span>
+          <span>{_t(zh, "kfik v1.5.1 · klang v0.9.1 纯 K 网关 · HTTP/3 QUIC · 232/232 三引擎证明 + CBMC 244/244 · 35/35 E2E", "kfik v1.5.1 · Pure-K (klang v0.9.1) · HTTP/3 QUIC · 232/232 Triple-Engine Proofs + CBMC 244/244 · 35/35 E2E")}</span>
         </div>
         <h1 id="kb-hero-title">{_t(zh, "经形式化验证、极致性能的纯 K 边缘网关与 AI/MaaS 代理", "Formally verified, ultra-fast Pure-K edge gateway & AI/MaaS proxy")}</h1>
         <p class="kb-hero-lead">{_t(zh, "kfik 使用 K 语言（klang v0.9.1）与 DDD 边界工程打造，将 HTTP/1.1、HTTP/2、HTTP/3 (QUIC)、gRPC、WebSocket、SSE、L4 TCP/HostSNI、UDP64、OpenAI AI/MaaS 计量与 SQLite WAL 控制面融于单个静态 Linux 可执行文件——13/13 协议吞吐全面领先 Traefik 3.7.19（高达 2.80×，HTTP/1.1 209k、HTTP/3 57.8k/峰值 70.1k、WebSocket 678k、TCP256 671k），并经 232/232 三引擎形式化验证、实测 CBMC 6.6.0（244/244）与 35 套端到端测试守护。", "Engineered in Pure K (klang v0.9.1) with strict DDD boundaries, kfik unifies HTTP/1.1, HTTP/2, HTTP/3 (QUIC), gRPC, WebSocket, SSE, L4 TCP/HostSNI, UDP64, OpenAI AI/MaaS metering, and a SQLite WAL control plane in one static Linux binary — leading Traefik 3.7.19 on 13/13 protocols (up to 2.80× throughput: 209k HTTP/1.1, 57.8k med / 70.1k peak HTTP/3, 678k WebSocket, 671k TCP256) backed by 232/232 triple-engine proofs, live CBMC 6.6.0 (244/244), and 35 live E2E suites.")}</p>
@@ -904,77 +905,4 @@ def render_spec_close():
 
 
 def render_landing_footer(root, zh, source_rel):
-    doc_base = f"{root}docs/zh/" if zh else f"{root}docs/"
-    docs_home = f"{doc_base}index.html"
-    qs = f"{doc_base}quickstart.html"
-    arch = f"{doc_base}architecture.html"
-    proto = f"{doc_base}protocols.html"
-    cfg = f"{doc_base}configuration.html"
-    maas = f"{doc_base}ai-maas.html"
-    cp = f"{doc_base}control-plane.html"
-    fv = f"{doc_base}formal-verification.html"
-    bench = f"{doc_base}benchmarks.html"
-    diag = f"{doc_base}diagrams.html"
-    labs = f"{doc_base}interactive-labs.html"
-    ga = f"{doc_base}enterprise-ga.html"
-    return f"""<footer class="k-company-footer k-bounds">
-  <div class="k-footer-card">
-    <div class="k-footer-grid">
-      <div class="k-footer-brand">
-        <a class="k-footer-lockup" href="{root}{"README.zh-CN.html" if zh else "index.html"}">
-          <svg width="22" height="22" viewBox="0 0 100 100" fill="none" aria-hidden="true">
-            <defs>
-              <clipPath id="kense-bars-footer">
-                <path d="M42.2 12.8H48.4L62.2 31.1L56.7 36.3L38.1 16.9L41.4 13.4Z"/>
-                <path d="M55.3 12.8H65.1L72.9 22.8L66.5 27.9L55.3 13.5Z"/>
-                <path d="M71.8 12.8H84.1L76.5 18.9L71.8 12.8Z"/>
-              </clipPath>
-            </defs>
-            <path fill="currentColor" d="M33.8 14.6V46.7L47.0 35.8L52.2 41.3L38.0 54.0H57.4L85.8 86.4H57.3L34.0 61.2V72.5L17.6 86.8H14.2V34.0Z"/>
-            <g fill="currentColor">
-              <path d="M42.2 12.8H48.4L62.2 31.1L56.7 36.3L38.1 16.9L41.4 13.4Z"/>
-              <path d="M55.3 12.8H65.1L72.9 22.8L66.5 27.9L55.3 13.5Z"/>
-              <path d="M71.8 12.8H84.1L76.5 18.9L71.8 12.8Z"/>
-            </g>
-            <path clip-path="url(#kense-bars-footer)" fill="#4D60FD" d="M36 11H86V14.2C83.2 14.2 81.8 14.8 79.8 14.5C77.5 14.1 76.2 13.0 74.0 15.2C71.8 17.4 69.2 17.0 66.8 15.7C64.2 14.4 62.2 16.2 60.0 20.1C57.6 24.0 54.4 16.4 50.8 17.2C47.5 17.9 45.2 21.2 41.8 21.1C39.2 21.0 37.2 18.2 36 16.5Z"/>
-          </svg>
-          <span>kfik</span>
-        </a>
-        <p>{_t(zh, "纯 K（klang v0.9.1）高性能边缘网关、AI/MaaS 代理与集成控制面，支持原生 HTTP/3 (QUIC)，经 232/232 三引擎形式化验证与实测 CBMC 6.6.0（244/244）守护。", "Pure-K (klang v0.9.1) high-performance edge gateway, AI/MaaS proxy & integrated control plane with native HTTP/3 (QUIC), 232/232 triple-engine proofs and live CBMC 6.6.0 (244/244).")}</p>
-      </div>
-      <div class="k-footer-col">
-        <h3>{_t(zh, "文档与上手", "Docs & Guides")}</h3>
-        <ul>
-          <li><a href="{docs_home}">{_t(zh, "文档总览", "Documentation Hub")}</a></li>
-          <li><a href="{qs}">{_t(zh, "5 分钟快速上手", "5-Min Quick Start")}</a></li>
-          <li><a href="{arch}">{_t(zh, "架构与 DDD 边界", "Architecture & DDD")}</a></li>
-          <li><a href="{cfg}">{_t(zh, "ACL / JSON 配置参考", "ACL & JSON Config")}</a></li>
-          <li><a href="{diag}">{_t(zh, "6 张架构图解", "6 Architecture Diagrams")}</a></li>
-        </ul>
-      </div>
-      <div class="k-footer-col">
-        <h3>{_t(zh, "协议与控制面", "Protocols & MaaS")}</h3>
-        <ul>
-          <li><a href="{proto}">{_t(zh, "全协议 L4/L7 数据面", "L4/L7 Protocols")}</a></li>
-          <li><a href="{maas}">{_t(zh, "AI / Kense MaaS 网关", "AI / Kense MaaS")}</a></li>
-          <li><a href="{cp}">{_t(zh, "控制面、见证与灾备", "Control Plane & Witness")}</a></li>
-          <li><a href="{labs}">{_t(zh, "6 组交互原理实验室", "6 Interactive Labs")}</a></li>
-        </ul>
-      </div>
-      <div class="k-footer-col">
-        <h3>{_t(zh, "验证、基准与发布", "Proofs & Releases")}</h3>
-        <ul>
-          <li><a href="{fv}">{_t(zh, "232/232 形式化验证 + CBMC", "232/232 Proofs + CBMC")}</a></li>
-          <li><a href="{bench}">{_t(zh, "13 协议基准实测", "13-Protocol Benchmarks")}</a></li>
-          <li><a href="{ga}">{_t(zh, "企业 GA 成熟度追踪", "Enterprise GA Status")}</a></li>
-          <li><a href="./install.sh">{_t(zh, "Linux 安装脚本", "Linux install.sh")}</a></li>
-          <li><a href="https://github.com/kense-labs/kfik">GitHub · kense-labs/kfik</a></li>
-        </ul>
-      </div>
-    </div>
-    <div class="k-footer-legal">
-      <span>© kfik v1.5.0 · Kense Labs · MIT License</span>
-      <a href="{docs_home}">{_t(zh, "kfik 官方文档", "kfik Documentation")}</a>
-    </div>
-  </div>
-</footer>"""
+    return render_unified_footer(zh)

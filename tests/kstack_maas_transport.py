@@ -16,11 +16,19 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
+
+if sys.version_info < (3, 11):
+    raise SystemExit(
+        "kstack_maas_transport.py requires Python 3.11+; "
+        f"found {sys.version_info.major}.{sys.version_info.minor}"
+    )
+
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
 from pathlib import Path

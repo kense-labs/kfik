@@ -54,7 +54,7 @@ kfik --version
 或直接运行多架构 OCI 镜像：
 
 ```sh
-docker run --rm ghcr.io/kense-labs/kfik:1.5.0 --version
+docker run --rm ghcr.io/kense-labs/kfik:1.5.1 --version
 ```
 
 全部平台归档（`linux-x86_64`、`linux-arm64`、`linux-x86_64-musl`、`linux-arm64-musl`）与 `SHA256SUMS` 均发布于 [GitHub Releases](https://github.com/kense-labs/kfik/releases)。
@@ -214,7 +214,7 @@ python3 -B scripts/check-enterprise-ga-status.py    # 版本与成熟度门禁�
 
 ## 成熟度与开放门禁
 
-当前版本 `v1.5.0` 的成熟度声明为 **`production-candidate`**（[`release.json`](release.json) · [企业 GA 准入清单](docs/ops/enterprise-ga-checklist.md)）。K 语言侧所有工程、形式化验证、双架构 CI 与 13/13 性能门禁已全部通过；在正式声明 Enterprise GA 前，以下三项外部运营门禁保持诚实开放：
+当前版本 `v1.5.1` 的成熟度声明为 **`production-candidate`**（[`release.json`](release.json) · [企业 GA 准入清单](docs/ops/enterprise-ga-checklist.md)）。在正式声明 Enterprise GA 前，以下三项外部运营门禁保持诚实开放：
 
 1. `published-long-soak` — 外部 24 小时以上类生产长跑稳定性报告。
 2. `independent-security-review` — 第三方独立安全审计签核。

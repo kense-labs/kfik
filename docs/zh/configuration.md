@@ -75,7 +75,7 @@ services "orders_svc" {
 
 - **限流**：支持本地无锁令牌桶及分布式 **Redis RESP2** 原子限流器（`gateway/resilience.k`）。
 - **熔断与重试**：三态熔断器（`Closed` → `Open` → `Half-Open`）、退避重试、被动异常摘除与主动 HTTP/TCP 健康探测。
-- **流量治理**：加权均衡、服务故障转移、异步流量镜像、粘滞 Cookie、路径改写、头修改、IP 黑白名单、CORS、gzip/deflate 压缩与 LRU 静态文件托管。
+- **流量治理**：加权均衡、服务故障转移、异步流量镜像、粘滞 Cookie、路径改写、头修改、IP 黑白名单、CORS、gzip/deflate/Brotli 压缩、可选静态 `.br`/`.gz` 预压缩资源（`static_precompressed = true`）与 LRU 静态文件托管。
 - **动态 Provider**：文件监听、Docker Unix Socket（`tests/docker_unix_contract.py`）、Kubernetes Ingress/CRD/Box 扩缩容（`gateway/box_scale.k`）与 `kfik control` 策略快照同步。
 
 ## 零中断 `SIGHUP` 热重载

@@ -90,8 +90,13 @@ def verify_concurrent_tunnels(connect, server, body):
 
 def idle_epoll_workers(pid):
     result = {}
+    # Kernel symbols vary and some runners mask wchan. Identify epoll_wait,
+    # epoll_pwait and epoll_pwait2 by the blocked syscall on those kernels.
+    epoll_calls = {"x86_64": {"232", "281", "441"}, "aarch64": {"22", "441"}}.get(os.uname().machine, set())
     for task in (Path("/proc") / str(pid) / "task").iterdir():
-        if "epoll" in (task / "wchan").read_text():
+        channel = (task / "wchan").read_text().strip()
+        if ("epoll" in channel or channel.startswith("ep_poll")
+                or (channel in ("0", "") and (task / "syscall").read_text().split()[0] in epoll_calls)):
             line, = (line for line in (task / "status").read_text().splitlines()
                      if line.startswith("voluntary_ctxt_switches:"))
             result[task.name] = int(line.split()[1])
@@ -113,6 +118,9 @@ def verify_idle(pid):
 
 
 def main(binary):
+    if not sys.platform.startswith("linux"):
+        print("SKIP: tunnel idle-worker verification requires Linux /proc")
+        return
     with tempfile.TemporaryDirectory() as work, socket.socket() as server:
         server.bind(("127.0.0.1", 0))
         server.listen()

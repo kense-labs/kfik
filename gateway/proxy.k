@@ -47,6 +47,44 @@ fn respond_edge_json_metric(
     return respond_edge_json(client, capture_only, keep_alive, status, json_body, out_resp, out_status);
 }
 
+fn service_has_model_revisions(cfg: GatewayConfig&, svc_idx: i64) -> bool {
+    if svc_idx < 0 || svc_idx >= cfg.services.len { return false; }
+    let svc .= cfg.services[svc_idx];
+    if svc.revision_count <= 0 { return false; }
+    for ri in svc.revision_count {
+        let child = find_service_index(cfg, cfg_str(cfg, svc.revisions[ri].service));
+        if child >= 0 && cfg.services[child].allowed_model_count > 0 { return true; }
+    }
+    return false;
+}
+
+fn select_model_revision_service(cfg: GatewayConfig&, svc_idx: i64, model: const u8[:]) -> i64 {
+    if svc_idx < 0 || svc_idx >= cfg.services.len || model.len == 0 { return -1; }
+    let svc .= cfg.services[svc_idx];
+    for ri in svc.revision_count {
+        let child = find_service_index(cfg, cfg_str(cfg, svc.revisions[ri].service));
+        if child >= 0 && cfg.services[child].allowed_model_count > 0 {
+            if model_is_allowed(model, cfg.services[child].allowed_models, cfg.services[child].allowed_model_count, cfg.buf) {
+                return child;
+            }
+        }
+    }
+    return -1;
+}
+
+fn body_has_multimodal_media(body: const u8[:]) -> bool {
+    return ascii_contains_ignore_case(body, "\"image_url\"")
+        || ascii_contains_ignore_case(body, "\"input_image\"")
+        || ascii_contains_ignore_case(body, "\"type\":\"file\"")
+        || ascii_contains_ignore_case(body, "\"type\": \"file\"");
+}
+
+fn append_openai_model_obj(out: u8[>..]&, id: const u8[:]) {
+    out.append("{\"id\":");
+    write_json_string(out, id);
+    out.append(",\"object\":\"model\",\"created\":1735000000,\"owned_by\":\"kpower\"}");
+}
+
 fn respond_edge_json_hdrs(
     client: Transport,
     capture_only: bool,
@@ -280,20 +318,20 @@ fn dial_upstream_conn(use_tls: bool, u_host: const u8[:], u_port: i32, connect_m
     if up_fd == -4 || up_fd == -6 { return false, 503; }
     if up_fd <= 0 { return false, 502; }
     if cancel != 0 && !dial_cancel_attach(cancel, up_fd) {
-        net::close(up_fd);
+        net_close(up_fd);
         return false, 502;
     }
     // Avoid Nagle + delayed-ACK stalls on upstream HTTP/1.1 and gRPC/H2 exchanges.
-    let _ = net::raw_set_nodelay((up_fd - 1) as! u64, true);
+    let _ = net_raw_set_nodelay((up_fd - 1) as! u64, true);
     let timeout_ms = min(request_ms, 2147483647) as! i32;
-    let _ = net::set_timeout(up_fd, timeout_ms, timeout_ms);
+    let _ = net_set_timeout(up_fd, timeout_ms, timeout_ms);
     var up_ssl: u64 = 0;
     var tls_ctx: u64 = 0;
     if use_tls {
         tls_ctx = tls_client_ctx_new(ca, ccert, ckey);
         if tls_ctx == 0 {
             if cancel != 0 { dial_cancel_detach(cancel); }
-            net::close(up_fd);
+            net_close(up_fd);
             return false, 502;
         }
         up_ssl = tls_client_prepare(tls_ctx, up_fd, u_host, h2);
@@ -321,7 +359,7 @@ fn dial_upstream_conn(use_tls: bool, u_host: const u8[:], u_port: i32, connect_m
             }
         }
     }
-    if first_deadline_ns <= 0 && !net::raw_set_nonblock((up_fd - 1) as! u64, false) {
+    if first_deadline_ns <= 0 && !net_raw_set_nonblock((up_fd - 1) as! u64, false) {
         if cancel != 0 { dial_cancel_detach(cancel); }
         upstream_close_raw(Transport { net_fd: up_fd, tls_ssl: up_ssl }, tls_ctx);
         return false, 502;
@@ -363,6 +401,7 @@ fn append_upstream_http1_fields(req: HttpMessage&, extra_req_hdrs: const u8[:], 
         if ascii_eq_ignore_case(kn, "Content-Length") { continue; }
         if ascii_eq_ignore_case(kn, "Connection") && !req.is_websocket { continue; }
         if ascii_eq_ignore_case(kn, "traceparent") { continue; }
+        if ascii_eq_ignore_case(kn, "tracestate") { continue; }
         if ascii_eq_ignore_case(kn, "X-Request-Id") { continue; }
         if req.managed_inference_request && (
             ascii_eq_ignore_case(kn, "Authorization") || ascii_eq_ignore_case(kn, "Proxy-Authorization") ||
@@ -428,6 +467,27 @@ fn is_valid_traceparent(tp: const u8[:]) -> bool {
     return trace_id_valid(t[3..35]) && trace_id_valid(t[36..52]) && is_lower_hex(t[53]) && is_lower_hex(t[54]);
 }
 
+fn is_valid_tracestate(value: const u8[:]) -> bool {
+    let state = trim_ascii(value);
+    if state.len == 0 || state.len > 512 || state[0] == ',' || state[state.len - 1] == ',' { return false; }
+    var member = 0;
+    var saw_value = false;
+    for byte in state {
+        if byte < 0x20 || byte > 0x7e { return false; }
+        if byte == ',' {
+            if !saw_value || member == 0 { return false; }
+            member = 0;
+            saw_value = false;
+        } else if byte == '=' {
+            if member == 0 { return false; }
+            saw_value = true;
+        } else if byte != ' ' {
+            member++;
+        }
+    }
+    return saw_value && member > 0;
+}
+
 fn trace_has_entropy(bytes: const u8[:]) -> bool {
     for i in bytes.len {
         if bytes[i] != 0 { return true; }
@@ -443,6 +503,9 @@ fn prepare_trace_and_req_id(
     let in_tp, has_tp = msg_header(req, "traceparent");
     let tp = trim_ascii(in_tp);
     let w3c = has_tp && is_valid_traceparent(tp);
+    let in_ts, has_ts = msg_header(req, "tracestate");
+    let ts = trim_ascii(in_ts);
+    let tracestate = w3c && has_ts && is_valid_tracestate(ts);
     var b3_trace: u8[>..] = [];
     var sampled = true;
     let b3 = !w3c && trace_extract_b3(req, b3_trace, sampled);
@@ -489,6 +552,11 @@ fn prepare_trace_and_req_id(
         }
     }
     extra_req_hdrs.append("\r\n");
+    if tracestate {
+        extra_req_hdrs.append("tracestate: ");
+        extra_req_hdrs.append(ts);
+        extra_req_hdrs.append("\r\n");
+    }
     out_extra_resp_hdrs.append(extra_req_hdrs[start..]);
     return true;
 }
@@ -750,7 +818,7 @@ fn forward_request_impl_ex(
             }
 
             // Upgraded connections may enter the blocking WebSocket relay.
-            if out_resp.status_code == 101 && !net::raw_set_nonblock((cand_t.net_fd - 1) as! u64, false) {
+            if out_resp.status_code == 101 && !net_raw_set_nonblock((cand_t.net_fd - 1) as! u64, false) {
                 upstream_close_raw(cand_t, tls_ctx);
                 last_status = 502;
                 last_err_kind = HTTP_EXCHANGE_READ;
@@ -1183,6 +1251,9 @@ fn execute_edge_request_ex(
 
     let rt_idx = match_edge_router(req, cfg);
     if rt_idx < 0 {
+        if bytes_eq(method, "GET") && bytes_eq(path, "/health") {
+            return respond_edge_json_metric(client, capture_only, req.keep_alive, 200, "{\"status\":\"ok\"}", out_resp, tmp_status, stats, start_us);
+        }
         stats.rejected_requests += 1;
         return respond_edge_json_metric(client, capture_only, req.keep_alive, 404, "{\"error\":{\"code\":\"no_route\",\"message\":\"no matching gateway route\"}}", out_resp, tmp_status, stats, start_us);
     }
@@ -1198,7 +1269,7 @@ fn execute_edge_request_ex(
             stats, out_resp, out_extra_resp_hdrs, h2_stream_id, out_streamed, up_pool, start_us, h2_conn, "", http1_relay);
     }
     let svc_name = cfg_str(cfg, rt.service);
-    let svc_idx = if rt.resolved_service_idx >= 0 && rt.resolved_service_idx < cfg.services.len {
+    var svc_idx = if rt.resolved_service_idx >= 0 && rt.resolved_service_idx < cfg.services.len {
         rt.resolved_service_idx
     } else {
         find_service_index(cfg, svc_name)
@@ -1354,12 +1425,67 @@ fn execute_edge_request_ex(
     }
 
     let eff_path = if rt.middleware_count > 0 { eff_path_buf[..] } else { path };
+    let has_model_revs = service_has_model_revisions(cfg, svc_idx);
+    if has_model_revs && bytes_eq(method, "GET") {
+        if bytes_eq(eff_path, "/v1/models") {
+            var models_json: u8[>..] = [];
+            models_json.append("{\"object\":\"list\",\"data\":[");
+            var emitted: i64 = 0;
+            for ri in cfg.services[svc_idx].revision_count {
+                let child = find_service_index(cfg, cfg_str(cfg, cfg.services[svc_idx].revisions[ri].service));
+                if child >= 0 && cfg.services[child].allowed_model_count > 0 {
+                    if emitted > 0 { models_json.push(','); }
+                    append_openai_model_obj(models_json, cfg_str(cfg, cfg.services[child].allowed_models[0]));
+                    emitted++;
+                }
+            }
+            models_json.append("]}");
+            return respond_edge_json_hdrs(client, capture_only, req.keep_alive, 200, models_json, out_extra_resp_hdrs, out_resp, tmp_status, stats, start_us);
+        }
+        if starts_with(eff_path, "/v1/models/") && eff_path.len > 11 {
+            let req_mid = eff_path[11..];
+            var match_child = select_model_revision_service(cfg, svc_idx, req_mid);
+            if match_child < 0 {
+                match_child = find_service_index(cfg, cfg_str(cfg, cfg.services[svc_idx].revisions[0].service));
+            }
+            if match_child >= 0 && cfg.services[match_child].allowed_model_count > 0 {
+                var model_json: u8[>..] = [];
+                append_openai_model_obj(model_json, cfg_str(cfg, cfg.services[match_child].allowed_models[0]));
+                return respond_edge_json_hdrs(client, capture_only, req.keep_alive, 200, model_json, out_extra_resp_hdrs, out_resp, tmp_status, stats, start_us);
+            }
+        }
+    }
+
     var op: u8[>..] = [];
     var maas_model: u8[>..] = [];
     var maas_cache_key: u8[>..] = [];
     var maas_err: u8[>..] = [];
     var maas_stream = false;
-    let maas_rc = openai_inspect_request_ex(method, eff_path, msg_str(req, req.body), op, maas_model, maas_stream, maas_cache_key, maas_err);
+    var maas_rc = openai_inspect_request_ex(method, eff_path, msg_str(req, req.body), op, maas_model, maas_stream, maas_cache_key, maas_err);
+    if has_model_revs && maas_rc == 400 && bytes_eq(maas_err, "OpenAI request requires bounded non-empty 'model'") {
+        let req_body = msg_str(req, req.body);
+        var auto_child: i64 = -1;
+        if body_has_multimodal_media(req_body) {
+            auto_child = select_model_revision_service(cfg, svc_idx, "Unlimited-OCR-2");
+        }
+        if auto_child < 0 {
+            auto_child = find_service_index(cfg, cfg_str(cfg, cfg.services[svc_idx].revisions[0].service));
+        }
+        if auto_child >= 0 {
+            svc_idx = auto_child;
+            if cfg.services[auto_child].allowed_model_count > 0 {
+                maas_model.append(cfg_str(cfg, cfg.services[auto_child].allowed_models[0]));
+            }
+            var sdoc: json::Node[>..] = [];
+            var sdec: u8[>..] = [];
+            let sroot, _ = json::parse(req_body, sdoc, sdec);
+            if sroot {
+                let st, sok = json::as_bool(json::member(sroot, "stream"));
+                if sok { maas_stream = st; }
+            }
+            maas_rc = 200;
+        }
+    }
     if maas_rc >= 400 {
         stats.rejected_requests += 1;
         var me_body: u8[>..] = [];
@@ -1367,6 +1493,12 @@ fn execute_edge_request_ex(
         write_json_string(me_body, maas_err);
         me_body.append("}}");
         return respond_edge_json_metric(client, capture_only, req.keep_alive, maas_rc, me_body, out_resp, tmp_status, stats, start_us);
+    }
+    if has_model_revs && maas_rc == 200 && maas_model.len > 0 {
+        let mr_idx = select_model_revision_service(cfg, svc_idx, maas_model);
+        if mr_idx >= 0 {
+            svc_idx = mr_idx;
+        }
     }
     if maas_rc == 200 && maas_model.len > 0 && cfg.services[svc_idx].allowed_model_count > 0 {
         if !model_is_allowed(maas_model, cfg.services[svc_idx].allowed_models, cfg.services[svc_idx].allowed_model_count, cfg.buf) {
@@ -1775,6 +1907,7 @@ fn execute_edge_forward(client: Transport, capture_only: bool, req: HttpMessage&
                 eff_path,
                 req,
                 out_resp,
+                cfg.services[svc_idx].static_precompressed,
             );
             if compress_enabled {
                 let _ = maybe_compress_response(req, out_resp, compress_min, compress_lvl, out_extra_resp_hdrs);
@@ -2775,15 +2908,15 @@ fn publish_edge_metrics(wakeup: i64, metrics: EdgeMetricMsg) {
 }
 
 fn edge_close_idle(fd: i64, ssl: u64, ctx: u64, h2_wakeup: H2Wakeup = H2Wakeup { .. }, nonblocking: bool = false) {
-    if ssl != 0 && (nonblocking || net::raw_set_nonblock((fd - 1) as! u64, true)) {
+    if ssl != 0 && (nonblocking || net_raw_set_nonblock((fd - 1) as! u64, true)) {
         tls_close(ssl);
     } else {
         tls_discard(ssl);
     }
-    net::close(fd);
+    net_close(fd);
     tls_ctx_free(ctx);
-    if h2_wakeup.reader > 0 { net::close(h2_wakeup.reader); }
-    if h2_wakeup.writer > 0 { net::close(h2_wakeup.writer); }
+    if h2_wakeup.reader > 0 { net_close(h2_wakeup.reader); }
+    if h2_wakeup.writer > 0 { net_close(h2_wakeup.writer); }
 }
 
 fn edge_publish_idle(idle: EdgeIdleConn, tunnels: const TunnelInbox[:] = [], relay: Http1Relay? = null) -> bool {
@@ -2803,12 +2936,12 @@ fn edge_step_tls_accept(job: const EdgeConnJob&, ssl: u64&) -> i32 {
     if now >= deadline { return -1; }
     let fd = (job.client_fd - 1) as! u64;
     if ssl == 0 {
-        if !net::raw_set_nonblock(fd, true) { return -1; }
+        if !net_raw_set_nonblock(fd, true) { return -1; }
         ssl = tls_server_prepare(job.tls_ctx, job.client_fd);
         if ssl == 0 { return -1; }
     }
     let result = tls_server_handshake_step(ssl);
-    if result == 1 { return if net::raw_set_nonblock(fd, false) { 1 } else { -1 }; }
+    if result == 1 { return if net_raw_set_nonblock(fd, false) { 1 } else { -1 }; }
     if result != -2 && result != -3 { return -1; }
 
     var pending = copy(job);
@@ -3304,7 +3437,7 @@ fn edge_local_step_tls_accept(conn: EdgeLocalConn&) -> i32 {
     let fd = (conn.client_fd - 1) as! u64;
     if conn.tls_ssl == 0 {
         if !conn.client_nonblock {
-            if !net::raw_set_nonblock(fd, true) { return -1; }
+            if !net_raw_set_nonblock(fd, true) { return -1; }
             conn.client_nonblock = true;
         }
         conn.tls_ssl = tls_server_prepare(conn.tls_ctx, conn.client_fd);
@@ -3447,9 +3580,9 @@ fn edge_local_step_conn_cfg(
     let resuming = conn.resumed_http1 || conn.session_image.len > 0 || conn.has_local_relay || conn.h2_local_slot >= 0;
     if !resuming {
         if conn.tls_deadline_ns == 0 && conn.client_fd > 0 {
-            let _ = net::set_timeout(conn.client_fd, EDGE_CLIENT_IO_TIMEOUT_MS, EDGE_CLIENT_IO_TIMEOUT_MS);
-            if !conn.is_tcp { let _ = net::raw_set_nodelay((conn.client_fd - 1) as! u64, true); }
-            if !conn.client_nonblock && net::raw_set_nonblock((conn.client_fd - 1) as! u64, true) {
+            let _ = net_set_timeout(conn.client_fd, EDGE_CLIENT_IO_TIMEOUT_MS, EDGE_CLIENT_IO_TIMEOUT_MS);
+            if !conn.is_tcp { let _ = net_raw_set_nodelay((conn.client_fd - 1) as! u64, true); }
+            if !conn.client_nonblock && net_raw_set_nonblock((conn.client_fd - 1) as! u64, true) {
                 conn.client_nonblock = true;
             }
         }
@@ -3460,7 +3593,7 @@ fn edge_local_step_conn_cfg(
                 edge_ep_detach_conn(ep, ep_origins, conn, false);
                 tls_discard(conn.tls_ssl);
                 conn.tls_ssl = 0;
-                net::close(conn.client_fd);
+                net_close(conn.client_fd);
                 var rej = GatewayRuntimeStats { rejected_requests: 1, .. };
                 edge_stats_publish_local(init.shared_stats, rej, 0, false);
                 publish_edge_metrics(init.wakeup, EdgeMetricMsg { listener_id: conn.listener_id, cancel: conn.cancel, complete: true, .. });
@@ -3522,12 +3655,12 @@ fn edge_local_step_conn_cfg(
             use_h2 = tls_alpn_proto(ssl, alpn) && bytes_eq(alpn, "h2");
         } else {
             init_buf.append(conn.probe_prefix);
-            if init_buf.len == 0 && !sock_ready && net::poll_read(t.net_fd, 0) == 0 {
+            if init_buf.len == 0 && !sock_ready && net_poll_read(t.net_fd, 0) == 0 {
                 probing = true;
             } else {
                 var closed = false;
                 loop {
-                    let read = net::read_some(t.net_fd, init_buf, 24 - init_buf.len);
+                    let read = net_read_some(t.net_fd, init_buf, 24 - init_buf.len);
                     if read == -2 {
                         probing = true;
                         break;
@@ -3772,8 +3905,8 @@ fn edge_local_step_conn_cfg(
         worker_recorded += spool.recorded_count;
         transport_close(t);
         conn.tls_ssl = 0;
-        if h2_park.wakeup.reader > 0 { net::close(h2_park.wakeup.reader); }
-        if h2_park.wakeup.writer > 0 { net::close(h2_park.wakeup.writer); }
+        if h2_park.wakeup.reader > 0 { net_close(h2_park.wakeup.reader); }
+        if h2_park.wakeup.writer > 0 { net_close(h2_park.wakeup.writer); }
         conn.h2_wakeup = H2Wakeup { .. };
     }
 
@@ -3901,7 +4034,7 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
                         copy_from(s, job.cursors);
                         cspan = Span { off: local_cursors.items.range_index(s), len: s.len };
                     }
-                    let cnb = job.client_fd > 0 && net::raw_set_nonblock((job.client_fd - 1) as! u64, true);
+                    let cnb = job.client_fd > 0 && net_raw_set_nonblock((job.client_fd - 1) as! u64, true);
                     let accept_now = clock_ns();
                     var job_unhealthy = false;
                     for ui in 64 { if job.unhealthy_mask[ui] != 0 { job_unhealthy = true; break; } }
@@ -4381,14 +4514,14 @@ fn serve_mgmt_connection_ex(
     mstore: ManagedServiceStore&,
     listeners: GatewayListeners? = null,
 ) {
-    let _ = net::set_timeout(fd, 15000, 15000);
+    let _ = net_set_timeout(fd, 15000, 15000);
     var peer: u8[>..] = [];
     let _ = peer_ip(fd, peer);
     var ssl: u64 = 0;
     if tls_ctx != 0 {
         ssl = tls_accept(tls_ctx, fd);
         if ssl == 0 {
-            net::close(fd);
+            net_close(fd);
             return;
         }
     }
@@ -4616,7 +4749,7 @@ fn run_gateway_server_full(
         } else if listener.is_http3 {
             if ready_port_out == 0 { ready_port_out = quic_listener_port(listener.quic_listener); }
         } else {
-            ready_port_out = net::local_port(listener.fd);
+            ready_port_out = net_local_port(listener.fd);
             break;
         }
     }
@@ -4638,7 +4771,7 @@ fn run_gateway_server_full(
         }
         let mh, mp, mok = split_host_port(cfg_str(cfg, cfg.management_address), 9444);
         if mok {
-            mgmt_listener = net::listen_tcp(mh, mp);
+            mgmt_listener = net_listen_tcp(mh, mp);
             if mgmt_listener <= 0 {
                 write_stderr("kgateway: failed to bind management listener\n");
                 return 1;
@@ -4649,7 +4782,7 @@ fn run_gateway_server_full(
                 mgmt_tls = node_api_build_tls_ctx(cfg);
                 if mgmt_tls == 0 {
                     write_stderr("kgateway: failed configuring management TLS/mTLS\n");
-                    net::close(mgmt_listener);
+                    net_close(mgmt_listener);
                     return 1;
                 }
             }
@@ -4757,8 +4890,8 @@ fn run_gateway_server_full(
         write_stderr("kgateway: failed opening edge readiness notification pipe\n");
         return 1;
     }
-    defer net::close(wakeup_read);
-    defer net::close(wakeup_write);
+    defer net_close(wakeup_read);
+    defer net_close(wakeup_write);
     let upstream_cache = upstream_cache_new(max(n_workers * 128, 1024) as! i32);
     if upstream_cache == 0 {
         write_stderr("kgateway: failed opening upstream connection cache\n");
@@ -4814,8 +4947,8 @@ fn run_gateway_server_full(
     while tunnels.len > tunnel_ids.len {
         let last = tunnels[tunnels.len - 1];
         channel::release(last.jobs);
-        net::close(last.reader);
-        net::close(last.writer);
+        net_close(last.reader);
+        net_close(last.writer);
         if last.active != 0 { counter_free(last.active); }
         tunnels.pop();
     }
@@ -4840,8 +4973,8 @@ fn run_gateway_server_full(
         });
         if wid < 0 {
             channel::release(winbox.jobs);
-            net::close(wreader);
-            net::close(wwriter);
+            net_close(wreader);
+            net_close(wwriter);
             break;
         }
         edge_inboxes.push(winbox);
@@ -5160,13 +5293,13 @@ fn run_gateway_server_full(
                     var cpip: u8[>..] = [];
                     let _ = peer_ip(cfd, cpip);
                     if !ip_allowed(cpip, cfg.entrypoints[match_ei].allowed_ips, cfg.entrypoints[match_ei].allowed_ip_count, cfg.buf) {
-                        net::close(cfd);
+                        net_close(cfd);
                         stats.rejected_requests += 1;
                         continue;
                     }
                 }
                 if match_ei >= 0 && !edge_conn_admit(listener.active, cfg.entrypoints[match_ei].max_connections) {
-                    net::close(cfd);
+                    net_close(cfd);
                     stats.rejected_requests += 1;
                     continue;
                 }
@@ -5175,7 +5308,7 @@ fn run_gateway_server_full(
                 let cancel = dial_cancel_new();
                 if !dial_cancel_attach(cancel, cfd) || !tls_ctx_retain(listener.tls) {
                     dial_cancel_free(cancel);
-                    net::close(cfd);
+                    net_close(cfd);
                     stats.rejected_requests++;
                     continue;
                 }
@@ -5220,7 +5353,7 @@ fn run_gateway_server_full(
                 rr_seq++;
                 if !edge_worker_send(target_inbox, job) {
                     dial_cancel_free(cancel);
-                    net::close(cfd);
+                    net_close(cfd);
                     tls_ctx_free(listener.tls);
                     stats.rejected_requests += 1;
                     continue;
@@ -5231,7 +5364,7 @@ fn run_gateway_server_full(
             }
         }
         if mgmt_listener > 0 && read_ready[mgmt_index] != 0 && !stop_requested() {
-            let mfd = net::accept(mgmt_listener, 0);
+            let mfd = net_accept(mgmt_listener, 0);
             if mfd > 0 {
                 edge_stats_apply_shared(shared_stats, stats, spool);
                 stats.active_connections = 0;
@@ -5255,7 +5388,7 @@ fn run_gateway_server_full(
 
     let drain = clock_ns() + cfg.shutdown_timeout_secs * 1000000000;
     stream_drain_publish(drain);
-    if mgmt_listener > 0 { net::close(mgmt_listener); }
+    if mgmt_listener > 0 { net_close(mgmt_listener); }
     for listener in live.listeners { close_gateway_listener(listener); }
     for inbox in tunnels {
         channel::close(inbox.jobs);
@@ -5285,13 +5418,13 @@ fn run_gateway_server_full(
     edge_stats_apply_shared(shared_stats, stats, spool);
     for winbox in edge_inboxes {
         channel::release(winbox.jobs);
-        net::close(winbox.reader);
-        net::close(winbox.writer);
+        net_close(winbox.reader);
+        net_close(winbox.writer);
     }
     for inbox in tunnels {
         channel::release(inbox.jobs);
-        net::close(inbox.reader);
-        net::close(inbox.writer);
+        net_close(inbox.reader);
+        net_close(inbox.writer);
         if inbox.active != 0 { counter_free(inbox.active); }
     }
     acme_challenges_reset(acme_runtime, 0);

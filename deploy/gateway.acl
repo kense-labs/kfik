@@ -4,9 +4,9 @@ mode {
 
 managed {
   gateway_id = "kgw-edge-01"
-  state_file = "/var/lib/kgateway/snapshot.json"
+  state_file = "/var/lib/kfik/snapshot.json"
   usage_spool {
-    directory = "/var/lib/kgateway/usage"
+    directory = "/var/lib/kfik/usage"
     cloud_ingest_endpoint = "https://control:9443/v1/api/__local/usage/ingest"
     cloud_ingest_token_env = "CONTROL_USAGE_TOKEN"
     cloud_ingest_server_ca_file = "/etc/kgateway/pki/ca.crt"
@@ -15,7 +15,7 @@ managed {
     signing_key_file = "/etc/kgateway/pki/svc_sign.pem"
     signing_kid = "kense-sign-1"
     issuer = "https://control:9443"
-    budget_state_file = "/var/lib/kgateway/runtime.sqlite"
+    budget_state_file = "/var/lib/kfik/runtime.sqlite"
     revocation_max_age_sec = 60
   }
 }

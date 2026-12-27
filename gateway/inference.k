@@ -14,6 +14,144 @@ fn openai_request_body_operation(method: const u8[:], path: const u8[:]) -> cons
     return "";
 }
 
+fn json_skip_ws(b: const u8[:], start: i64) -> i64 {
+    var p = start;
+    while p < b.len && (b[p] == ' ' || b[p] == '\t' || b[p] == '\r' || b[p] == '\n') { p++; }
+    return p;
+}
+
+fn json_skip_string(b: const u8[:], start: i64) -> i64 {
+    if start >= b.len || b[start] != '"' { return -1; }
+    var p = start + 1;
+    while p < b.len {
+        let c = b[p];
+        if c == '"' { return p + 1; }
+        if c == '\\' {
+            p += 2;
+            continue;
+        }
+        p++;
+    }
+    return -1;
+}
+
+fn json_skip_value(b: const u8[:], start: i64) -> i64 {
+    var p = json_skip_ws(b, start);
+    if p >= b.len { return -1; }
+    let c = b[p];
+    if c == '"' { return json_skip_string(b, p); }
+    if c == '{' || c == '[' {
+        var depth: i64 = 1;
+        p++;
+        while p < b.len && depth > 0 {
+            let ch = b[p];
+            if ch == '"' {
+                p = json_skip_string(b, p);
+                if p < 0 { return -1; }
+                continue;
+            }
+            if ch == '{' || ch == '[' { depth++; }
+            else if ch == '}' || ch == ']' { depth--; }
+            p++;
+        }
+        return if depth == 0 { p } else { -1 };
+    }
+    while p < b.len {
+        let ch = b[p];
+        if ch == ',' || ch == '}' || ch == ']' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' { break; }
+        p++;
+    }
+    return p;
+}
+
+// Zero-DOM top-level scanner for large (>64KB) multimodal/OCR OpenAI requests:
+// avoids building a multi-MB JSON DOM over base64 image/PDF payloads.
+fn openai_fast_scan_large_body(
+    body: const u8[:],
+    is_embeddings: bool,
+    out_model: u8[>..]&,
+    out_is_stream: bool&,
+    out_cache_key: u8[>..]&,
+    out_err: u8[>..]&,
+) -> i32 {
+    var p = json_skip_ws(body, 0);
+    if p >= body.len || body[p] != '{' {
+        out_err.append("OpenAI request body must be a JSON object");
+        return 400;
+    }
+    p = json_skip_ws(body, p + 1);
+    var found_model = false;
+    while p < body.len && body[p] != '}' {
+        if body[p] != '"' { return 0; }
+        let kend = json_skip_string(body, p);
+        if kend < 0 { return 0; }
+        let key = body[p + 1..kend - 1];
+        p = json_skip_ws(body, kend);
+        if p >= body.len || body[p] != ':' { return 0; }
+        p = json_skip_ws(body, p + 1);
+        if bytes_eq(key, "model") {
+            if p >= body.len || body[p] != '"' { return 0; }
+            let vend = json_skip_string(body, p);
+            if vend < 0 { return 0; }
+            let raw_m = body[p + 1..vend - 1];
+            // Fall back to full JSON parser if model contains escape sequences.
+            for i in raw_m.len {
+                if raw_m[i] == '\\' { return 0; }
+            }
+            let tm = trim_ascii(raw_m);
+            if tm.len == 0 || tm.len > OPENAI_MAX_MODEL_LEN {
+                out_err.append("OpenAI request requires bounded non-empty 'model'");
+                return 400;
+            }
+            out_model.clear();
+            out_model.append(tm);
+            found_model = true;
+            p = vend;
+        } else if bytes_eq(key, "stream") && !is_embeddings {
+            let vend = json_skip_value(body, p);
+            if vend < 0 { return 0; }
+            let sv = body[p..vend];
+            if bytes_eq(sv, "true") { out_is_stream = true; }
+            else if bytes_eq(sv, "false") { out_is_stream = false; }
+            p = vend;
+        } else if bytes_eq(key, "prompt_cache_key") {
+            if p >= body.len || body[p] != '"' { return 0; }
+            let vend = json_skip_string(body, p);
+            if vend < 0 { return 0; }
+            let raw_k = body[p + 1..vend - 1];
+            for i in raw_k.len {
+                if raw_k[i] == '\\' { return 0; }
+            }
+            if raw_k.len > OPENAI_MAX_CACHE_KEY_LEN {
+                out_err.append("OpenAI prompt_cache_key exceeds 256 bytes");
+                return 400;
+            }
+            let tk = trim_ascii(raw_k);
+            if tk.len > 0 {
+                out_cache_key.clear();
+                out_cache_key.append(tk);
+            }
+            p = vend;
+        } else {
+            p = json_skip_value(body, p);
+            if p < 0 { return 0; }
+        }
+        p = json_skip_ws(body, p);
+        if p < body.len && body[p] == ',' {
+            p = json_skip_ws(body, p + 1);
+            continue;
+        }
+        if p < body.len && body[p] == '}' { break; }
+        return 0;
+    }
+    if p >= body.len || body[p] != '}' { return 0; }
+    if !found_model {
+        out_err.append("OpenAI request requires bounded non-empty 'model'");
+        return 400;
+    }
+    return 200;
+}
+
 // Inspects closed OpenAI-compatible MaaS routes (`/v1/models`, `/v1/chat/completions`,
 // `/v1/completions`, `/v1/embeddings`). Returns:
 //   0   -> not an OpenAI MaaS endpoint
@@ -47,6 +185,14 @@ fn openai_inspect_request_ex(
     if body.len == 0 {
         out_err.append("OpenAI request requires JSON body");
         return 400;
+    }
+    if body.len > 65536 {
+        let fast_rc = openai_fast_scan_large_body(body, bytes_eq(operation, "maas.embeddings.create"), out_model, out_is_stream, out_cache_key, out_err);
+        if fast_rc != 0 { return fast_rc; }
+        out_model.clear();
+        out_cache_key.clear();
+        out_err.clear();
+        out_is_stream = false;
     }
     var doc: json::Node[>..] = [];
     var dec: u8[>..] = [];

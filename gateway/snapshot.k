@@ -4,6 +4,9 @@ import std;
 import os;
 import json;
 
+let SNAPSHOT_STATE_SCHEMA = "kgateway.snapshot-state.v1";
+let SNAPSHOT_STATE_LEGACY_SCHEMA = "kfik.snapshot-state.v1";
+
 root struct ManagedSnapshotStore {
     state_file: u8[>..] = [],
     generation: i64 = 0,
@@ -23,7 +26,9 @@ fn snapshot_save_atomic(
 ) -> bool {
     if path.len == 0 { return true; }
     var raw: u8[>..] = [];
-    raw.append("{\"acl\":");
+    raw.append("{\"schema\":");
+    write_json_string(raw, SNAPSHOT_STATE_SCHEMA);
+    raw.append(",\"acl\":");
     write_json_string(raw, acl);
     raw.append(",\"checksum\":");
     write_json_string(raw, checksum);
@@ -54,16 +59,27 @@ fn snapshot_load(store: ManagedSnapshotStore&, path: const u8[:], cfg: GatewayCo
         var decoded: u8[>..] = [];
         let root, _ = json::parse(content, doc, decoded);
         if !root { return false; }
+        let schema_node = json::member(root, "schema");
+        if schema_node {
+            let schema, schema_ok = json::as_string(schema_node);
+            if !schema_ok || (!bytes_eq(schema, SNAPSHOT_STATE_SCHEMA) && !bytes_eq(schema, SNAPSHOT_STATE_LEGACY_SCHEMA)) {
+                return false;
+            }
+        }
         let g, gok = json::as_i64(json::member(root, "generation"));
         let acl, aok = json::as_string(json::member(root, "acl"));
         let cksum, cok = json::as_string(json::member(root, "checksum"));
         let ts, _ = json::as_string(json::member(root, "updated_at"));
-        if !gok || !aok { return false; }
+        if !gok || !aok || g < 0 { return false; }
 
         var candidate = GatewayConfig { .. };
         var err: u8[>..] = [];
         if !parse_and_validate_gateway_config(acl, candidate, err) { return false; }
 
+        if cok {
+            var expected_checksum: u8[>..] = [];
+            if !sha256_hex(acl, expected_checksum) || !bytes_eq(expected_checksum, cksum) { return false; }
+        }
         gen = g;
         acl_copy.append(acl);
         if cok { cksum_copy.append(cksum); }

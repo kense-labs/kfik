@@ -275,9 +275,12 @@ fn test_b3_tracing_and_observability_toggle() {
     req_hdrs.clear();
     resp_hdrs.clear();
     make_res_req("GET", "/", "traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00", "", "", "", "", req);
+    req.h_names.push(kgateway::arena_push(req.buf, "tracestate"));
+    req.h_vals.push(kgateway::arena_push(req.buf, "vendor1=value1,vendor2=value2"));
     assert(kgateway::prepare_trace_and_req_id(req, req_hdrs, resp_hdrs));
     assert(kgateway::find_bytes(resp_hdrs, "traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-") >= 0);
     assert(kgateway::find_bytes(resp_hdrs, "-00\r\nx-request-id:") >= 0);
+    assert(kgateway::find_bytes(resp_hdrs, "tracestate: vendor1=value1,vendor2=value2\r\n") >= 0);
 
     // 4. observability { tracing_enabled = false } skips traceparent injection in execute_edge_request
     let l_srv = net::listen_tcp("127.0.0.1", 0);

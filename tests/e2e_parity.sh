@@ -70,16 +70,21 @@ PY
 echo "[1/21] CLI --version / --help / ACL validates / 5-artifact contract registry parity..."
 # Read the complete output before matching so pipefail still checks the program's exit.
 "$BIN" --version >"$TMP/version.txt"
-grep -q "kfik 1.5.0" "$TMP/version.txt"
+grep -q "kfik 1.5.1" "$TMP/version.txt"
 "$BIN" --help >"$TMP/help.txt"
 grep -q "kfik registry" "$TMP/help.txt"
-registry_flags=()
+registry_mode=""
 if grep -q '"title": "kgateway registered API"' "$RUST_REPO/contracts/openapi.json"; then
-    registry_flags+=(--legacy-registry)
+    registry_mode="--legacy-registry"
 fi
 "$BIN" validate --config "$ROOT/deploy/gateway.acl" | grep -q "OK: valid gateway configuration"
-"$BIN" registry "${registry_flags[@]}" --config "$RUST_REPO/deploy/kstack/control.json" --out "$TMP/reg_k"
-"$BIN" registry "${registry_flags[@]}" --config "$RUST_REPO/deploy/kstack/control.json" --output "$TMP/reg_k2"
+if [ -n "$registry_mode" ]; then
+    "$BIN" registry "$registry_mode" --config "$RUST_REPO/deploy/kstack/control.json" --out "$TMP/reg_k"
+    "$BIN" registry "$registry_mode" --config "$RUST_REPO/deploy/kstack/control.json" --output "$TMP/reg_k2"
+else
+    "$BIN" registry --config "$RUST_REPO/deploy/kstack/control.json" --out "$TMP/reg_k"
+    "$BIN" registry --config "$RUST_REPO/deploy/kstack/control.json" --output "$TMP/reg_k2"
+fi
 cmp -s "$TMP/reg_k/openapi.json" "$RUST_REPO/contracts/openapi.json"
 for f in openapi.json routers.acl client.rs client.go manifest.json; do
     test -s "$TMP/reg_k/$f"

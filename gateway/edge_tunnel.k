@@ -95,8 +95,8 @@ fn tunnel_free(pool: slice_pool<u8>&, data: Span) {
 }
 
 fn tunnel_close_flow_pipe(flow: TunnelFlow&) {
-    if flow.pipe_r > 0 { net::close(flow.pipe_r); flow.pipe_r = 0; }
-    if flow.pipe_w > 0 { net::close(flow.pipe_w); flow.pipe_w = 0; }
+    if flow.pipe_r > 0 { net_close(flow.pipe_r); flow.pipe_r = 0; }
+    if flow.pipe_w > 0 { net_close(flow.pipe_w); flow.pipe_w = 0; }
     flow.pipe_pending = 0;
 }
 
@@ -112,7 +112,7 @@ fn tunnel_flush(pool: slice_pool<u8>&, dst: i64, flow: TunnelFlow&, now: i64) ->
         }
         return true;
     }
-    let sent = net::write_some(dst, pool.items[flow.pending.off + flow.offset..flow.pending.off + flow.pending.len]);
+    let sent = net_write_some(dst, pool.items[flow.pending.off + flow.offset..flow.pending.off + flow.pending.len]);
     if sent < 0 { return false; }
     flow.offset += sent;
     if flow.offset == flow.pending.len {
@@ -141,7 +141,7 @@ fn tunnel_read(pool: slice_pool<u8>&, src: i64, dst: i64, flow: TunnelFlow&,
             let rc = splice_in_out(src, dst, flow.pipe_r, flow.pipe_w, flow.pipe_pending, 524288, moved);
             if rc == 0 { return 0; }
             if rc == -2 {
-                if tcp && net::shutdown_write(dst) {
+                if tcp && net_shutdown_write(dst) {
                     flow.eof = true;
                     return 0;
                 }
@@ -163,7 +163,7 @@ fn tunnel_read(pool: slice_pool<u8>&, src: i64, dst: i64, flow: TunnelFlow&,
     let rc = tcp_forward_chunk(src, dst, fwd_buf, if flow.large { 262144 } else { 131072 }, scratch, moved);
     if rc == 0 { return 0; }
     if rc == -2 {
-        if tcp && net::shutdown_write(dst) {
+        if tcp && net_shutdown_write(dst) {
             flow.eof = true;
             return 0;
         }
@@ -322,8 +322,8 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
                 let image, ok = from_bytes<EdgeIdleConn[>..]>(scratch);
                 if !ok { continue; }
                 for item in image {
-                    if item.job.client_fd > 0 { let _ = net::raw_set_nodelay((item.job.client_fd - 1) as! u64, true); }
-                    if item.job.relay_fd > 0 { let _ = net::raw_set_nodelay((item.job.relay_fd - 1) as! u64, true); }
+                    if item.job.client_fd > 0 { let _ = net_raw_set_nodelay((item.job.client_fd - 1) as! u64, true); }
+                    if item.job.relay_fd > 0 { let _ = net_raw_set_nodelay((item.job.relay_fd - 1) as! u64, true); }
                     let saved = tunnel_save(pool, scratch);
                     let sock = TunnelSocket { active: true, image: saved, client_fd: item.job.client_fd, relay_fd: item.job.relay_fd,
                         cancel: item.job.cancel, is_tcp: item.job.is_tcp, expires: item.job.wake_at_ns, .. };
@@ -497,7 +497,7 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
                             }
                             if rc == 3 {
                                 let dst = b_dst[bi];
-                                if sockets[slot].is_tcp && net::shutdown_write(dst) {
+                                if sockets[slot].is_tcp && net_shutdown_write(dst) {
                                     if is_origin { sockets[slot].down.eof = true; } else { sockets[slot].up.eof = true; }
                                     if !sockets[slot].up.eof || !sockets[slot].down.eof {
                                         tunnel_sync_epoll(ep, slot, sockets[slot]);

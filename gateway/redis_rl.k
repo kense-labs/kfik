@@ -131,11 +131,11 @@ fn redis_rate_limit_check(
         return if fail_open { 200 } else { 503 };
     }
 
-    let fd = net::connect_tcp(host, port, 1500);
+    let fd = net_connect_tcp(host, port, 1500);
     if fd <= 0 {
         return if fail_open { 200 } else { 503 };
     }
-    let _ = net::set_timeout(fd, 1500, 1500);
+    let _ = net_set_timeout(fd, 1500, 1500);
     let t = Transport { net_fd: fd, tls_ssl: 0 };
     defer transport_close(t);
 

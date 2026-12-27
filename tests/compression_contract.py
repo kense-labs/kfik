@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import gzip
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import tempfile
 import zlib
@@ -56,6 +57,8 @@ routers "everything" {{ rule = "PathPrefix(`/`)" service = "origin" middlewares 
                 client.putheader("Accept-Encoding", entry)
             if path == "/request-range":
                 client.putheader("Range", "bytes=0-10")
+            if path == "/request-no-transform":
+                client.putheader("Cache-Control", "no-transform")
             client.endheaders()
             response = client.getresponse()
             data = response.read()
@@ -68,7 +71,18 @@ routers "everything" {{ rule = "PathPrefix(`/`)" service = "origin" middlewares 
             if path in ("/", "/vary"):
                 assert vary.count("accept-encoding") == 1, vary
             if encoding:
-                assert (gzip.decompress(data) if encoding == "gzip" else zlib.decompress(data)) == DATA
+                if encoding == "gzip":
+                    decoded = gzip.decompress(data)
+                elif encoding == "br":
+                    decoded = subprocess.run(
+                        ["brotli", "--decompress", "--stdout"],
+                        input=data,
+                        stdout=subprocess.PIPE,
+                        check=True,
+                    ).stdout
+                else:
+                    decoded = zlib.decompress(data)
+                assert decoded == DATA
                 assert response.getheader("ETag") == 'W/"origin"'
                 assert response.getheader("Content-Digest") is None
                 assert response.getheader("Accept-Ranges") is None
@@ -86,14 +100,15 @@ routers "everything" {{ rule = "PathPrefix(`/`)" service = "origin" middlewares 
         (["deflate;q=1.001, gzip;q=0"], None),
         (["gzip;q=bad"], None),
         (["gzip;q=0, deflate;q=0, br;q=0, *;q=1"], None),
+        (["*;q=1"], "br"),
         (["br;q=0, gzip;q=0, *;q=0.2"], "deflate"),
         ([], None),
     ):
         check("/", preferences, expected)
     check("/vary", ["gzip"], "gzip")
-    for path in ("/partial", "/range", "/request-range", "/protected", "/png"):
+    for path in ("/partial", "/range", "/request-range", "/request-no-transform", "/protected", "/png"):
         check(path, ["gzip"], None)
-    print("PASS 17 compression checks covering quality, duplicate headers, ranges, metadata and no-transform")
+    print("PASS 18 compression checks covering quality, duplicate headers, ranges, metadata and no-transform")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Clean KUI topbar shell and appearance controls for kfik documentation."""
 
 import html
+from kense_nav import render_unified_topnav
 
 PRESETS = [
     ("neutral", "Neutral", "中性", 0x000000, 0xFFFFFF),
@@ -41,20 +42,7 @@ def _bi_span(zh, zh_text, en_text, cls=""):
 
 
 def render_topnav_island(root, out_url, zh_mode, topnav_items):
-    links = []
-    for item in topnav_items:
-        en_lbl, zh_lbl, en_u, zh_u, exact_urls = item[:5]
-        prefixes = item[5] if len(item) > 5 else ()
-        is_active = (out_url in exact_urls) or any(out_url.startswith(p) for p in prefixes)
-        cur = ' aria-current="page"' if is_active else ""
-        href = f"{root}{zh_u if zh_mode else en_u}"
-        links.append(
-            f'<a class="company-nav-link" href="{href}" '
-            f'data-en-href="{root}{en_u}" data-zh-href="{root}{zh_u}"{cur}>'
-            f'{_bi_span(zh_mode, zh_lbl, en_lbl)}</a>'
-        )
-    aria = _tr(zh_mode, "主导航", "Primary navigation")
-    return f'<nav class="company-nav" aria-label="{aria}">{"".join(links)}</nav>'
+    return render_unified_topnav(zh_mode)
 
 
 def render_actions(root, out_url, zh_mode, has_pair, en_href, zh_href):

@@ -183,6 +183,9 @@ def run_burst_48_streams(port):
 
 
 def main():
+    if not sys.platform.startswith("linux"):
+        print("SKIP: multi-connection direct gRPC stress requires Linux scheduling")
+        return
     binary = str(Path(sys.argv[1] if len(sys.argv) > 1 else "build/kfik").resolve())
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), MultiConnOrigin) as server:
         server.daemon_threads = True

@@ -89,32 +89,41 @@ def prove_executor_timeout():
 
 def prove_compression():
     # Inputs are the maximum parsed qualities, -1 denotes an absent coding.
-    missing_g, missing_d, positive_g, vs_d, vs_i, g_id, positive_d, d_vs_i, d_id = extract(
+    missing_b, missing_g, missing_d, positive_b, vs_g, vs_d, vs_i, b_id, positive_g, g_vs_d, g_vs_i, g_id, positive_d, d_vs_i, d_id = extract(
         "middleware",
+        r"if br ([<>=!]+) 0 \{ br = wildcard; \}\s*"
         r"if gzip ([<>=!]+) 0 \{ gzip = wildcard; \}\s*"
         r"if deflate ([<>=!]+) 0 \{ deflate = wildcard; \}\s*"
+        r"if br ([<>=!]+) 0 && br ([<>=!]+) gzip && br ([<>=!]+) deflate && br ([<>=!]+) identity "
+        r"\{ return (COMPRESSION_BROTLI|\d+); \}\s*"
         r"if gzip ([<>=!]+) 0 && gzip ([<>=!]+) deflate && gzip ([<>=!]+) identity "
         r"\{ return (\d+); \}\s*if deflate ([<>=!]+) 0 && deflate ([<>=!]+) identity "
         r"\{ return (\d+); \}\s*return COMPRESSION_IDENTITY;")
     identity = extract("middleware", r"let COMPRESSION_IDENTITY: i32 = (\d+);")
-    domain = "(and (<= (- 1) g 1000) (<= (- 1) d 1000) (<= 0 i 1000) (<= 0 w 1000))"
+    if b_id == "COMPRESSION_BROTLI":
+        b_id = extract("middleware", r"let COMPRESSION_BROTLI: i32 = (\d+);")
+    brotli = f"(ite {cmp(missing_b, 'b', 0)} w b)"
     G = f"(ite {cmp(missing_g, 'g', 0)} w g)"
     D = f"(ite {cmp(missing_d, 'd', 0)} w d)"
-    prove("compression/explicit-over-wildcard", "g d i w", domain,
-          f"(and (= {G} (ite (= g (- 1)) w g)) (= {D} (ite (= d (- 1)) w d)))")
-    gzip = f"(and {cmp(positive_g, 'g', 0)} {cmp(vs_d, 'g', 'd')} {cmp(vs_i, 'g', 'i')})"
+    prove("compression/explicit-over-wildcard", "b g d i w",
+          "(and (<= (- 1) b 1000) (<= (- 1) g 1000) (<= (- 1) d 1000) (<= 0 i 1000) (<= 0 w 1000))",
+          f"(and (= {brotli} (ite (= b (- 1)) w b)) (= {G} (ite (= g (- 1)) w g)) (= {D} (ite (= d (- 1)) w d)))")
+    br = f"(and {cmp(positive_b, 'b', 0)} {cmp(vs_g, 'b', 'g')} {cmp(vs_d, 'b', 'd')} {cmp(vs_i, 'b', 'i')})"
+    gzip = f"(and {cmp(positive_g, 'g', 0)} {cmp(g_vs_d, 'g', 'd')} {cmp(g_vs_i, 'g', 'i')})"
     deflate = f"(and {cmp(positive_d, 'd', 0)} {cmp(d_vs_i, 'd', 'i')})"
-    choice = f"(ite {gzip} {g_id} (ite {deflate} {d_id} {identity}))"
-    # Independent rankings encode the priority gzip > deflate > identity
+    choice = f"(ite {br} {b_id} (ite {gzip} {g_id} (ite {deflate} {d_id} {identity})))"
+    # Independent rankings encode the priority Brotli > gzip > deflate > identity
     # for positive ties. A zero score always loses to identity.
-    prove("compression/quality-and-ties", "g d i",
-          "(and (<= 0 g 1000) (<= 0 d 1000) (<= 0 i 1000))",
-          f"""(let ((G (ite (= g 0) (- 1) (+ (* 3 g) 2)))
-                   (D (ite (= d 0) (- 2) (+ (* 3 d) 1)))
-                   (I (* 3 i)) (result {choice}))
-               (or (and (= result 1) (> G D) (> G I))
-                   (and (= result 2) (> D G) (> D I))
-                   (and (= result 3) (> I G) (> I D))))""")
+    prove("compression/quality-and-ties", "b g d i",
+          "(and (<= 0 b 1000) (<= 0 g 1000) (<= 0 d 1000) (<= 0 i 1000))",
+          f"""(let ((B (ite (= b 0) (- 1) (+ (* 4 b) 3)))
+                   (G (ite (= g 0) (- 2) (+ (* 4 g) 2)))
+                   (D (ite (= d 0) (- 3) (+ (* 4 d) 1)))
+                   (I (* 4 i)) (result {choice}))
+               (or (and (= result 4) (> B G) (> B D) (> B I))
+                   (and (= result 1) (> G B) (> G D) (> G I))
+                   (and (= result 2) (> D B) (> D G) (> D I))
+                   (and (= result 3) (> I B) (> I G) (> I D))))""")
 
 
 def main():

@@ -1,14 +1,9 @@
 #include "kgw_native.h"
+#include "kgw_compat.h"
 
-#include <errno.h>
-#include <fcntl.h>
-#include <pthread.h>
 #include <sqlite3.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/file.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 static uint8_t kgw_copy_cstr(kgw_slice s, char *buf, size_t cap) {
     if (s.len < 0 || (size_t)s.len >= cap) {
@@ -29,6 +24,26 @@ static uint8_t kgw_copy_cstr(kgw_slice s, char *buf, size_t cap) {
 static pthread_mutex_t kgw_db_create_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static uint8_t kgw_prepare_db_file(const char *path) {
+#ifdef _WIN32
+    DWORD attrs = GetFileAttributesA(path);
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        HANDLE h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                               CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            CloseHandle(h);
+        } else if (GetLastError() != ERROR_FILE_EXISTS) {
+            kgw_set_error("failed to create database file");
+            return 0;
+        }
+        attrs = GetFileAttributesA(path);
+    }
+    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        kgw_set_error("database path is not a regular file");
+        return 0;
+    }
+    return 1;
+#else
     struct stat st;
     int status = lstat(path, &st);
     if (status != 0 && errno == ENOENT) {
@@ -50,6 +65,7 @@ static uint8_t kgw_prepare_db_file(const char *path) {
         return 0;
     }
     return 1;
+#endif
 }
 
 uint64_t kgw_db_open(kgw_slice path) {
@@ -293,6 +309,16 @@ uint8_t kgw_db_backup(kgw_slice src_path, kgw_slice dst_path) {
     if (!kgw_copy_cstr(src_path, csrc, sizeof(csrc))) return 0;
     if (!kgw_copy_cstr(dst_path, cdst, sizeof(cdst))) return 0;
 
+#ifdef _WIN32
+    HANDLE fh = CreateFileA(cdst, GENERIC_READ | GENERIC_WRITE,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (fh == INVALID_HANDLE_VALUE) {
+        kgw_set_error("failed to create backup destination file");
+        return 0;
+    }
+    CloseHandle(fh);
+#else
     int flags = O_RDWR | O_CREAT | O_TRUNC;
 #ifdef O_NOFOLLOW
     flags |= O_NOFOLLOW;
@@ -304,6 +330,7 @@ uint8_t kgw_db_backup(kgw_slice src_path, kgw_slice dst_path) {
     }
     (void)fchmod(fd, 0600);
     close(fd);
+#endif
 
     sqlite3 *src = NULL;
     sqlite3 *dst = NULL;
@@ -356,6 +383,23 @@ uint8_t kgw_db_backup(kgw_slice src_path, kgw_slice dst_path) {
 int64_t kgw_flock_open(kgw_slice lock_path) {
     char cpath[4096];
     if (!kgw_copy_cstr(lock_path, cpath, sizeof(cpath))) return -1;
+#ifdef _WIN32
+    HANDLE h = CreateFileA(cpath, GENERIC_READ | GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        kgw_set_error("failed to open lock file");
+        return -1;
+    }
+    OVERLAPPED ov;
+    memset(&ov, 0, sizeof(ov));
+    if (!LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)) {
+        kgw_set_error(GetLastError() == ERROR_LOCK_VIOLATION ? "lock already held by another process" : "LockFileEx failed");
+        CloseHandle(h);
+        return -1;
+    }
+    return (int64_t)(uintptr_t)h;
+#else
     int flags = O_RDWR | O_CREAT;
 #ifdef O_NOFOLLOW
     flags |= O_NOFOLLOW;
@@ -371,11 +415,20 @@ int64_t kgw_flock_open(kgw_slice lock_path) {
         return -1;
     }
     return (int64_t)fd + 1;
+#endif
 }
 
 void kgw_flock_close(int64_t handle) {
     if (handle <= 0) return;
+#ifdef _WIN32
+    HANDLE h = (HANDLE)(uintptr_t)handle;
+    OVERLAPPED ov;
+    memset(&ov, 0, sizeof(ov));
+    (void)UnlockFileEx(h, 0, 1, 0, &ov);
+    CloseHandle(h);
+#else
     int fd = (int)(handle - 1);
     flock(fd, LOCK_UN);
     close(fd);
+#endif
 }
