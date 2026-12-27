@@ -7,6 +7,10 @@ image:
 
 replicaCount: 2
 
+# For offline rendering of a v1.5.0 upgrade, set this to true. Live Helm
+# upgrades detect the immutable Deployment selector from the cluster.
+legacySelector: false
+
 serviceAccount:
   create: true
   name: ""

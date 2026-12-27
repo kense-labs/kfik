@@ -1,3 +1,4 @@
+{{- $selector := include "kfik.selectorLabels" . | fromYaml -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,11 +16,15 @@ spec:
       maxSurge: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: kfik
-      app.kubernetes.io/instance: {{ .Release.Name }}
+{{ toYaml $selector | indent 6 }}
   template:
     metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
       labels:
+{{- if hasKey $selector "app" }}
+        app: {{ .Release.Name | quote }}
+{{- end }}
         app.kubernetes.io/name: kfik
         app.kubernetes.io/instance: {{ .Release.Name }}
     spec:

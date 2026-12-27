@@ -8,8 +8,7 @@ metadata:
 spec:
   type: {{ .Values.service.type }}
   selector:
-    app.kubernetes.io/name: kfik
-    app.kubernetes.io/instance: {{ .Release.Name }}
+{{ include "kfik.selectorLabels" . | indent 4 }}
   ports:
     - port: {{ .Values.service.port }}
       name: http

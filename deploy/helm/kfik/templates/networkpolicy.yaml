@@ -9,8 +9,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: kfik
-      app.kubernetes.io/instance: {{ .Release.Name }}
+{{ include "kfik.selectorLabels" . | indent 6 }}
   policyTypes:
     - Ingress
     - Egress

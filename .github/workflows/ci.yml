@@ -64,10 +64,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Z3
+      - name: Install Z3 and PyYAML
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends z3
+          sudo apt-get install -y --no-install-recommends z3 python3-yaml
 
       - name: Install Java and TLC
         shell: bash
@@ -130,6 +130,7 @@ jobs:
       - name: Render and validate Kubernetes manifests
         run: |
           set -euo pipefail
+          /usr/bin/python3 -B tests/helm_upgrade_test.py
           helm lint deploy/helm/kfik
           helm template kfik deploy/helm/kfik --namespace kfik |
             docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7 \

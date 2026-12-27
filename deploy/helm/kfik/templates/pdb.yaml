@@ -10,6 +10,5 @@ spec:
   minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
   selector:
     matchLabels:
-      app.kubernetes.io/name: kfik
-      app.kubernetes.io/instance: {{ .Release.Name }}
+{{ include "kfik.selectorLabels" . | indent 6 }}
 {{- end }}
