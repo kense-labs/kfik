@@ -405,6 +405,27 @@ fn test_managed_services_crud_and_persistence() {
     assert(r_idx >= 0);
     assert(kgateway::bytes_eq(kgateway::cfg_str(cfg, cfg.routers[r_idx].service), "managed-svc-dyn"));
 
+    // 3b. Update svc-dyn with 25% canary split -> weighted strategy in ACL, then rollback to 0%
+    let body_canary = "{\"id\":\"svc-dyn\",\"path_prefix\":\"/dyn\",\"upstream\":\"http://127.0.0.1:9501\",\"canary_upstream\":\"http://127.0.0.1:9502\",\"canary_weight\":25,\"strip_prefix\":true}";
+    make_test_req("POST", "/api/gateway/services", body_canary, "Authorization", "Bearer tok-sec", req);
+    node_api_roundtrip(req, cfg, snap, spool, stats, bal, pa, ms, mstore, resp_raw);
+    assert(kgateway::find_bytes(resp_raw, "HTTP/1.1 201 ") >= 0);
+    assert(kgateway::find_bytes(snap.acl_text, "strategy = \"weighted\"") >= 0);
+    assert(kgateway::find_bytes(snap.acl_text, "weight = 3") >= 0);
+    assert(kgateway::find_bytes(snap.acl_text, "weight = 1") >= 0);
+
+    // Invalid canary weight > 100 -> 422
+    let body_bad_canary = "{\"id\":\"svc-dyn\",\"path_prefix\":\"/dyn\",\"upstream\":\"http://127.0.0.1:9501\",\"canary_upstream\":\"http://127.0.0.1:9502\",\"canary_weight\":120}";
+    make_test_req("POST", "/api/gateway/services", body_bad_canary, "Authorization", "Bearer tok-sec", req);
+    node_api_roundtrip(req, cfg, snap, spool, stats, bal, pa, ms, mstore, resp_raw);
+    assert(kgateway::find_bytes(resp_raw, "HTTP/1.1 422 ") >= 0);
+
+    // Rollback to 0% canary restores single upstream
+    make_test_req("POST", "/api/gateway/services", body1, "Authorization", "Bearer tok-sec", req);
+    node_api_roundtrip(req, cfg, snap, spool, stats, bal, pa, ms, mstore, resp_raw);
+    assert(kgateway::find_bytes(resp_raw, "HTTP/1.1 201 ") >= 0);
+    assert(kgateway::find_bytes(snap.acl_text, "strategy = \"weighted\"") < 0);
+
     // 4. DELETE /api/gateway/services/svc-dyn -> 200, second DELETE -> 404
     make_test_req("DELETE", "/api/gateway/services/svc-dyn", "", "Authorization", "Bearer tok-sec", req);
     node_api_roundtrip(req, cfg, snap, spool, stats, bal, pa, ms, mstore, resp_raw);

@@ -497,7 +497,7 @@ fn h2_run_grpc_worker(init: H2GrpcWorker, inbox: u64, session: GrpcOriginSession
     let cacheable = inbox != 0 && !init.dial.use_tls && init.revision >= 0;
     let reuse = cacheable && session.fd > 0 && session.revision == init.revision &&
         session.service == init.service && session.port == init.dial.port && bytes_eq(session.host, init.dial.host) &&
-        clock_ns() < session.expires && net::poll_read(session.fd, 0) == 0 && dial_cancel_attach(init.cancel, session.fd);
+        clock_ns() < session.expires && net_poll_read(session.fd, 0) == 0 && dial_cancel_attach(init.cancel, session.fd);
     if reuse {
         upstream.transport = Transport { net_fd: session.fd, .. };
         session.fd = 0;
@@ -879,8 +879,8 @@ fn h2_prepare_relay(stream: H2RelayStream&, pooled: bool = false) -> bool {
 
 fn h2_relay_release_handles(stream: H2RelayStream&) {
     if stream.grpc_ready.reader > 0 {
-        net::close(stream.grpc_ready.reader);
-        net::close(stream.grpc_ready.writer);
+        net_close(stream.grpc_ready.reader);
+        net_close(stream.grpc_ready.writer);
         stream.grpc_ready = H2Wakeup { .. };
     }
     dial_cancel_free(stream.cancel);
@@ -1107,7 +1107,7 @@ fn h2_direct_grpc_append_headers(tx: u8[>..]&, sid: u64, hblock: const u8[:], en
 fn h2_direct_grpc_flush_tx(dg: H2DirectGrpc&) -> bool {
     if dg.fd <= 0 { return false; }
     while dg.tx_off < dg.tx.len {
-        let n = net::write_some(dg.fd, dg.tx[dg.tx_off..]);
+        let n = net_write_some(dg.fd, dg.tx[dg.tx_off..]);
         if n > 0 {
             dg.tx_off += n;
             if dg.tx_off == dg.tx.len {
@@ -1151,7 +1151,7 @@ fn h2_direct_grpc_fail_all(state: H2ConnState&, dg: H2DirectGrpc&, status: i32, 
 fn h2_direct_grpc_close(state: H2ConnState&, dg: H2DirectGrpc&) {
     edge_cancel_origin_dial(dg.dial);
     if dg.fd > 0 {
-        net::close(dg.fd);
+        net_close(dg.fd);
         dg.fd = 0;
     }
     dg.revision = -1;
@@ -1493,7 +1493,7 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
                 return true;
             }
             dg.fd = res.transport.net_fd;
-            if dg.fd > 0 { let _ = net::raw_set_nodelay((dg.fd - 1) as! u64, true); }
+            if dg.fd > 0 { let _ = net_raw_set_nodelay((dg.fd - 1) as! u64, true); }
             dg.revision = dg.dial_revision;
             dg.service = dg.dial_service;
             dg.backend = dg.dial_backend;
@@ -1537,7 +1537,7 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
         var closed_origin = false;
         if dg_read_ready {
             for _ in 4 {
-                let n = net::read_some(dg.fd, dg.rx, 65536);
+                let n = net_read_some(dg.fd, dg.rx, 65536);
                 if n > 0 {
                     if n < 65536 { break; }
                     continue;
@@ -2083,7 +2083,7 @@ fn h2_open_http_attempt(state: H2ConnState&, stream: H2RelayStream&, upstream: H
     if can_direct {
         let fd = upstream.transport.net_fd;
         var sent: i64 = 0;
-        let wn = net::write_some(fd, request);
+        let wn = net_write_some(fd, request);
         if wn > 0 {
             sent = wn;
         } else if wn != -2 && wn != -3 && wn != 0 {
@@ -2927,7 +2927,7 @@ fn h2_direct_http_drive(t: Transport, state: H2ConnState&, stream: H2RelayStream
             return true;
         }
         let send_slice = span_slice(state.request_bytes.items, direct.send);
-        let n = net::write_some(fd, send_slice[direct.written..]);
+        let n = net_write_some(fd, send_slice[direct.written..]);
         if n > 0 {
             direct.written += n;
             if direct.written < direct.send.len {
@@ -2960,7 +2960,7 @@ fn h2_direct_http_drive(t: Transport, state: H2ConnState&, stream: H2RelayStream
             tmp.append(span_slice(state.request_bytes.items, direct.wire));
             loaded_wire = true;
         }
-        let n = net::read_some(fd, tmp, 16384);
+        let n = net_read_some(fd, tmp, 16384);
         if n == -2 || n == -3 {
             if n == -2 { tcp_quick_ack(fd); }
             direct.events = 1;
@@ -3115,7 +3115,7 @@ fn h2_direct_http_drive(t: Transport, state: H2ConnState&, stream: H2RelayStream
                 h2_direct_fail(state, direct, 504, HTTP_EXCHANGE_READ);
                 return true;
             }
-            let n = net::read_some(fd, tmp, read_cap);
+            let n = net_read_some(fd, tmp, read_cap);
             if n > 0 {
                 direct.idle_deadline = timeout_deadline_ns(clock_ns(), direct.timeouts.idle_ms);
                 continue;

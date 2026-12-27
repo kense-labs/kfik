@@ -686,4 +686,3 @@ def optimize_html_perf(html_str: str) -> str:
 
     html_str = _re.sub(r"<img\b[^>]*>", _img_repl, html_str)
     return html_str
-

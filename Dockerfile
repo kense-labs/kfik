@@ -9,13 +9,14 @@
 #     -t kfik:latest .
 
 # ── Stage 1: Runtime ─────────────────────────────────────────────────────────
-FROM alpine:3
+ARG ALPINE_BASE=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM ${ALPINE_BASE}
 
 ARG BINARY_NAME=kfik
 ENV BINARY_NAME=${BINARY_NAME}
 
 # Install CA certificates for HTTPS and set timezone data
-RUN apk add --no-cache ca-certificates tzdata && \
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata && \
     addgroup -S -g 10001 gateway && adduser -S -u 10001 gateway -G gateway && \
     mkdir -p /var/lib/kfik /var/lib/kfik-control && \
     chown gateway:gateway /var/lib/kfik /var/lib/kfik-control
@@ -30,7 +31,7 @@ USER gateway
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD wget -qO- http://localhost:8080/health || exit 1
+    CMD wget -qO- http://localhost:8080/healthz || exit 1
 
 EXPOSE 80 443 8080
 

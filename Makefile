@@ -1,12 +1,18 @@
 K ?= k
 
-.PHONY: formal verify-native emit-bmc cbmc-verify bce-report bce-test all build build-release build-native check test e2e e2e-native site bench clean
+.PHONY: formal verify-native emit-bmc cbmc-verify bce-report bce-test release-hygiene workflow-gates all build build-release build-native check test e2e e2e-native site bench clean
 
 all: build
 
 formal: verify-gateway-workers
 	python3 verification/prove.py
 	python3 -B verification/mutations.py
+
+release-hygiene:
+	python3 -B scripts/check-release-hygiene.py
+
+workflow-gates:
+	bash scripts/check-workflows.sh
 
 verify-native:
 	$(K) verify --cross-check --stats --timeout 15000 --check-freeze verification/kfik.verify.lock --verify-cert verification/kfik.cert.json domain/verified_kernel.k

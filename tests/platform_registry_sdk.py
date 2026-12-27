@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -172,59 +173,71 @@ def generate_artifacts(gateway, config, directory):
 
 
 def build_probes(directory, with_chat):
-    metadata = json.loads(
-        subprocess.check_output(
-            ["cargo", "metadata", "--locked", "--format-version=1"], cwd=ROOT
-        )
-    )["resolve"]
-    root = next(node for node in metadata["nodes"] if node["id"] == metadata["root"])
-    dependency_names = {
-        dep["pkg"]: dep["name"]
-        for dep in root["deps"]
-        if dep["name"] in {"reqwest", "tokio", "serde_json"}
-    }
-    artifacts = subprocess.check_output(
-        ["cargo", "build", "--locked", "--bin", "kfik", "--message-format=json"],
-        cwd=ROOT,
-        text=True,
-    )
-    dependencies = {}
-    search_paths = set()
-    for line in artifacts.splitlines():
-        message = json.loads(line)
-        if message["reason"] != "compiler-artifact":
-            continue
-        libraries = [
-            Path(filename)
-            for filename in message["filenames"]
-            if Path(filename).suffix in {".rlib", ".so", ".dylib", ".dll"}
-        ]
-        search_paths.update(path.parent for path in libraries)
-        if (
-            message["package_id"] in dependency_names
-            and "lib" in message["target"]["kind"]
-        ):
-            name = dependency_names[message["package_id"]]
-            dependencies[name] = next(
-                path for path in libraries if path.suffix == ".rlib"
+    cargo = shutil.which("cargo")
+    rustc = shutil.which("rustc")
+    if cargo and rustc and (ROOT / "Cargo.toml").is_file():
+        metadata = json.loads(
+            subprocess.check_output(
+                [cargo, "metadata", "--locked", "--format-version=1"], cwd=ROOT
             )
-    (directory / "probe.rs").write_text(
-        RUST_PROBE.replace("// @CHAT@", RUST_CHAT if with_chat else "")
-    )
-    rust = [
-        "rustc",
-        "--edition=2021",
-        "--crate-name",
-        "registry_probe",
-        str(directory / "probe.rs"),
-        "-o",
-        str(directory / "rust-probe"),
-    ]
-    for parent in sorted(search_paths):
-        rust.extend(("-L", f"dependency={parent}"))
-    for name, path in dependencies.items():
-        rust.extend(("--extern", f"{name}={path}"))
-    subprocess.run(rust, check=True)
+        )["resolve"]
+        root = next(node for node in metadata["nodes"] if node["id"] == metadata["root"])
+        dependency_names = {
+            dep["pkg"]: dep["name"]
+            for dep in root["deps"]
+            if dep["name"] in {"reqwest", "tokio", "serde_json"}
+        }
+        artifacts = subprocess.check_output(
+            [cargo, "build", "--locked", "--bin", "kfik", "--message-format=json"],
+            cwd=ROOT,
+            text=True,
+        )
+        dependencies = {}
+        search_paths = set()
+        for line in artifacts.splitlines():
+            message = json.loads(line)
+            if message["reason"] != "compiler-artifact":
+                continue
+            libraries = [
+                Path(filename)
+                for filename in message["filenames"]
+                if Path(filename).suffix in {".rlib", ".so", ".dylib", ".dll"}
+            ]
+            search_paths.update(path.parent for path in libraries)
+            if (
+                message["package_id"] in dependency_names
+                and "lib" in message["target"]["kind"]
+            ):
+                name = dependency_names[message["package_id"]]
+                dependencies[name] = next(
+                    path for path in libraries if path.suffix == ".rlib"
+                )
+        (directory / "probe.rs").write_text(
+            RUST_PROBE.replace("// @CHAT@", RUST_CHAT if with_chat else "")
+        )
+        rust = [
+            rustc,
+            "--edition=2021",
+            "--crate-name",
+            "registry_probe",
+            str(directory / "probe.rs"),
+            "-o",
+            str(directory / "rust-probe"),
+        ]
+        for parent in sorted(search_paths):
+            rust.extend(("-L", f"dependency={parent}"))
+        for name, path in dependencies.items():
+            rust.extend(("--extern", f"{name}={path}"))
+        subprocess.run(rust, check=True)
+    else:
+        missing = ", ".join(
+            name
+            for name, path in (("cargo", cargo), ("rustc", rustc))
+            if not path
+        )
+        if not (ROOT / "Cargo.toml").is_file():
+            missing = (missing + ", " if missing else "") + "Cargo.toml"
+        print(f"SKIP Rust SDK probe: missing {missing}; Go SDK probe remains required", flush=True)
 
     package = directory / "kfik"
     package.mkdir()
@@ -262,8 +275,15 @@ def check_probes(directory, base, token, file_id, model):
                 "messages": [{"role": "user", "content": "SDK"}],
             }
         )
-    for language in ("rust", "go"):
+    languages = ["go"]
+    if (directory / "rust-probe").is_file():
+        languages.insert(0, "rust")
+    for language in languages:
         subprocess.run(
             [str(directory / f"{language}-probe")], env=env, check=True, timeout=30
         )
-    print("Registry-generated Rust and Go SDKs called the live kfik routes.")
+    print(
+        "Registry-generated "
+        + " and ".join(language.capitalize() for language in languages)
+        + " SDKs called the live kfik routes."
+    )

@@ -1,0 +1,41 @@
+# Local development overlay. Production deployments should use values.yaml.
+image:
+  repository: kfik
+  tag: "latest"
+  pullPolicy: Never
+
+replicaCount: 1
+
+serviceAccount:
+  create: false
+  automountServiceAccountToken: false
+
+service:
+  type: NodePort
+  port: 8080
+  nodePort: 30080
+
+networkPolicy:
+  enabled: false
+
+podDisruptionBudget:
+  enabled: false
+
+resources: {}
+
+config: |
+  entrypoints "web" {
+    address = "0.0.0.0:8080"
+  }
+
+  routers "nginx" {
+    rule    = "PathPrefix(`/`)"
+    service = "nginx-backend"
+  }
+
+  services "nginx-backend" {
+    load_balancer {
+      strategy = "round_robin"
+      servers = [{ url = "http://nginx:80" }]
+    }
+  }

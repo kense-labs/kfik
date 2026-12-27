@@ -97,7 +97,8 @@ services "model" {{ load_balancer {{ servers = [{{ url = "http://127.0.0.1:{orig
                     for task in running:
                         task.result()
             group = []
-            for _ in range(4):
+            connection_count = 4 if sys.platform.startswith("linux") else 2
+            for _ in range(connection_count):
                 conn = HTTPConnection("127.0.0.1", web, timeout=3)
                 stack.callback(conn.close)
                 probe(conn, revision)

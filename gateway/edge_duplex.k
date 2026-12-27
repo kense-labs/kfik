@@ -24,7 +24,7 @@ struct EdgeDuplexRelay {
 }
 
 fn edge_duplex_read(src: Transport, flow: EdgeDuplexFlow&, bytes: u8[>..]&, now: i64) -> i32 {
-    let count = if src.tls_ssl != 0 { tls_read(src.tls_ssl, bytes, 16384) } else { net::read_some(src.net_fd, bytes, 16384) };
+    let count = if src.tls_ssl != 0 { tls_read(src.tls_ssl, bytes, 16384) } else { net_read_some(src.net_fd, bytes, 16384) };
     if count == -2 || count == -3 {
         flow.read_events = if count == -3 { 2 } else { 1 };
         return 0;
@@ -38,7 +38,7 @@ fn edge_duplex_read(src: Transport, flow: EdgeDuplexFlow&, bytes: u8[>..]&, now:
 fn edge_duplex_write(dst: Transport, flow: EdgeDuplexFlow&, bytes: u8[>..]&, now: i64) -> i32 {
     if now >= flow.write_deadline { return -1; }
     let data = bytes[flow.offset..];
-    let count = if dst.tls_ssl != 0 { tls_write_some(dst.tls_ssl, data) } else { net::write_some(dst.net_fd, data) };
+    let count = if dst.tls_ssl != 0 { tls_write_some(dst.tls_ssl, data) } else { net_write_some(dst.net_fd, data) };
     if count == -2 || count == -3 || (count == 0 && dst.tls_ssl == 0) {
         flow.write_events = if count == -2 { 1 } else { 2 };
         return 0;

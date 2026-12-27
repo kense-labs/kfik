@@ -58,11 +58,46 @@ jobs:
           python3 -B scripts/check-enterprise-ga-status.py
 
   # ───────────────────────────────────────────────
+  # Gate: scan repository dependency manifests before building release artifacts
+  # ───────────────────────────────────────────────
+  source-scan:
+    name: Source dependency scan
+    needs: [verify, release-metadata]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Scan source dependency manifests with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: v0.77.0
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          vuln-type: library
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+          format: json
+          output: trivy-source.json
+
+      - name: Upload source dependency scan evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-scan-${{ github.sha }}
+          path: trivy-source.json
+          if-no-files-found: error
+          retention-days: 90
+
+  # ───────────────────────────────────────────────
   # Build native Linux binaries (glibc + static musl on x86_64 & arm64)
   # ───────────────────────────────────────────────
   build:
     name: Build / ${{ matrix.platform }}
-    needs: [verify, release-metadata]
+    needs: [verify, release-metadata, source-scan]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -130,7 +165,11 @@ jobs:
           cp native/kgw_gcp_unicode.LICENSE "${STAGE}/Unicode.LICENSE"
 
           if [ "${{ matrix.is_musl }}" = "true" ]; then
-            ! readelf -l "${STAGE}/kfik" | grep -q INTERP
+            headers="$(readelf -l "${STAGE}/kfik")"
+            if grep -q INTERP <<< "$headers"; then
+              echo "::error::musl binary must be static"
+              exit 1
+            fi
             reported="$("${STAGE}/kfik" --version)"
             expected="kfik ${VER} ${GITHUB_SHA}"
             if [ "$reported" != "$expected" ]; then
@@ -158,7 +197,7 @@ jobs:
   # ───────────────────────────────────────────────
   github-release:
     name: GitHub Release
-    needs: build
+    needs: [build, publish-oci]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -211,6 +250,8 @@ jobs:
       contents: read
       packages: write
       id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@v4
 
@@ -257,6 +298,7 @@ jobs:
           echo "REGISTRY=$REGISTRY" >> "$GITHUB_OUTPUT"
 
       - name: Build and push linux/amd64
+        id: push-amd64
         uses: docker/build-push-action@v6
         with:
           context: bin/linux-amd64
@@ -265,9 +307,11 @@ jobs:
           build-args: BINARY_NAME=kfik-amd64
           tags: ${{ steps.version.outputs.REGISTRY }}:${{ steps.version.outputs.VER }}-amd64
           push: true
-          provenance: false
+          provenance: mode=max
+          sbom: true
 
       - name: Build and push linux/arm64
+        id: push-arm64
         uses: docker/build-push-action@v6
         with:
           context: bin/linux-arm64
@@ -276,27 +320,175 @@ jobs:
           build-args: BINARY_NAME=kfik-arm64
           tags: ${{ steps.version.outputs.REGISTRY }}:${{ steps.version.outputs.VER }}-arm64
           push: true
-          provenance: false
+          provenance: mode=max
+          sbom: true
 
-      - name: Create and push multi-arch manifests
+      - name: Resolve immutable image digests
+        id: image-digests
+        env:
+          REGISTRY: ${{ steps.version.outputs.REGISTRY }}
+          VER: ${{ steps.version.outputs.VER }}
+          AMD64: ${{ steps.push-amd64.outputs.digest }}
+          ARM64: ${{ steps.push-arm64.outputs.digest }}
         run: |
-          REGISTRY="${{ steps.version.outputs.REGISTRY }}"
-          VER="${{ steps.version.outputs.VER }}"
+          set -euo pipefail
+          mkdir -p evidence
+          for digest in "$AMD64" "$ARM64"; do
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          done
+          docker buildx imagetools create -t "${REGISTRY}:${VER}" --metadata-file evidence/index.json \
+            "$REGISTRY@$AMD64" "$REGISTRY@$ARM64"
+          index=$(jq -er '."containerimage.descriptor".digest' evidence/index.json)
+          [[ "$index" =~ ^sha256:[0-9a-f]{64}$ ]]
+          {
+            echo "amd64_digest=$AMD64"
+            echo "arm64_digest=$ARM64"
+            echo "amd64=$REGISTRY@$AMD64"
+            echo "arm64=$REGISTRY@$ARM64"
+            echo "index=$REGISTRY@$index"
+          } >> "$GITHUB_OUTPUT"
 
-          docker buildx imagetools create -t "${REGISTRY}:${VER}" \
-            "${REGISTRY}:${VER}-amd64" \
-            "${REGISTRY}:${VER}-arm64"
+      - name: Generate signed GitHub provenance for linux/amd64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ steps.version.outputs.REGISTRY }}
+          subject-digest: ${{ steps.image-digests.outputs.amd64_digest }}
+          push-to-registry: true
 
-          docker buildx imagetools create -t "${REGISTRY}:latest" \
-            "${REGISTRY}:${VER}-amd64" \
-            "${REGISTRY}:${VER}-arm64"
+      - name: Generate signed GitHub provenance for linux/arm64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ steps.version.outputs.REGISTRY }}
+          subject-digest: ${{ steps.image-digests.outputs.arm64_digest }}
+          push-to-registry: true
 
-      - name: Verify multi-arch manifests
+      - name: Generate SPDX SBOM for linux/amd64
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: v0.77.0
+          scan-type: image
+          image-ref: ${{ steps.image-digests.outputs.amd64 }}
+          format: spdx-json
+          output: evidence/sbom-amd64.json
+          exit-code: '0'
+          ignore-unfixed: true
+          vuln-type: os,library
+          scanners: vuln
+
+      - name: Generate SPDX SBOM for linux/arm64
+        env:
+          TRIVY_PLATFORM: linux/arm64
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: v0.77.0
+          scan-type: image
+          image-ref: ${{ steps.image-digests.outputs.arm64 }}
+          format: spdx-json
+          output: evidence/sbom-arm64.json
+          exit-code: '0'
+          ignore-unfixed: true
+          vuln-type: os,library
+          scanners: vuln
+
+      - name: Generate signed SPDX SBOM attestation for linux/amd64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ steps.version.outputs.REGISTRY }}
+          subject-digest: ${{ steps.image-digests.outputs.amd64_digest }}
+          sbom-path: evidence/sbom-amd64.json
+          push-to-registry: true
+
+      - name: Generate signed SPDX SBOM attestation for linux/arm64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ steps.version.outputs.REGISTRY }}
+          subject-digest: ${{ steps.image-digests.outputs.arm64_digest }}
+          sbom-path: evidence/sbom-arm64.json
+          push-to-registry: true
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        with:
+          cosign-release: v3.1.7
+
+      - name: Sign immutable image references
+        env:
+          AMD64: ${{ steps.image-digests.outputs.amd64 }}
+          ARM64: ${{ steps.image-digests.outputs.arm64 }}
+          INDEX: ${{ steps.image-digests.outputs.index }}
         run: |
-          REGISTRY="${{ steps.version.outputs.REGISTRY }}"
-          VER="${{ steps.version.outputs.VER }}"
-          echo "=== ${REGISTRY}:${VER} ==="
-          docker buildx imagetools inspect "${REGISTRY}:${VER}"
-          echo ""
-          echo "=== ${REGISTRY}:latest ==="
-          docker buildx imagetools inspect "${REGISTRY}:latest"
+          set -euo pipefail
+          for ref in "$AMD64" "$ARM64" "$INDEX"; do
+            cosign sign --yes "$ref"
+          done
+
+      - name: Export immutable supply-chain evidence
+        env:
+          AMD64: ${{ steps.image-digests.outputs.amd64 }}
+          ARM64: ${{ steps.image-digests.outputs.arm64 }}
+          INDEX: ${{ steps.image-digests.outputs.index }}
+        run: |
+          set -euo pipefail
+          identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}"
+          flags=(--certificate-identity "$identity" --certificate-oidc-issuer https://token.actions.githubusercontent.com)
+          printf '%s\n' "$AMD64" "$ARM64" "$INDEX" > evidence/image-digests.txt
+          docker buildx imagetools inspect "$INDEX" > evidence/manifest.txt
+          for stem in AMD64 ARM64 INDEX; do
+            ref="${!stem}"
+            cosign verify \
+              "${flags[@]}" --output json "$ref" > "evidence/$stem.signature.json"
+            if [[ "$stem" != INDEX ]]; then
+              cosign verify-attestation --type slsaprovenance1 "${flags[@]}" "$ref" > "evidence/$stem.slsa.json"
+              cosign verify-attestation --type https://spdx.dev/Document/v2.3 "${flags[@]}" "$ref" > "evidence/$stem.spdx.json"
+              test -s "evidence/$stem.slsa.json" && test -s "evidence/$stem.spdx.json" || exit 1
+            fi
+          done
+
+      - name: Scan signed linux/amd64 image
+        id: scan-amd64
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: v0.77.0
+          image-ref: ${{ steps.image-digests.outputs.amd64 }}
+          format: json
+          output: evidence/trivy-amd64.json
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: os,library
+          scanners: vuln,secret,misconfig
+          severity: CRITICAL,HIGH
+
+      - name: Scan signed linux/arm64 image
+        if: always() && steps.scan-amd64.outcome != 'skipped' && !cancelled()
+        env:
+          TRIVY_PLATFORM: linux/arm64
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: v0.77.0
+          image-ref: ${{ steps.image-digests.outputs.arm64 }}
+          format: json
+          output: evidence/trivy-arm64.json
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: os,library
+          scanners: vuln,secret,misconfig
+          severity: CRITICAL,HIGH
+
+      - name: Upload OCI supply-chain evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oci-supply-chain-${{ steps.version.outputs.VER }}
+          path: evidence
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Promote verified index
+        env:
+          INDEX: ${{ steps.image-digests.outputs.index }}
+          REGISTRY: ${{ steps.version.outputs.REGISTRY }}
+        run: docker buildx imagetools create -t "$REGISTRY:latest" "$INDEX"

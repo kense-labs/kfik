@@ -1,6 +1,6 @@
 # 企业 GA 成熟度与 3 项外部开放门禁
 
-`kfik` 通过 [`scripts/check-enterprise-ga-status.py`](https://github.com/kense-labs/kfik/blob/main/scripts/check-enterprise-ga-status.py) 与 [`release.json`](../../release.json) 强制执行**诚实的 Fail-Closed 成熟度声明**。当前版本 `v1.5.0` 明确标注为 **`production-candidate`** —— 在三项外部运营门禁获得独立签署前，绝不提前宣称 `enterprise-ga`。
+`kfik` 通过 [`scripts/check-enterprise-ga-status.py`](https://github.com/kense-labs/kfik/blob/main/scripts/check-enterprise-ga-status.py) 与 [`release.json`](../../release.json) 强制执行**诚实的 Fail-Closed 成熟度声明**。当前版本 `v1.5.2` 明确标注为 **`production-candidate`** —— 在三项外部运营门禁获得独立签署前，绝不提前宣称 `enterprise-ga`。
 
 ## 已全部达标的工程与验证门禁
 

@@ -47,6 +47,21 @@ fn node_api_authorize(req: HttpMessage&, expected_token: const u8[:]) -> bool {
     return ct_eq(auth[7..], expected_token);
 }
 
+// Prometheus text exposition uses a smaller escape set than JSON strings.
+// Keep label values valid when service names or upstream URLs contain quotes,
+// backslashes, newlines, or other control bytes.
+fn write_prometheus_label(out: u8[>..]&, value: const u8[:]) {
+    out.push('"');
+    for byte in value {
+        if byte == '\\' { out.append("\\\\"); }
+        else if byte == '"' { out.append("\\\""); }
+        else if byte == '\n' { out.append("\\n"); }
+        else if byte == '\r' || byte < 0x20 || byte == 0x7f { out.push(' '); }
+        else { out.push(byte); }
+    }
+    out.push('"');
+}
+
 fn strip_node_prefix(path: const u8[:], prefix: const u8[:]) -> const u8[:], bool {
     if prefix.len == 0 || bytes_eq(prefix, "/") { return path, true; }
     if starts_with(path, prefix) {
@@ -161,9 +176,9 @@ fn format_prometheus_metrics_ex(
         for bi in min(cfg.services[si].server_count, 16) {
             let burl = cfg_str(cfg, cfg.services[si].servers[bi].url);
             out.append("kgateway_backend_healthy{service=");
-            write_json_string(out, sname);
+            write_prometheus_label(out, sname);
             out.append(",backend=");
-            write_json_string(out, burl);
+            write_prometheus_label(out, burl);
             out.append("} ");
             out.append(if balancer.services[si].backends[bi].healthy { "1\n" } else { "0\n" });
         }
@@ -176,7 +191,7 @@ fn format_prometheus_metrics_ex(
         var last_us: i64 = 0;
         concurrency_snapshot(ms, sname, inflight, last_us);
         out.append("kgateway_service_in_flight{service=");
-        write_json_string(out, sname);
+        write_prometheus_label(out, sname);
         out.append("} ");
         format(out, inflight);
         out.push('\n');
@@ -192,7 +207,7 @@ fn format_prometheus_metrics_ex(
         let cur_rep = max(svc.min_replicas, min(1, svc.server_count));
         let dec = autoscaler_compute_desired(pol, inflight, 0, cur_rep, last_us, 0, now_us);
         out.append("kgateway_service_desired_replicas{service=");
-        write_json_string(out, sname);
+        write_prometheus_label(out, sname);
         out.append("} ");
         format(out, dec.desired_replicas);
         out.push('\n');
@@ -565,6 +580,8 @@ fn handle_node_api_request_full(
             var id_cp: u8[>..] = [];
             var pp_cp: u8[>..] = [];
             var up_cp: u8[>..] = [];
+            var cup_cp: u8[>..] = [];
+            var cw_val: i64 = 0;
             var strip_p = true;
             {
                 var doc: json::Node[>..] = [];
@@ -576,6 +593,8 @@ fn handle_node_api_request_full(
                 let sid, iok = json::as_string(json::member(root, "id"));
                 let spp, pok = json::as_string(json::member(root, "path_prefix"));
                 let sup, uok = json::as_string(json::member(root, "upstream"));
+                let scup, cuok = json::as_string(json::member(root, "canary_upstream"));
+                let scw, cwok = json::as_i64(json::member(root, "canary_weight"));
                 let spv, sok = json::as_bool(json::member(root, "strip_prefix"));
                 if !iok || !pok || !uok {
                     return http_send_json(t, 422, "{\"error\":{\"code\":\"invalid_managed_service\",\"message\":\"missing id, path_prefix or upstream\"}}", req.keep_alive);
@@ -583,11 +602,13 @@ fn handle_node_api_request_full(
                 id_cp.append(sid);
                 pp_cp.append(spp);
                 up_cp.append(sup);
+                if cuok { cup_cp.append(scup); }
+                if cwok { cw_val = scw; }
                 if sok { strip_p = spv; }
             }
             var replayed = false;
             var uerr: u8[>..] = [];
-            if !managed_services_upsert(mstore, id_cp, pp_cp, up_cp, strip_p, replayed, uerr) {
+            if !managed_services_upsert_canary(mstore, id_cp, pp_cp, up_cp, cup_cp, cw_val, strip_p, replayed, uerr) {
                 var err_body: u8[>..] = [];
                 err_body.append("{\"error\":{\"code\":\"invalid_managed_service\",\"message\":");
                 write_json_string(err_body, uerr);

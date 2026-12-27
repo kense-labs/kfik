@@ -1,5 +1,5 @@
 KLOCK	1
-project	kgateway	.	1.5.0	59461303ebf2740d009fff60cc79bb033b9b2131badbe9d892477b2ef5492a36
+project	kgateway	.	1.5.2	c395c5f1475d88521f46819bcb7fdabd46b77fbcdc882de021d10c62378de464
 project	kfik_pod	cmd/pod	0.1.0	91fe29b8e231510ed9e23b559dde6b93d4d0d2bfd673d2fcf8d2716e1da160b5
 git	kboot	https://github.com/kense-labs/kboot	0.6.0	e36fffe27b1852ca5d7d174b8e37c4e7a888f7d9	c7fbb02a9cc45660d1077fbf6d780f197ffbcd785a77dfd1c9f9bac2e9103af2	main
 git	kboot_mesh	https://github.com/kense-labs/kboot-mesh	0.6.0	78b0b29fb9b97cd1413ca6664b0a6f42ad5e124b	812a500839559407e5386b6a1aa6216acd05e90c264b2d5d6d4e29df941eb2cc	main
@@ -57,4 +57,4 @@ edge	14	6	run	main
 edge	14	7	run	main
 edge	14	9	run	main
 edge	14	15	run	main
-checksum	5509063d75dab90d140c6b19752a37b4f444c5d383ea9b6ed4db50611de09948
+checksum	452bacad47fcceb5b37ab9cab52e8ac427afb495065d54fa73e76048deba51ab

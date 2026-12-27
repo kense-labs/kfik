@@ -1,6 +1,6 @@
 # kfik 官方文档总览
 
-欢迎来到 **`kfik` v1.5.0** 官方文档中心 —— 基于最新 K 语言（`klang v0.9.1`）打造的纯 K 高性能边缘网关、AI/MaaS 代理与集成控制面。
+欢迎来到 **`kfik` v1.5.2** 官方文档中心 —— 基于最新 K 语言（`klang v0.9.1`）打造的纯 K 高性能边缘网关、AI/MaaS 代理与集成控制面。
 
 ![kfik 纯 K 分层架构](../diagrams/svg/zh/kfik-layered-architecture.svg)
 

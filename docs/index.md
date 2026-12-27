@@ -1,6 +1,6 @@
 # kfik Documentation Hub
 
-Welcome to the official documentation for **`kfik` v1.5.0** — the pure-K (`klang v0.9.1`) edge gateway, AI/MaaS proxy, and integrated control plane for Kense OS.
+Welcome to the official documentation for **`kfik` v1.5.2** — the pure-K (`klang v0.9.1`) edge gateway, AI/MaaS proxy, and integrated control plane for Kense OS.
 
 ![kfik Layered DDD Architecture](diagrams/svg/kfik-layered-architecture.svg)
 

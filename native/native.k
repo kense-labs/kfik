@@ -51,6 +51,7 @@ extern fn platform_budget_disable() = "kgw_platform_budget_disable";
 extern fn ip_rule_valid(rule: const u8[:]) -> bool = "kgw_ip_rule_valid";
 extern fn ip_rule_matches(peer: const u8[:], rule: const u8[:]) -> bool = "kgw_ip_rule_matches";
 extern fn zlib_compress(data: const u8[:], is_gzip: bool, level: i32, out: u8[>..]&) -> bool = "kgw_zlib_compress";
+extern fn brotli_compress(data: const u8[:], quality: i32, out: u8[>..]&) -> bool = "kgw_brotli_compress";
 extern fn zlib_decompress(data: const u8[:], is_gzip: bool, out: u8[>..]&) -> bool = "kgw_zlib_decompress";
 
 // Crypto primitives (OpenSSL 4)
@@ -262,3 +263,22 @@ extern fn quic_stream_cancelled(stream: u64) -> bool = "kgw_quic_stream_cancelle
 extern fn quic_stream_reset(stream: u64, app_err: u64) -> bool = "kgw_quic_stream_reset";
 extern fn quic_stream_free(stream: u64) = "kgw_quic_stream_free";
 extern fn quic_conn_close(conn: u64, app_err: u64) = "kgw_quic_conn_close";
+
+// Unified cross-platform TCP/socket primitives (POSIX fd+1 and Windows SOCKET+1)
+extern fn net_listen_tcp(host: const u8[:], port: i32) -> i64 = "kgw_net_listen_tcp";
+extern fn net_accept(listener: i64, timeout_ms: i32) -> i64 = "kgw_net_accept";
+extern fn net_connect_tcp(host: const u8[:], port: i32, timeout_ms: i32) -> i64 = "kgw_net_connect_tcp";
+extern fn net_connect_unix(path: const u8[:]) -> i64 = "kgw_net_connect_unix";
+extern fn net_local_port(handle: i64) -> i32 = "kgw_net_local_port";
+extern fn net_read(handle: i64, out: u8[>..]&, max_bytes: i64) -> i64 = "kgw_net_read";
+extern fn net_read_some(handle: i64, out: u8[>..]&, max_bytes: i64) -> i64 = "kgw_net_read_some";
+extern fn net_write(handle: i64, data: const u8[:]) -> i64 = "kgw_net_write";
+extern fn net_write_some(handle: i64, data: const u8[:]) -> i64 = "kgw_net_write_some";
+extern fn net_poll_read(handle: i64, timeout_ms: i32) -> i32 = "kgw_net_poll_read";
+extern fn net_set_timeout(handle: i64, read_ms: i32, write_ms: i32) -> bool = "kgw_net_set_timeout";
+extern fn net_shutdown_write(handle: i64) -> bool = "kgw_net_shutdown_write";
+extern fn net_close(handle: i64) = "kgw_net_close";
+extern fn net_raw_set_nonblock(raw: u64, on: bool) -> bool = "kgw_net_raw_set_nonblock";
+extern fn net_raw_set_nodelay(raw: u64, on: bool) -> bool = "kgw_net_raw_set_nodelay";
+extern fn net_raw_poll(raw: u64, events: i32, timeout_ms: i32, out_eintr: i32&) -> i32 = "kgw_net_raw_poll";
+extern fn net_connect_loopback_fast(host: const u8[:], port: i32, timeout_ms: i32) -> i64 = "kgw_net_connect_loopback_fast";

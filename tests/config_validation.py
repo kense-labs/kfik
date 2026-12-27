@@ -63,6 +63,10 @@ def run(binary, directory):
               f"{proto} entrypoint requires valid")
     server = {"url": "http://127.0.0.1:1"}
     check({"services": {"empty": {}}}, "no backend servers")
+    static_root = directory / "static"
+    static_root.mkdir()
+    check({"services": {"assets": {"static_root": str(static_root), "static_precompressed": True}}})
+    check('services "assets" { static_root = "' + str(static_root) + '" static_precompressed = true }')
     for field in ("connect_timeout", "request_timeout", "stream_idle_timeout", "stream_total_timeout"):
         check({"services": {"bad": {"servers": [server], field: "broken"}}}, "invalid service " + field)
     for percent, message in ((-1, "non-negative"), (0, "must be positive"), (100, None)):

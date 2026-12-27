@@ -115,10 +115,25 @@ fn test_snapshot_usage_admission() {
     assert(snap.generation == 1 && cfg.routers.len == 1);
 
     // Reload from persisted snapshot
+    var persisted: u8[>..] = [];
+    assert(read_file(snap_file, persisted));
+    assert(kgateway::find_bytes(persisted, "kgateway.snapshot-state.v1") >= 0);
     var snap2 = kgateway::ManagedSnapshotStore { .. };
     var cfg2 = kgateway::GatewayConfig { .. };
     assert(kgateway::snapshot_load(snap2, snap_file, cfg2));
     assert(snap2.generation == 1 && cfg2.routers.len == 1);
+
+    // Unknown persisted state schemas fail closed.
+    assert(write_file_atomic(snap_file, "{\"schema\":\"kgateway.snapshot-state.v2\"}"));
+    var rejected_snap = kgateway::ManagedSnapshotStore { .. };
+    var rejected_cfg = kgateway::GatewayConfig { .. };
+    assert(!kgateway::snapshot_load(rejected_snap, snap_file, rejected_cfg));
+
+    // A present schema with the wrong JSON type also fails closed.
+    assert(write_file_atomic(snap_file, "{\"schema\":null}"));
+    var malformed_schema_snap = kgateway::ManagedSnapshotStore { .. };
+    var malformed_schema_cfg = kgateway::GatewayConfig { .. };
+    assert(!kgateway::snapshot_load(malformed_schema_snap, snap_file, malformed_schema_cfg));
 
     // UsageSpool
     var spool = kgateway::UsageSpool { .. };

@@ -120,6 +120,7 @@ def check_inference(client, origin):
     ask(7, "overflow")
     assert end(client, 7)["error"]["code"] == "pool_queue_full"
     send_frame(client.conn, 3, 0, 3, b"\x00\x00\x00\x08")
+    time.sleep(0.1)
     ask(9, "expired")
     assert end(client, 9)["error"]["code"] == "pool_queue_timeout"
     ask(11, "ready")
@@ -140,12 +141,25 @@ def check_scaling(client, port):
     send_request(client, 7, "/cold/cancelled")
     expect_health(client, 9)
     send_frame(client.conn, 3, 0, 7, b"\x00\x00\x00\x08")
+    # Let the gateway observe the reset and release the scale buffer slot
+    # before the next request asserts that capacity is available.
+    time.sleep(0.1)
     send_request(client, 11, "/cold/ready")
     expect_health(client, 13)
     with ThreadingHTTPServer(("127.0.0.1", port), Origin) as cold:
         cold.hits = Counter()
         with running(cold):
-            assert end(client, 11)["served"] == "/cold/ready"
+            deadline = time.monotonic() + 2
+            while True:
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=0.1):
+                        break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.01)
+            ready = end(client, 11)
+            assert ready.get("served") == "/cold/ready", ready
             assert header_value(client.response_headers[11][0], b"x-kense-buffered") == b"1"
             assert cold.hits["/cold/cancelled"] == 0
 

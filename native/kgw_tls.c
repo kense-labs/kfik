@@ -1,9 +1,7 @@
 #include "kgw_native.h"
+#include "kgw_compat.h"
 
-#include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
-#include <netdb.h>
 #include <openssl/crypto.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
@@ -12,12 +10,9 @@
 #include <openssl/quic.h>
 #define KGW_HAVE_OSSL_QUIC 1
 #endif
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 // K detached workers publish completion before pthread TLS destructors run.
 // Release OpenSSL thread state before the main thread can begin process cleanup.
@@ -524,7 +519,7 @@ static int kgw_h3_alpn_select_cb(SSL *ssl, const unsigned char **out, unsigned c
 typedef struct {
     SSL_CTX *ctx;
     SSL *listener;
-    int fd;
+    kgw_sock_t fd;
 } kgw_quic_listener;
 
 static SSL_CTX *kgw_quic_server_ctx_base(kgw_slice client_ca_path) {
@@ -631,7 +626,8 @@ uint8_t kgw_quic_server_ctx_add_sni(uint64_t parent_h, kgw_slice server_name, kg
     return 1;
 }
 
-static int kgw_quic_bind_udp(const char *host, int32_t port) {
+static kgw_sock_t kgw_quic_bind_udp(const char *host, int32_t port) {
+    kgw_wsa_ensure();
     char port_str[16];
     snprintf(port_str, sizeof(port_str), "%d", (int)port);
     struct addrinfo hints;
@@ -642,30 +638,29 @@ static int kgw_quic_bind_udp(const char *host, int32_t port) {
     hints.ai_flags = AI_PASSIVE;
     struct addrinfo *res = NULL;
     const char *node = (host && host[0] != '\0') ? host : "0.0.0.0";
-    if (getaddrinfo(node, port_str, &hints, &res) != 0 || !res) return -1;
-    int fd = -1;
+    if (getaddrinfo(node, port_str, &hints, &res) != 0 || !res) return KGW_INVALID_SOCK;
+    kgw_sock_t fd = KGW_INVALID_SOCK;
     for (struct addrinfo *p = res; p; p = p->ai_next) {
-        int s = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
-        if (s < 0) continue;
+        kgw_sock_t s = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (!kgw_sock_valid(s)) continue;
         int one = 1;
-        (void)setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+        (void)setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof(one));
 #ifdef SO_REUSEPORT
-        (void)setsockopt(s, SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one));
+        (void)setsockopt(s, SOL_SOCKET, SO_REUSEPORT, (const char *)&one, sizeof(one));
 #endif
         int buf_sz = 4 * 1024 * 1024;
-        (void)setsockopt(s, SOL_SOCKET, SO_RCVBUF, &buf_sz, sizeof(buf_sz));
-        (void)setsockopt(s, SOL_SOCKET, SO_SNDBUF, &buf_sz, sizeof(buf_sz));
+        (void)setsockopt(s, SOL_SOCKET, SO_RCVBUF, (const char *)&buf_sz, sizeof(buf_sz));
+        (void)setsockopt(s, SOL_SOCKET, SO_SNDBUF, (const char *)&buf_sz, sizeof(buf_sz));
         if (p->ai_family == AF_INET6 && strcmp(node, "::") == 0) {
             int zero = 0;
-            (void)setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof(zero));
+            (void)setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&zero, sizeof(zero));
         }
-        int flags = fcntl(s, F_GETFL, 0);
-        if (flags >= 0) (void)fcntl(s, F_SETFL, flags | O_NONBLOCK);
-        if (bind(s, p->ai_addr, p->ai_addrlen) == 0) {
+        (void)kgw_sock_set_nonblock(s, 1);
+        if (bind(s, p->ai_addr, (int)p->ai_addrlen) == 0) {
             fd = s;
             break;
         }
-        close(s);
+        kgw_sock_close(s);
     }
     freeaddrinfo(res);
     return fd;
@@ -675,27 +670,27 @@ uint64_t kgw_quic_listener_new(uint64_t ctx_h, kgw_slice host_s, int32_t port) {
     if (!ctx_h || port < 0 || port > 65535) return 0;
     char host[512];
     if (!kgw_copy_path(host_s, host, sizeof(host))) return 0;
-    int fd = kgw_quic_bind_udp(host, port);
-    if (fd < 0) {
+    kgw_sock_t fd = kgw_quic_bind_udp(host, port);
+    if (!kgw_sock_valid(fd)) {
         kgw_set_error("failed to bind QUIC UDP socket");
         return 0;
     }
     SSL_CTX *ctx = (SSL_CTX *)(uintptr_t)ctx_h;
     if (SSL_CTX_up_ref(ctx) != 1) {
-        close(fd);
+        kgw_sock_close(fd);
         return 0;
     }
     SSL *listener = SSL_new_listener(ctx, 0);
     if (!listener) {
         SSL_CTX_free(ctx);
-        close(fd);
+        kgw_sock_close(fd);
         return 0;
     }
-    BIO *bio = BIO_new_dgram(fd, BIO_CLOSE);
+    BIO *bio = BIO_new_dgram((int)fd, BIO_CLOSE);
     if (!bio) {
         SSL_free(listener);
         SSL_CTX_free(ctx);
-        close(fd);
+        kgw_sock_close(fd);
         return 0;
     }
     SSL_set_bio(listener, bio, bio);
@@ -754,12 +749,12 @@ int32_t kgw_quic_listener_poll(uint64_t listener_h, int32_t timeout_ms) {
     }
     int32_t wait_ms = timeout_ms;
     if (kgw_quic_listener_wait_fd(listener_h, &wait_ms) <= 0) return -1;
-    struct pollfd pfd;
+    kgw_pollfd_t pfd;
     pfd.fd = ql->fd;
     pfd.events = POLLIN;
     pfd.revents = 0;
-    int rc = poll(&pfd, 1, wait_ms);
-    if (rc < 0 && errno != EINTR) return -1;
+    int rc = kgw_poll(&pfd, 1, wait_ms);
+    if (rc < 0 && !kgw_sock_is_eintr(kgw_sock_errno())) return -1;
     if (SSL_handle_events(ql->listener) != 1) return -1;
     return rc > 0 ? 1 : 0;
 }

@@ -1,16 +1,19 @@
 # syntax=docker/dockerfile:1.7
 ARG ALPINE_BASE=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 FROM ${ALPINE_BASE} AS klang-builder
-RUN apk add --no-cache build-base linux-headers cmake git pkgconf ca-certificates \
+RUN apk upgrade --no-cache && apk add --no-cache build-base linux-headers cmake git pkgconf ca-certificates \
     openssl-dev openssl-libs-static sqlite-dev sqlite-static zlib-dev zlib-static \
-    yaml-dev yaml-static
+    yaml-dev yaml-static brotli-dev brotli-static
 ARG KLANG_REF=708db40924734aa23f8a1e3bc5883991fbb9a800
+ARG KLANG_C_FLAGS_RELEASE=-O2
+ARG KLANG_BUILD_PARALLEL=2
 RUN git init /opt/klang-src \
     && git -C /opt/klang-src fetch --depth 1 https://github.com/kense-labs/klang.git "$KLANG_REF" \
     && git -C /opt/klang-src checkout --detach FETCH_HEAD \
     && test "$(git -C /opt/klang-src rev-parse HEAD)" = "$KLANG_REF" \
-    && cmake -S /opt/klang-src -B /opt/klang-src/build -DCMAKE_BUILD_TYPE=Release -DK_VERSION=v0.9.1 \
-    && cmake --build /opt/klang-src/build --parallel 4
+    && cmake -S /opt/klang-src -B /opt/klang-src/build \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS_RELEASE="$KLANG_C_FLAGS_RELEASE" -DK_VERSION=v0.9.1 \
+    && cmake --build /opt/klang-src/build --parallel "$KLANG_BUILD_PARALLEL"
 RUN mkdir -p /opt/static \
     && printf '%s\n' '#!/bin/sh' 'exec /usr/bin/gcc -static "$@"' > /opt/static/gcc \
     && chmod 755 /opt/static/gcc
@@ -28,6 +31,7 @@ FROM scratch AS runtime
 COPY native/kgw_gcp_unicode.LICENSE /usr/share/licenses/kfik/Unicode.txt
 COPY --from=klang-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+USER 65532:65532
 ENTRYPOINT ["/kfik"]
 
 FROM runtime AS default

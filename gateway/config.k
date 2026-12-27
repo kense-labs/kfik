@@ -183,6 +183,7 @@ struct ServiceCfg {
     allowed_model_count: i64 = 0,
     static_cache_max_bytes: i64 = 0,
     static_manifest: Span = Span { .. },
+    static_precompressed: bool = false,
     dist_prefill_url: Span = Span { .. },
     dist_decode_url: Span = Span { .. },
     dist_profile_sha256: Span = Span { .. },
@@ -1157,6 +1158,7 @@ fn parse_service_block(text: const u8[:], name: const u8[:], start: i64, end: i6
                 if bytes_eq(key, "static_root") { svc.static_root = arena_push(cfg.buf, val); }
                 else if bytes_eq(key, "spa_fallback") { svc.spa_fallback = arena_push(cfg.buf, val); }
                 else if bytes_eq(key, "static_manifest") { svc.static_manifest = arena_push(cfg.buf, val); }
+                else if bytes_eq(key, "static_precompressed") { svc.static_precompressed = bytes_eq(val, "true"); }
                 else if bytes_eq(key, "static_cache_max_bytes") {
                     let cbv, cbok = parse_i64_slice(val);
                     if cbok && cbv >= 0 { svc.static_cache_max_bytes = cbv; }
@@ -2584,6 +2586,8 @@ fn parse_gateway_json(text: const u8[:], cfg: GatewayConfig&, err: u8[>..]&) -> 
             if spfok { svc.spa_fallback = arena_push(cfg.buf, spf); }
             let smf, smfok = json::as_string(json::member(c, "static_manifest"));
             if smfok { svc.static_manifest = arena_push(cfg.buf, smf); }
+            let spc, spcok = json::as_bool(json::member(c, "static_precompressed"));
+            if spcok { svc.static_precompressed = spc; }
             let scb, scbok = json::as_i64(json::member(c, "static_cache_max_bytes"));
             if scbok && scb >= 0 { svc.static_cache_max_bytes = scb; }
             let dst = json::member(c, "distributed");

@@ -1,4 +1,5 @@
 #include "kgw_native.h"
+#include "kgw_compat.h"
 
 #include <openssl/bio.h>
 #include <openssl/core_names.h>
@@ -9,7 +10,6 @@
 #include <openssl/pem.h>
 #include <openssl/rand.h>
 #include <openssl/x509.h>
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

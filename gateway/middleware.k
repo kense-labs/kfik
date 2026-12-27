@@ -569,10 +569,41 @@ fn encoding_quality(params: const u8[:]) -> i64 {
     return 1000;
 }
 
+fn compression_quality_for(req: HttpMessage&, target: i32) -> i64 {
+    var explicit: i64 = -1;
+    var wildcard: i64 = 0;
+    for i in req.h_names.len {
+        let key = msg_str(req, req.h_names[i]);
+        if !ascii_eq_ignore_case(key, "Accept-Encoding") { continue; }
+        let ae = msg_str(req, req.h_vals[i]);
+        var pos = 0;
+        while pos < ae.len {
+            let comma = find_byte(ae, ',', pos);
+            let end = if comma < 0 { ae.len } else { comma };
+            let item = trim_ascii(ae[pos..end]);
+            pos = end + 1;
+            let semi = find_byte(item, ';');
+            let token = trim_ascii(if semi >= 0 { item[..semi] } else { item });
+            let q = if semi >= 0 { encoding_quality(item[semi + 1..]) } else { 1000 };
+            let matches = (target == COMPRESSION_BROTLI && ascii_eq_ignore_case(token, "br")) ||
+                (target == 1 && ascii_eq_ignore_case(token, "gzip")) ||
+                (target == 2 && ascii_eq_ignore_case(token, "deflate")) ||
+                (target == COMPRESSION_IDENTITY && ascii_eq_ignore_case(token, "identity"));
+            if matches { explicit = max(explicit, q); }
+            else if bytes_eq(token, "*") && target != COMPRESSION_IDENTITY { wildcard = max(wildcard, q); }
+        }
+    }
+    return if explicit >= 0 { explicit } else { wildcard };
+}
+
 // Zero skips the middleware. Identity still needs Vary on eligible responses.
 let COMPRESSION_IDENTITY: i32 = 3;
+let COMPRESSION_BROTLI: i32 = 4;
 
 fn choose_compression_encoding(req: HttpMessage&) -> i32 {
+    let request_cache_control, has_request_cache_control = msg_header(req, "Cache-Control");
+    if has_request_cache_control && header_has_token(request_cache_control, "no-transform") { return 0; }
+    var br: i64 = -1;
     var gzip: i64 = -1;
     var deflate: i64 = -1;
     var identity: i64 = 0;
@@ -591,14 +622,17 @@ fn choose_compression_encoding(req: HttpMessage&) -> i32 {
             let semi = find_byte(item, ';');
             let token = trim_ascii(if semi >= 0 { item[..semi] } else { item });
             let q = if semi >= 0 { encoding_quality(item[semi + 1..]) } else { 1000 };
-            if ascii_eq_ignore_case(token, "gzip") { gzip = max(gzip, q); }
+            if ascii_eq_ignore_case(token, "br") { br = max(br, q); }
+            else if ascii_eq_ignore_case(token, "gzip") { gzip = max(gzip, q); }
             else if ascii_eq_ignore_case(token, "deflate") { deflate = max(deflate, q); }
             else if ascii_eq_ignore_case(token, "identity") { identity = max(identity, q); }
             else if bytes_eq(token, "*") { wildcard = max(wildcard, q); }
         }
     }
+    if br < 0 { br = wildcard; }
     if gzip < 0 { gzip = wildcard; }
     if deflate < 0 { deflate = wildcard; }
+    if br > 0 && br >= gzip && br >= deflate && br >= identity { return COMPRESSION_BROTLI; }
     if gzip > 0 && gzip >= deflate && gzip >= identity { return 1; }
     if deflate > 0 && deflate >= identity { return 2; }
     return COMPRESSION_IDENTITY;
@@ -670,10 +704,13 @@ fn compress_response_with_encoding(resp: HttpMessage&, encoding: i32, min_bytes:
     if !eligible { return false; }
     if !varies { out_extra_hdrs.append("vary: Accept-Encoding\r\n"); }
     if encoding == COMPRESSION_IDENTITY { return false; }
+    let is_brotli = encoding == COMPRESSION_BROTLI;
     let is_gzip = encoding == 1;
     let lvl = clamp(if level > 0 { level } else { 6 }, 1, 9) as! i32;
     var comp: u8[>..] = [];
-    if !zlib_compress(raw_body, is_gzip, lvl, comp) { return false; }
+    if is_brotli {
+        if !brotli_compress(raw_body, lvl, comp) { return false; }
+    } else if !zlib_compress(raw_body, is_gzip, lvl, comp) { return false; }
     if comp.len == 0 || comp.len >= raw_body.len { return false; }
 
     compression_update_metadata(resp);
@@ -681,9 +718,18 @@ fn compress_response_with_encoding(resp: HttpMessage&, encoding: i32, min_bytes:
     resp.content_length = comp.len;
     resp.is_chunked = false;
     out_extra_hdrs.append("content-encoding: ");
-    out_extra_hdrs.append(if is_gzip { "gzip" } else { "deflate" });
+    out_extra_hdrs.append(if is_brotli { "br" } else if is_gzip { "gzip" } else { "deflate" });
     out_extra_hdrs.append("\r\n");
     return true;
+}
+
+fn ascii_contains_ignore_case(hay: const u8[:], needle: const u8[:]) -> bool {
+    if needle.len == 0 { return true; }
+    if hay.len < needle.len { return false; }
+    for i in hay.len - needle.len + 1 {
+        if ascii_eq_ignore_case(hay[i..i + needle.len], needle) { return true; }
+    }
+    return false;
 }
 
 fn model_is_allowed(model: const u8[:], allowed: Span[:], count: i64, buf: const u8[:]) -> bool {
@@ -692,10 +738,12 @@ fn model_is_allowed(model: const u8[:], allowed: Span[:], count: i64, buf: const
     for i in count {
         let pat = span_slice(buf, allowed[i]);
         if pat.len == 0 { continue; }
-        if bytes_eq(pat, "*") || bytes_eq(pat, model) { return true; }
-        if pat[pat.len - 1] == '*' {
+        if bytes_eq(pat, "*") || ascii_eq_ignore_case(pat, model) { return true; }
+        if pat.len >= 2 && pat[0] == '*' && pat[pat.len - 1] == '*' {
+            if ascii_contains_ignore_case(model, pat[1..pat.len - 1]) { return true; }
+        } else if pat[pat.len - 1] == '*' {
             let pfx = pat[..pat.len - 1];
-            if starts_with(model, pfx) { return true; }
+            if model.len >= pfx.len && ascii_eq_ignore_case(model[..pfx.len], pfx) { return true; }
         }
     }
     return false;

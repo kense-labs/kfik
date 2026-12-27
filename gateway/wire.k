@@ -174,7 +174,7 @@ fn serve_wire(listen: const u8[:], upstream: const u8[:], policy: const u8[:], e
     let gate = wire_open(policy, error);
     if gate == 0 { return false; }
     defer wire_close(gate);
-    let listener = net::listen_tcp(host, port);
+    let listener = net_listen_tcp(host, port);
     if listener <= 0 { error.append("failed to bind wire listener"); return false; }
     install_signal_handlers();
     qlimit<WireConnection>(256);
@@ -184,19 +184,19 @@ fn serve_wire(listen: const u8[:], upstream: const u8[:], policy: const u8[:], e
         if worker >= 0 { workers.push(worker); }
     }
     if workers.len == 0 {
-        net::close(listener);
+        net_close(listener);
         error.append("failed to start wire workers");
         return false;
     }
     while !stop_requested() {
-        let fd = net::accept(listener, 80);
-        if fd > 0 && !qput(WireConnection { fd: fd }) { net::close(fd); }
+        let fd = net_accept(listener, 80);
+        if fd > 0 && !qput(WireConnection { fd: fd }) { net_close(fd); }
     }
-    net::close(listener);
+    net_close(listener);
     loop {
         let conn, ready = qpoll<WireConnection>();
         if !ready { break; }
-        net::close(conn.fd);
+        net_close(conn.fd);
     }
     for worker in workers { let _ = thread_wait(worker); }
     return true;

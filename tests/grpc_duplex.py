@@ -66,7 +66,11 @@ class Origin(h2.Origin):
         try:
             if isinstance(conn, ssl.SSLSocket):
                 assert conn.selected_alpn_protocol() == "h2"
-            assert h2.read_exact(conn, len(h2.PREFACE)) == h2.PREFACE
+            preface = h2.read_exact(conn, len(h2.PREFACE))
+            assert preface == h2.PREFACE, (
+                "HTTP/1 health probe reached gRPC origin" if preface.startswith(b"GET /healthz HTTP/")
+                else "invalid HTTP/2 preface at gRPC origin"
+            )
             h2.send_frame(conn, 4, 0, 0, b"" if granted else struct.pack("!HI", 4, 0))
             while True:
                 if not granted and got_headers:

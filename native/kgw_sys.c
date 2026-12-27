@@ -1,46 +1,33 @@
 #ifdef __linux__
 #define _GNU_SOURCE
 #endif
+#ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#endif
 #ifdef __APPLE__
 #define _DARWIN_C_SOURCE
 #endif
 #include "kgw_native.h"
+#include "kgw_compat.h"
 #ifdef __linux__
 #include <sched.h>
 #include <sys/epoll.h>
 #endif
 
-#include <arpa/inet.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/opensslv.h>
 #include <openssl/rand.h>
-#include <poll.h>
-#include <pthread.h>
-#include <signal.h>
+#include <brotli/encode.h>
 #include <sqlite3.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <time.h>
-#include <unistd.h>
 #include <zlib.h>
 
-#if defined(__STDC_NO_THREADS__)
-static char kgw_err_buf[512];
-#else
-static _Thread_local char kgw_err_buf[512];
-#endif
+static KGW_THREAD_LOCAL char kgw_err_buf[512];
 
 uint8_t kgw_linux_musl(void) {
 #if defined(__linux__) && !defined(__GLIBC__)
@@ -50,7 +37,11 @@ uint8_t kgw_linux_musl(void) {
 #endif
 }
 
+#ifndef _WIN32
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "the signal stop flag must be lock-free");
+#else
+_Static_assert(sizeof(int) == 4, "32-bit int expected for atomic stop flag on Win64");
+#endif
 static atomic_int kgw_stop_flag = 0;
 static volatile sig_atomic_t kgw_reload_flag = 0;
 static _Atomic int64_t kgw_snapshot_generation = 0;
@@ -92,10 +83,21 @@ void kgw_stream_drain_publish(int64_t deadline_ns) {
 
 uint8_t kgw_socket_peer_closed(int64_t handle) {
     if (handle <= 0) return 1;
-    int fd = (int)(handle - 1);
+    kgw_sock_t fd = kgw_handle_to_sock(handle);
+#ifdef _WIN32
+    kgw_pollfd_t pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+    int rc = kgw_poll(&pfd, 1, 0);
+    if (rc == 0) return 0;
+    if (rc < 0) return 1;
+    if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) return 1;
+    char peek;
+    int bytes = recv(fd, &peek, 1, MSG_PEEK);
+    return bytes == 0 || (bytes < 0 && !kgw_sock_is_wouldblock(kgw_sock_errno()));
+#else
     unsigned char peek;
     ssize_t bytes = recv(fd, &peek, 1, MSG_PEEK | MSG_DONTWAIT);
     return bytes == 0 || (bytes < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR);
+#endif
 }
 
 void kgw_tcp_quick_ack(int64_t handle) {
@@ -112,7 +114,7 @@ void kgw_tcp_quick_ack(int64_t handle) {
 struct kgw_dial_cancel {
     pthread_mutex_t lock;
     atomic_bool requested;
-    int fd;
+    kgw_sock_t fd;
     uint8_t owns_fd;
 };
 
@@ -124,23 +126,37 @@ uint64_t kgw_dial_cancel_new(void) {
         return 0;
     }
     atomic_init(&cancel->requested, 0);
-    cancel->fd = -1;
+    cancel->fd = KGW_INVALID_SOCK;
     cancel->owns_fd = 0;
     return (uint64_t)(uintptr_t)cancel;
 }
 
 static uint8_t kgw_dial_cancel_attach_socket(uint64_t handle, int64_t socket_handle, uint8_t duplicate) {
     struct kgw_dial_cancel *cancel = (void *)(uintptr_t)handle;
-    if (!cancel || socket_handle <= 0 || socket_handle - 1 > INT_MAX) return 0;
-    int fd = (int)(socket_handle - 1);
+    if (!cancel || socket_handle <= 0) return 0;
+    kgw_sock_t fd = kgw_handle_to_sock(socket_handle);
     pthread_mutex_lock(&cancel->lock);
     uint8_t attached = 0;
     if (!atomic_load(&cancel->requested)) {
-        if (cancel->fd < 0) {
+        if (!kgw_sock_valid(cancel->fd)) {
+#ifdef _WIN32
+            if (duplicate) {
+                WSAPROTOCOL_INFOW pi;
+                if (WSADuplicateSocketW(fd, GetCurrentProcessId(), &pi) == 0) {
+                    cancel->fd = WSASocketW(FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO,
+                                            &pi, 0, WSA_FLAG_OVERLAPPED);
+                    cancel->owns_fd = kgw_sock_valid(cancel->fd) ? 1 : 0;
+                }
+            } else {
+                cancel->fd = fd;
+                cancel->owns_fd = 0;
+            }
+#else
             cancel->fd = duplicate ? fcntl(fd, F_DUPFD_CLOEXEC, 0) : fd;
             cancel->owns_fd = duplicate;
+#endif
         }
-        attached = cancel->fd >= 0 && (duplicate ? cancel->owns_fd : (!cancel->owns_fd && cancel->fd == fd));
+        attached = kgw_sock_valid(cancel->fd) && (duplicate ? cancel->owns_fd : (!cancel->owns_fd && cancel->fd == fd));
     }
     pthread_mutex_unlock(&cancel->lock);
     return attached;
@@ -164,8 +180,8 @@ void kgw_dial_cancel_detach(uint64_t handle) {
     struct kgw_dial_cancel *cancel = (void *)(uintptr_t)handle;
     if (!cancel) return;
     pthread_mutex_lock(&cancel->lock);
-    if (cancel->fd >= 0 && cancel->owns_fd) close(cancel->fd);
-    cancel->fd = -1;
+    if (kgw_sock_valid(cancel->fd) && cancel->owns_fd) kgw_sock_close(cancel->fd);
+    cancel->fd = KGW_INVALID_SOCK;
     cancel->owns_fd = 0;
     pthread_mutex_unlock(&cancel->lock);
 }
@@ -175,7 +191,7 @@ void kgw_dial_cancel_request(uint64_t handle) {
     if (!cancel) return;
     pthread_mutex_lock(&cancel->lock);
     atomic_store(&cancel->requested, 1);
-    if (cancel->fd >= 0) (void)shutdown(cancel->fd, SHUT_RDWR);
+    if (kgw_sock_valid(cancel->fd)) (void)shutdown(cancel->fd, SHUT_RDWR);
     pthread_mutex_unlock(&cancel->lock);
 }
 
@@ -183,7 +199,7 @@ void kgw_dial_cancel_free(uint64_t handle) {
     struct kgw_dial_cancel *cancel = (void *)(uintptr_t)handle;
     if (!cancel) return;
     // The owner joins the worker before dropping its owned duplicate.
-    if (cancel->fd >= 0 && cancel->owns_fd) close(cancel->fd);
+    if (kgw_sock_valid(cancel->fd) && cancel->owns_fd) kgw_sock_close(cancel->fd);
     pthread_mutex_destroy(&cancel->lock);
     free(cancel);
 }
@@ -237,9 +253,7 @@ static uint8_t kgw_copy_cstr(kgw_slice s, char *buf, size_t cap) {
 }
 
 static int64_t kgw_connect_clock_ns(void) {
-    struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return -1;
-    return (int64_t)now.tv_sec * INT64_C(1000000000) + now.tv_nsec;
+    return kgw_monotonic_ns();
 }
 
 static int64_t kgw_connect_remaining_ns(int64_t deadline_ns) {
@@ -276,6 +290,10 @@ static unsigned kgw_dns_active;
 static int kgw_dns_available;
 
 static void kgw_dns_init(void) {
+    kgw_wsa_ensure();
+#ifdef _WIN32
+    kgw_dns_available = pthread_cond_init(&kgw_dns_capacity, NULL) == 0;
+#else
     if (pthread_condattr_init(&kgw_dns_cond_attr) != 0) return;
 #ifndef __APPLE__
     if (pthread_condattr_setclock(&kgw_dns_cond_attr, CLOCK_MONOTONIC) != 0) return;
@@ -283,6 +301,7 @@ static void kgw_dns_init(void) {
     if (pthread_attr_init(&kgw_dns_thread_attr) != 0) return;
     if (pthread_attr_setdetachstate(&kgw_dns_thread_attr, PTHREAD_CREATE_DETACHED) != 0) return;
     kgw_dns_available = pthread_cond_init(&kgw_dns_capacity, &kgw_dns_cond_attr) == 0;
+#endif
 }
 
 static int kgw_connect_interrupted(int stop_on_signal, const struct kgw_dial_cancel *cancel) {
@@ -301,7 +320,10 @@ static int kgw_dns_wait_until(pthread_cond_t *cond, int64_t deadline_ns, int sto
             if (!wake_at || poll_at < wake_at) wake_at = poll_at;
         }
         int status;
-#ifdef __APPLE__
+#ifdef _WIN32
+        int64_t rem_ms = wake_at ? (wake_at - now + 999999LL) / 1000000LL : KGW_STOP_POLL_MS;
+        status = kgw_cond_timedwait_ms(cond, &kgw_dns_mutex, rem_ms);
+#elif defined(__APPLE__)
         int64_t remaining = wake_at - now;
         struct timespec interval = {remaining / INT64_C(1000000000), remaining % INT64_C(1000000000)};
         status = pthread_cond_timedwait_relative_np(cond, &kgw_dns_mutex, &interval);
@@ -343,6 +365,7 @@ static void *kgw_dns_worker(void *arg) {
 static struct addrinfo *kgw_resolve_tcp_until(const char *name, const char *service,
                                              int64_t deadline_ns, int stop_on_signal,
                                              const struct kgw_dial_cancel *cancel) {
+    kgw_wsa_ensure();
     unsigned char address[16];
     if (inet_pton(AF_INET, name, address) == 1 || inet_pton(AF_INET6, name, address) == 1) {
         struct addrinfo hints = kgw_tcp_address_hints;
@@ -374,12 +397,20 @@ static struct addrinfo *kgw_resolve_tcp_until(const char *name, const char *serv
     strcpy(lookup->name, name);
     strcpy(lookup->service, service);
 
+#ifdef _WIN32
+    if (kgw_spawn_detached(kgw_dns_worker, lookup) != 0) {
+        pthread_mutex_unlock(&kgw_dns_mutex);
+        kgw_dns_lookup_free(lookup);
+        return NULL;
+    }
+#else
     pthread_t worker;
     if (pthread_create(&worker, &kgw_dns_thread_attr, kgw_dns_worker, lookup) != 0) {
         pthread_mutex_unlock(&kgw_dns_mutex);
         kgw_dns_lookup_free(lookup);
         return NULL;
     }
+#endif
     kgw_dns_active++;
     while (!lookup->finished) {
         if (kgw_dns_wait_until(&lookup->completed, deadline_ns, stop_on_signal, cancel) != 0 && !lookup->finished) {
@@ -400,27 +431,37 @@ static struct addrinfo *kgw_resolve_tcp_until(const char *name, const char *serv
 struct kgw_tcp_family {
     const struct addrinfo *next;
     int family;
-    int fd;
+    kgw_sock_t fd;
     int64_t per_address_ns;
     int64_t expires_ns;
 };
 
-static int kgw_start_tcp_socket(const struct addrinfo *address, int *connected) {
-    int fd = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
-    if (fd < 0) return -1;
-    int flags = fcntl(fd, F_GETFL);
-    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
-        close(fd);
-        return -1;
+static kgw_sock_t kgw_start_tcp_socket(const struct addrinfo *address, int *connected) {
+    kgw_sock_t fd = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
+    if (!kgw_sock_valid(fd)) return KGW_INVALID_SOCK;
+    if (!kgw_sock_set_nonblock(fd, 1)) {
+        kgw_sock_close(fd);
+        return KGW_INVALID_SOCK;
     }
+#ifdef _WIN32
+    kgw_sock_tune_fast(fd);
+#else
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+        kgw_sock_close(fd);
+        return KGW_INVALID_SOCK;
+    }
+    int one = 1;
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof(one));
+#endif
 #ifdef SO_NOSIGPIPE
     int enabled = 1;
-    (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled));
+    (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, (const char *)&enabled, sizeof(enabled));
 #endif
-    *connected = connect(fd, address->ai_addr, address->ai_addrlen) == 0;
-    if (*connected || errno == EINPROGRESS || errno == EINTR) return fd;
-    close(fd);
-    return -1;
+    *connected = connect(fd, address->ai_addr, (int)address->ai_addrlen) == 0;
+    int err = kgw_sock_errno();
+    if (*connected || kgw_sock_is_wouldblock(err) || kgw_sock_is_eintr(err)) return fd;
+    kgw_sock_close(fd);
+    return KGW_INVALID_SOCK;
 }
 
 static int64_t kgw_connect_tcp_addresses(const struct addrinfo *addresses, int64_t started_ns,
@@ -435,8 +476,8 @@ static int64_t kgw_connect_tcp_addresses(const struct addrinfo *addresses, int64
         else if (addr->ai_family == alternate) counts[1]++;
     }
     struct kgw_tcp_family families[2] = {
-        {.next = addresses, .family = preferred, .fd = -1},
-        {.next = counts[1] ? addresses : NULL, .family = alternate, .fd = -1},
+        {.next = addresses, .family = preferred, .fd = KGW_INVALID_SOCK},
+        {.next = counts[1] ? addresses : NULL, .family = alternate, .fd = KGW_INVALID_SOCK},
     };
     int64_t budget_ns = connect_timeout_ms > 0
         ? kgw_connect_deadline_ns(started_ns, connect_timeout_ms) - started_ns : INT64_MAX;
@@ -456,20 +497,20 @@ static int64_t kgw_connect_tcp_addresses(const struct addrinfo *addresses, int64
         if (now < 0 || now >= end_ns || kgw_connect_interrupted(stop_on_signal, cancel)) break;
         int64_t wake = end_ns;
         int advance = 0;
-        struct pollfd sockets[2] = {{-1, POLLOUT, 0}, {-1, POLLOUT, 0}};
+        kgw_pollfd_t sockets[2] = {{KGW_INVALID_SOCK, POLLOUT, 0}, {KGW_INVALID_SOCK, POLLOUT, 0}};
         for (int i = 0; i < 2; i++) {
             struct kgw_tcp_family *family = &families[i];
-            if (i == 1 && family->next && family->fd < 0 && now < alternate_at &&
-                (families[0].fd >= 0 || families[0].next)) {
+            if (i == 1 && family->next && !kgw_sock_valid(family->fd) && now < alternate_at &&
+                (kgw_sock_valid(families[0].fd) || families[0].next)) {
                 if (alternate_at < wake) wake = alternate_at;
                 continue;
             }
-            if (family->fd >= 0 && now >= family->expires_ns) {
-                close(family->fd);
-                family->fd = -1;
+            if (kgw_sock_valid(family->fd) && now >= family->expires_ns) {
+                kgw_sock_close(family->fd);
+                family->fd = KGW_INVALID_SOCK;
                 timed_out = 1;
             }
-            if (family->fd < 0) {
+            if (!kgw_sock_valid(family->fd)) {
                 while (family->next && family->next->ai_family != family->family)
                     family->next = family->next->ai_next;
                 if (!family->next) continue;
@@ -481,7 +522,7 @@ static int64_t kgw_connect_tcp_addresses(const struct addrinfo *addresses, int64
                     winner = i;
                     goto done;
                 }
-                if (family->fd < 0) {
+                if (!kgw_sock_valid(family->fd)) {
                     advance = 1;
                     continue;
                 }
@@ -492,25 +533,36 @@ static int64_t kgw_connect_tcp_addresses(const struct addrinfo *addresses, int64
             if (family->expires_ns < wake) wake = family->expires_ns;
         }
         if (advance) continue;
-        if (sockets[0].fd < 0 && sockets[1].fd < 0) break;
+        if (!kgw_sock_valid(sockets[0].fd) && !kgw_sock_valid(sockets[1].fd)) break;
 
         remaining = kgw_connect_remaining_ns(wake);
         if (remaining <= 0) continue;
         int64_t millis = remaining / INT64_C(1000000) + (remaining % INT64_C(1000000) != 0);
         int max_wait = (stop_on_signal || cancel) ? KGW_STOP_POLL_MS : INT_MAX;
-        int ready = poll(sockets, 2, millis > max_wait ? max_wait : (int)millis);
-        if (ready == 0 || (ready < 0 && errno == EINTR)) continue;
+        kgw_pollfd_t active[2];
+        int map[2];
+        int n_active = 0;
+        for (int i = 0; i < 2; i++) {
+            if (kgw_sock_valid(sockets[i].fd)) {
+                active[n_active] = sockets[i];
+                map[n_active] = i;
+                n_active++;
+            }
+        }
+        int ready = kgw_poll(active, (unsigned long)n_active, millis > max_wait ? max_wait : (int)millis);
+        if (ready == 0 || (ready < 0 && kgw_sock_is_eintr(kgw_sock_errno()))) continue;
         if (ready < 0) break;
+        for (int k = 0; k < n_active; k++) sockets[map[k]].revents = active[k].revents;
         for (int i = 0; i < 2; i++) {
             if (sockets[i].revents == 0) continue;
             int error = 0;
             socklen_t length = sizeof(error);
-            if (getsockopt(sockets[i].fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0) {
+            if (getsockopt(sockets[i].fd, SOL_SOCKET, SO_ERROR, (char *)&error, &length) == 0 && error == 0) {
                 winner = i;
                 goto done;
             }
-            close(families[i].fd);
-            families[i].fd = -1;
+            kgw_sock_close(families[i].fd);
+            families[i].fd = KGW_INVALID_SOCK;
         }
     }
 
@@ -519,9 +571,9 @@ done:
     const int interrupted = kgw_connect_interrupted(stop_on_signal, cancel);
     if (remaining <= 0 || interrupted) winner = -1;
     for (int i = 0; i < 2; i++) {
-        if (i != winner && families[i].fd >= 0) close(families[i].fd);
+        if (i != winner && kgw_sock_valid(families[i].fd)) kgw_sock_close(families[i].fd);
     }
-    if (winner >= 0) return (int64_t)families[winner].fd + 1;
+    if (winner >= 0) return kgw_sock_to_handle(families[winner].fd);
     if (remaining <= 0) return timeout_result;
     return timed_out && !interrupted ? -4 : -1;
 }
@@ -630,7 +682,21 @@ int32_t kgw_sqlite_version_num(void) {
     return (int32_t)sqlite3_libversion_number();
 }
 
+#ifdef _WIN32
+static BOOL WINAPI kgw_win_ctrl_handler(DWORD ctrl_type) {
+    (void)ctrl_type;
+    atomic_store_explicit(&kgw_stop_flag, 1, memory_order_relaxed);
+    return TRUE;
+}
+#endif
+
 void kgw_install_signal_handlers(void) {
+    kgw_wsa_ensure();
+#ifdef _WIN32
+    signal(SIGINT, kgw_handle_sig);
+    signal(SIGTERM, kgw_handle_sig);
+    (void)SetConsoleCtrlHandler(kgw_win_ctrl_handler, TRUE);
+#else
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = kgw_handle_sig;
@@ -645,6 +711,7 @@ void kgw_install_signal_handlers(void) {
     sigaction(SIGHUP, &sh, NULL);
 
     signal(SIGPIPE, SIG_IGN);
+#endif
 }
 
 uint8_t kgw_stop_requested(void) {
@@ -659,7 +726,7 @@ uint8_t kgw_reload_requested(void) {
 
 uint8_t kgw_peer_ip(int64_t net_handle, k_rref out) {
     if (net_handle <= 0) return 0;
-    int fd = (int)(net_handle - 1);
+    kgw_sock_t fd = kgw_handle_to_sock(net_handle);
     struct sockaddr_storage ss;
     socklen_t slen = sizeof(ss);
     if (getpeername(fd, (struct sockaddr *)&ss, &slen) != 0) return 0;
@@ -678,9 +745,7 @@ uint8_t kgw_peer_ip(int64_t net_handle, k_rref out) {
 }
 
 int64_t kgw_now_unix_us(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    return (int64_t)ts.tv_sec * 1000000LL + (int64_t)(ts.tv_nsec / 1000LL);
+    return kgw_realtime_us();
 }
 
 void kgw_format_rfc3339(int64_t unix_us, k_rref out) {
@@ -692,7 +757,7 @@ void kgw_format_rfc3339(int64_t unix_us, k_rref out) {
     }
     time_t t = (time_t)secs;
     struct tm tm_utc;
-    gmtime_r(&t, &tm_utc);
+    kgw_gmtime_utc(t, &tm_utc);
     char buf[40];
     int len = 0;
     if (us == 0) {
@@ -777,6 +842,14 @@ uint8_t kgw_uuid_v5(kgw_slice namespace_uuid, kgw_slice name, k_rref out) {
 uint8_t kgw_chmod_private(kgw_slice path) {
     char cpath[4096];
     if (!kgw_copy_cstr(path, cpath, sizeof(cpath))) return 0;
+#ifdef _WIN32
+    DWORD attrs = GetFileAttributesA(cpath);
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        kgw_set_error("path does not exist");
+        return 0;
+    }
+    return 1;
+#else
     struct stat st;
     if (stat(cpath, &st) != 0) {
         kgw_set_error(strerror(errno));
@@ -788,6 +861,7 @@ uint8_t kgw_chmod_private(kgw_slice path) {
         return 0;
     }
     return 1;
+#endif
 }
 
 uint8_t kgw_hard_link(kgw_slice src, kgw_slice dst) {
@@ -796,16 +870,41 @@ uint8_t kgw_hard_link(kgw_slice src, kgw_slice dst) {
         !kgw_copy_cstr(dst, cdst, sizeof(cdst))) {
         return 0;
     }
+#ifdef _WIN32
+    if (!CreateHardLinkA(cdst, csrc, NULL)) {
+        kgw_set_error("CreateHardLinkA failed");
+        return 0;
+    }
+    return 1;
+#else
     if (link(csrc, cdst) != 0) {
         kgw_set_error(strerror(errno));
         return 0;
     }
     return 1;
+#endif
 }
 
 uint8_t kgw_sync_path(kgw_slice path) {
     char cpath[4096];
     if (!kgw_copy_cstr(path, cpath, sizeof(cpath))) return 0;
+#ifdef _WIN32
+    DWORD attrs = GetFileAttributesA(cpath);
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        kgw_set_error("path does not exist");
+        return 0;
+    }
+    if ((attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) return 1;
+    HANDLE h = CreateFileA(cpath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        kgw_set_error("failed to open file for sync");
+        return 0;
+    }
+    BOOL ok = FlushFileBuffers(h);
+    CloseHandle(h);
+    return ok ? 1 : 0;
+#else
     int fd = open(cpath, O_RDONLY);
     if (fd < 0) {
         kgw_set_error(strerror(errno));
@@ -819,11 +918,31 @@ uint8_t kgw_sync_path(kgw_slice path) {
         return 0;
     }
     return 1;
+#endif
 }
 
 uint8_t kgw_file_sha256_hex(kgw_slice path, k_rref out) {
     char name[4096];
     if (!kgw_copy_cstr(path, name, sizeof(name))) return 0;
+#ifdef _WIN32
+    HANDLE h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    int ok = ctx && EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) == 1;
+    uint8_t buffer[65536];
+    while (ok) {
+        DWORD got = 0;
+        if (!ReadFile(h, buffer, (DWORD)sizeof(buffer), &got, NULL)) { ok = 0; break; }
+        if (got == 0) break;
+        ok = EVP_DigestUpdate(ctx, buffer, (size_t)got) == 1;
+    }
+    uint8_t digest[32];
+    unsigned int length = 0;
+    if (ok) ok = EVP_DigestFinal_ex(ctx, digest, &length) == 1 && length == sizeof(digest);
+    EVP_MD_CTX_free(ctx);
+    CloseHandle(h);
+#else
     int fd = open(name, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return 0;
     struct stat info;
@@ -842,6 +961,7 @@ uint8_t kgw_file_sha256_hex(kgw_slice path, k_rref out) {
     if (ok) ok = EVP_DigestFinal_ex(ctx, digest, &length) == 1 && length == sizeof(digest);
     EVP_MD_CTX_free(ctx);
     close(fd);
+#endif
     if (!ok) return 0;
     static const char hex_chars[] = "0123456789abcdef";
     char hex[64];
@@ -856,20 +976,53 @@ uint8_t kgw_file_sha256_hex(kgw_slice path, k_rref out) {
 uint8_t kgw_make_private_temp_dir(kgw_slice parent, k_rref out) {
     char directory[4096], staging[4128];
     if (!kgw_copy_cstr(parent, directory, sizeof(directory))) return 0;
+#ifdef _WIN32
+    for (int attempt = 0; attempt < 64; attempt++) {
+        uint8_t rnd[6];
+        if (RAND_bytes(rnd, sizeof(rnd)) != 1) return 0;
+        int length = snprintf(staging, sizeof(staging), "%s/.kgateway-recovery.%02x%02x%02x%02x%02x%02x",
+                              directory, rnd[0], rnd[1], rnd[2], rnd[3], rnd[4], rnd[5]);
+        if (length <= 0 || (size_t)length >= sizeof(staging)) return 0;
+        if (CreateDirectoryA(staging, NULL)) {
+            k_bld_append(out, staging, length);
+            return 1;
+        }
+    }
+    return 0;
+#else
     int length = snprintf(staging, sizeof(staging), "%s/.kgateway-recovery.XXXXXX", directory);
     if (length <= 0 || (size_t)length >= sizeof(staging) || !mkdtemp(staging)) return 0;
     k_bld_append(out, staging, length);
     return 1;
+#endif
 }
 
 int64_t kgw_private_writer_open(kgw_slice path) {
     char name[4096];
     if (!kgw_copy_cstr(path, name, sizeof(name))) return 0;
+#ifdef _WIN32
+    HANDLE h = CreateFileA(name, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    return h == INVALID_HANDLE_VALUE ? 0 : (int64_t)(uintptr_t)h;
+#else
     int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     return fd < 0 ? 0 : (int64_t)fd + 1;
+#endif
 }
 
 uint8_t kgw_private_writer_write(int64_t handle, kgw_slice data) {
+#ifdef _WIN32
+    if (handle <= 0) return 0;
+    HANDLE h = (HANDLE)(uintptr_t)handle;
+    int64_t offset = 0;
+    while (offset < data.len) {
+        int64_t rem = data.len - offset;
+        DWORD chunk = rem > 0x7fffffffLL ? 0x7fffffffUL : (DWORD)rem;
+        DWORD put = 0;
+        if (!WriteFile(h, data.data + offset, chunk, &put, NULL) || put == 0) return 0;
+        offset += (int64_t)put;
+    }
+    return 1;
+#else
     if (handle <= 0 || handle > (int64_t)INT_MAX + 1) return 0;
     int fd = (int)(handle - 1);
     int64_t offset = 0;
@@ -880,19 +1033,52 @@ uint8_t kgw_private_writer_write(int64_t handle, kgw_slice data) {
         offset += written;
     }
     return 1;
+#endif
 }
 
 uint8_t kgw_private_writer_close(int64_t handle, uint8_t durable) {
+#ifdef _WIN32
+    if (handle <= 0) return 0;
+    HANDLE h = (HANDLE)(uintptr_t)handle;
+    int synced = !durable || FlushFileBuffers(h) != 0;
+    return CloseHandle(h) != 0 && synced;
+#else
     if (handle <= 0 || handle > (int64_t)INT_MAX + 1) return 0;
     int fd = (int)(handle - 1);
     int synced = !durable || fsync(fd) == 0;
     return close(fd) == 0 && synced;
+#endif
 }
 
 /* 1 = read, 0 = absent, -1 = invalid or unavailable. */
 static int32_t kgw_read_regular_state(kgw_slice path, int64_t limit, k_rref out, mode_t forbidden) {
     char name[4096];
     if (!kgw_copy_cstr(path, name, sizeof(name)) || limit <= 0) return -1;
+#ifdef _WIN32
+    (void)forbidden;
+    HANDLE h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        return (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) ? 0 : -1;
+    }
+    LARGE_INTEGER sz;
+    int rc = -1;
+    if (GetFileSizeEx(h, &sz) && sz.QuadPart >= 0 && sz.QuadPart <= limit) {
+        char chunk[8192];
+        int64_t consumed = 0;
+        for (;;) {
+            DWORD got = 0;
+            if (!ReadFile(h, chunk, (DWORD)sizeof(chunk), &got, NULL)) break;
+            if ((int64_t)got > limit - consumed) break;
+            if (got == 0) { rc = 1; break; }
+            k_bld_append(out, chunk, (int64_t)got);
+            consumed += (int64_t)got;
+        }
+    }
+    CloseHandle(h);
+    return rc;
+#else
     int fd = open(name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return errno == ENOENT ? 0 : -1;
     struct stat st;
@@ -912,6 +1098,7 @@ static int32_t kgw_read_regular_state(kgw_slice path, int64_t limit, k_rref out,
     }
     close(fd);
     return rc;
+#endif
 }
 
 int32_t kgw_read_private_state(kgw_slice path, int64_t limit, k_rref out) {
@@ -925,8 +1112,31 @@ int32_t kgw_acme_read_state(kgw_slice path, int64_t limit, k_rref out) {
 
 /* 1 = durable, 0 = unpublished, -1 = published with uncertain durability. */
 static int32_t kgw_write_regular_state(kgw_slice path, kgw_slice data, mode_t forbidden) {
-    char name[4096], staging[4128], parent[4096];
+    char name[4096], staging[4128];
     if (!kgw_copy_cstr(path, name, sizeof(name)) || name[0] == '\0') return 0;
+#ifdef _WIN32
+    (void)forbidden;
+    uint8_t rnd[6];
+    if (RAND_bytes(rnd, sizeof(rnd)) != 1) return 0;
+    snprintf(staging, sizeof(staging), "%s.%02x%02x%02x%02x%02x%02x",
+             name, rnd[0], rnd[1], rnd[2], rnd[3], rnd[4], rnd[5]);
+    HANDLE h = CreateFileA(staging, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    int64_t written = 0;
+    while (written < data.len) {
+        int64_t rem = data.len - written;
+        DWORD chunk = rem > 0x7fffffffLL ? 0x7fffffffUL : (DWORD)rem;
+        DWORD put = 0;
+        if (!WriteFile(h, data.data + written, chunk, &put, NULL) || put == 0) break;
+        written += (int64_t)put;
+    }
+    int ok = written == data.len && FlushFileBuffers(h) != 0;
+    if (!CloseHandle(h)) ok = 0;
+    if (ok && MoveFileExA(staging, name, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 1;
+    DeleteFileA(staging);
+    return 0;
+#else
+    char parent[4096];
     struct stat st;
     if (lstat(name, &st) == 0) {
         if (!S_ISREG(st.st_mode) || (st.st_mode & forbidden) != 0) return 0;
@@ -960,6 +1170,7 @@ static int32_t kgw_write_regular_state(kgw_slice path, kgw_slice data, mode_t fo
     else unlink(staging);
     close(directory);
     return result;
+#endif
 }
 
 int32_t kgw_write_private_state(kgw_slice path, kgw_slice data) {
@@ -974,6 +1185,30 @@ int32_t kgw_acme_write_state(kgw_slice path, kgw_slice data) {
 int32_t kgw_append_private_state(kgw_slice path, int64_t offset, kgw_slice data) {
     char name[4096];
     if (!kgw_copy_cstr(path, name, sizeof(name)) || offset < 0 || data.len < 0) return -1;
+#ifdef _WIN32
+    HANDLE h = CreateFileA(name, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    LARGE_INTEGER sz;
+    int32_t result = -1;
+    if (GetFileSizeEx(h, &sz) && sz.QuadPart == offset) {
+        LARGE_INTEGER pos;
+        pos.QuadPart = offset;
+        if (SetFilePointerEx(h, pos, NULL, FILE_BEGIN)) {
+            int64_t written = 0;
+            while (written < data.len) {
+                int64_t rem = data.len - written;
+                DWORD chunk = rem > 0x7fffffffLL ? 0x7fffffffUL : (DWORD)rem;
+                DWORD put = 0;
+                if (!WriteFile(h, data.data + written, chunk, &put, NULL) || put == 0) break;
+                written += (int64_t)put;
+            }
+            if (written == data.len && FlushFileBuffers(h)) result = 1;
+            else if (SetFilePointerEx(h, pos, NULL, FILE_BEGIN) && SetEndOfFile(h) && FlushFileBuffers(h)) result = 0;
+        }
+    }
+    if (!CloseHandle(h)) return -1;
+    return result;
+#else
     int fd = open(name, O_WRONLY | O_APPEND | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return -1;
     struct stat st;
@@ -992,6 +1227,7 @@ int32_t kgw_append_private_state(kgw_slice path, int64_t offset, kgw_slice data)
     }
     if (close(fd) != 0) return -1;
     return result;
+#endif
 }
 
 uint8_t kgw_zlib_compress(kgw_slice data, uint8_t is_gzip, int32_t level, k_rref out) {
@@ -1025,6 +1261,32 @@ uint8_t kgw_zlib_compress(kgw_slice data, uint8_t is_gzip, int32_t level, k_rref
     } while (zs.avail_out == 0);
     deflateEnd(&zs);
     return rc == Z_STREAM_END ? 1 : 0;
+}
+
+uint8_t kgw_brotli_compress(kgw_slice data, int32_t quality, k_rref out) {
+    if (data.len < 0 || (data.len > 0 && !data.data)) return 0;
+    int q = quality;
+    if (q < 0) q = 5;
+    if (q > BROTLI_MAX_QUALITY) q = BROTLI_MAX_QUALITY;
+    size_t bound = BrotliEncoderMaxCompressedSize((size_t)data.len);
+    if (bound == 0 && data.len != 0) {
+        kgw_set_error("brotli compressed size overflow");
+        return 0;
+    }
+    uint8_t *buf = (uint8_t *)malloc(bound > 0 ? bound : 1);
+    if (!buf) {
+        kgw_set_error("brotli allocation failed");
+        return 0;
+    }
+    size_t encoded = bound;
+    const uint8_t empty = 0;
+    const uint8_t *src = data.data ? data.data : &empty;
+    const BROTLI_BOOL ok = BrotliEncoderCompress(q, BROTLI_DEFAULT_WINDOW,
+        BROTLI_MODE_GENERIC, (size_t)data.len, src, &encoded, buf);
+    if (ok) k_bld_append(out, buf, (int64_t)encoded);
+    free(buf);
+    if (!ok) kgw_set_error("brotli compression failed");
+    return ok ? 1 : 0;
 }
 
 uint8_t kgw_zlib_decompress(kgw_slice data, uint8_t is_gzip, k_rref out) {
@@ -1117,29 +1379,35 @@ static int kgw_udp_resolve(kgw_slice host, int32_t port, struct sockaddr_storage
 }
 
 static int64_t kgw_udp_endpoint(kgw_slice host, int32_t port, int upstream) {
+    kgw_wsa_ensure();
     struct sockaddr_storage ss;
     socklen_t slen = 0;
     if (!kgw_udp_resolve(host, port, &ss, &slen)) return -1;
-    int fd = socket(ss.ss_family, SOCK_DGRAM, 0);
-    if (fd < 0) {
+    kgw_sock_t fd = socket(ss.ss_family, SOCK_DGRAM, 0);
+    if (!kgw_sock_valid(fd)) {
         kgw_set_error(strerror(errno));
         return -1;
     }
-    int status = fcntl(fd, F_SETFD, FD_CLOEXEC);
+    int status = 0;
+#ifdef _WIN32
+    (void)kgw_sock_set_nonblock(fd, 1);
+#else
+    status = fcntl(fd, F_SETFD, FD_CLOEXEC);
+#endif
     if (status == 0) {
         int sock_buf = 4 * 1024 * 1024;
-        (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sock_buf, sizeof(sock_buf));
-        (void)setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sock_buf, sizeof(sock_buf));
-        status = upstream ? connect(fd, (struct sockaddr *)&ss, slen)
-                          : bind(fd, (struct sockaddr *)&ss, slen);
+        (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, (const char *)&sock_buf, sizeof(sock_buf));
+        (void)setsockopt(fd, SOL_SOCKET, SO_SNDBUF, (const char *)&sock_buf, sizeof(sock_buf));
+        status = upstream ? connect(fd, (struct sockaddr *)&ss, (int)slen)
+                          : bind(fd, (struct sockaddr *)&ss, (int)slen);
     }
     if (status != 0) {
         int saved = errno;
-        close(fd);
+        kgw_sock_close(fd);
         kgw_set_error(strerror(saved));
         return -1;
     }
-    return (int64_t)fd + 1;
+    return kgw_sock_to_handle(fd);
 }
 
 int64_t kgw_udp_bind(kgw_slice host, int32_t port) {
@@ -1152,7 +1420,7 @@ int64_t kgw_udp_connect(kgw_slice host, int32_t port) {
 
 int32_t kgw_udp_local_port(int64_t handle) {
     if (handle <= 0) return -1;
-    int fd = (int)(handle - 1);
+    kgw_sock_t fd = kgw_handle_to_sock(handle);
     struct sockaddr_storage ss;
     socklen_t slen = sizeof(ss);
     if (getsockname(fd, (struct sockaddr *)&ss, &slen) != 0) return -1;
@@ -1166,23 +1434,27 @@ int32_t kgw_udp_local_port(int64_t handle) {
 }
 
 int64_t kgw_udp_open(uint8_t ipv6) {
-    int fd = socket(ipv6 ? AF_INET6 : AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) {
+    kgw_wsa_ensure();
+    kgw_sock_t fd = socket(ipv6 ? AF_INET6 : AF_INET, SOCK_DGRAM, 0);
+    if (!kgw_sock_valid(fd)) {
         kgw_set_error(strerror(errno));
         return -1;
     }
-    return (int64_t)fd + 1;
+#ifdef _WIN32
+    (void)kgw_sock_set_nonblock(fd, 1);
+#endif
+    return kgw_sock_to_handle(fd);
 }
 
 int32_t kgw_udp_poll_read(int64_t handle, int32_t timeout_ms) {
     if (handle <= 0) return -1;
-    struct pollfd pfd;
-    pfd.fd = (int)(handle - 1);
+    kgw_pollfd_t pfd;
+    pfd.fd = kgw_handle_to_sock(handle);
     pfd.events = POLLIN;
     pfd.revents = 0;
-    int rc = poll(&pfd, 1, timeout_ms);
+    int rc = kgw_poll(&pfd, 1, timeout_ms);
     if (rc < 0) {
-        if (errno == EINTR) return 0;
+        if (kgw_sock_is_eintr(kgw_sock_errno())) return 0;
         return -1;
     }
     if (rc == 0) return 0;
@@ -1192,9 +1464,49 @@ int32_t kgw_udp_poll_read(int64_t handle, int32_t timeout_ms) {
 int32_t kgw_socket_poll_wait(kgw_socket_handles handles, kgw_slice interests, kgw_socket_events ready, int32_t timeout_ms) {
     if (handles.len <= 0 || handles.len != ready.len || handles.len > INT_MAX ||
         (interests.len && interests.len != handles.len) ||
-        (uint64_t)handles.len > SIZE_MAX / sizeof(struct pollfd)) return -1;
-    struct pollfd stack_fds[256];
-    struct pollfd *fds = handles.len <= 256 ? stack_fds : malloc((size_t)handles.len * sizeof(*fds));
+        (uint64_t)handles.len > SIZE_MAX / sizeof(kgw_pollfd_t)) return -1;
+#ifdef _WIN32
+    memset(ready.data, 0, (size_t)ready.len);
+    kgw_pollfd_t stack_fds[256];
+    int64_t stack_idx[256];
+    kgw_pollfd_t *fds = handles.len <= 256 ? stack_fds : malloc((size_t)handles.len * sizeof(*fds));
+    int64_t *idx_map = handles.len <= 256 ? stack_idx : malloc((size_t)handles.len * sizeof(*idx_map));
+    if (!fds || !idx_map) {
+        if (fds != stack_fds) free(fds);
+        if (idx_map != stack_idx) free(idx_map);
+        return -1;
+    }
+    unsigned long active = 0;
+    for (int64_t i = 0; i < handles.len; i++) {
+        if (handles.data[i] <= 0) continue;
+        uint8_t interest = interests.len ? interests.data[i] : 1;
+        short events = interest == 2 ? POLLOUT
+                     : interest == 3 ? (POLLIN | POLLOUT)
+                     : interest == 4 ? 0
+                     : POLLIN;
+        if (events == 0) continue;
+        fds[active] = (kgw_pollfd_t){.fd = kgw_handle_to_sock(handles.data[i]), .events = events, .revents = 0};
+        idx_map[active] = i;
+        active++;
+    }
+    int status = 0;
+    if (active == 0) {
+        if (timeout_ms > 0) Sleep((DWORD)timeout_ms);
+    } else {
+        status = kgw_poll(fds, active, timeout_ms);
+        if (status < 0 && kgw_sock_is_eintr(kgw_sock_errno())) status = 0;
+        if (status > 0) {
+            for (unsigned long k = 0; k < active; k++) {
+                if (fds[k].revents != 0) ready.data[idx_map[k]] = 1;
+            }
+        }
+    }
+    if (fds != stack_fds) free(fds);
+    if (idx_map != stack_idx) free(idx_map);
+    return status;
+#else
+    kgw_pollfd_t stack_fds[256];
+    kgw_pollfd_t *fds = handles.len <= 256 ? stack_fds : malloc((size_t)handles.len * sizeof(*fds));
     if (!fds) return -1;
     for (int64_t i = 0; i < handles.len; i++) {
         uint8_t interest = interests.len ? interests.data[i] : 1;
@@ -1209,15 +1521,16 @@ int32_t kgw_socket_poll_wait(kgw_socket_handles handles, kgw_slice interests, kg
                      : interest == 4 ? 0
                      : POLLIN;
 #endif
-        fds[i] = (struct pollfd){.fd = (int)(handles.data[i] - 1), .events = events};
+        fds[i] = (kgw_pollfd_t){.fd = kgw_handle_to_sock(handles.data[i]), .events = events, .revents = 0};
     }
-    int status = poll(fds, (nfds_t)handles.len, timeout_ms);
-    if (status < 0 && errno == EINTR) status = 0;
+    int status = kgw_poll(fds, (unsigned long)handles.len, timeout_ms);
+    if (status < 0 && kgw_sock_is_eintr(kgw_sock_errno())) status = 0;
     for (int64_t i = 0; i < handles.len; i++) {
         ready.data[i] = status > 0 && fds[i].revents != 0;
     }
     if (fds != stack_fds) free(fds);
     return status;
+#endif
 }
 
 int32_t kgw_socket_poll_read_ready(kgw_socket_handles handles, kgw_socket_events ready, int32_t timeout_ms) {
@@ -1225,6 +1538,44 @@ int32_t kgw_socket_poll_read_ready(kgw_socket_handles handles, kgw_socket_events
 }
 
 uint8_t kgw_edge_wakeup_open(int64_t *reader, int64_t *writer) {
+#ifdef _WIN32
+    kgw_wsa_ensure();
+    SOCKET l = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (l == INVALID_SOCKET) return 0;
+    struct sockaddr_in sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sa.sin_port = 0;
+    if (bind(l, (struct sockaddr *)&sa, sizeof(sa)) != 0 || listen(l, 1) != 0) {
+        closesocket(l);
+        return 0;
+    }
+    int slen = sizeof(sa);
+    if (getsockname(l, (struct sockaddr *)&sa, &slen) != 0) {
+        closesocket(l);
+        return 0;
+    }
+    SOCKET w = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (w == INVALID_SOCKET || connect(w, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+        if (w != INVALID_SOCKET) closesocket(w);
+        closesocket(l);
+        return 0;
+    }
+    SOCKET r = accept(l, NULL, NULL);
+    closesocket(l);
+    if (r == INVALID_SOCKET) {
+        closesocket(w);
+        return 0;
+    }
+    kgw_sock_tune_fast(r);
+    kgw_sock_tune_fast(w);
+    (void)kgw_sock_set_nonblock(r, 1);
+    (void)kgw_sock_set_nonblock(w, 1);
+    *reader = kgw_sock_to_handle(r);
+    *writer = kgw_sock_to_handle(w);
+    return 1;
+#else
     int ends[2];
     if (pipe(ends) < 0) return 0;
     for (int i = 0; i < 2; ++i) {
@@ -1237,23 +1588,34 @@ uint8_t kgw_edge_wakeup_open(int64_t *reader, int64_t *writer) {
     *reader = (int64_t)ends[0] + 1;
     *writer = (int64_t)ends[1] + 1;
     return 1;
+#endif
 }
 
 void kgw_edge_wakeup_notify(int64_t writer) {
     if (writer <= 0) return;
     unsigned char byte = 1;
+#ifdef _WIN32
+    (void)send(kgw_handle_to_sock(writer), (const char *)&byte, 1, 0);
+#else
     ssize_t count;
     do {
         count = write((int)(writer - 1), &byte, sizeof(byte));
     } while (count < 0 && errno == EINTR);
+#endif
 }
 
 void kgw_edge_wakeup_drain(int64_t reader) {
+    if (reader <= 0) return;
     unsigned char bytes[256];
+#ifdef _WIN32
+    SOCKET s = kgw_handle_to_sock(reader);
+    while (recv(s, (char *)bytes, (int)sizeof(bytes), 0) > 0) {}
+#else
     ssize_t count;
     do {
         count = read((int)(reader - 1), bytes, sizeof(bytes));
     } while (count > 0 || (count < 0 && errno == EINTR));
+#endif
 }
 
 enum {
@@ -1585,7 +1947,7 @@ static struct kgw_upstream_cache_entry kgw_upstream_cache_remove(struct kgw_upst
 static void kgw_upstream_cache_close(struct kgw_upstream_cache_entry entry) {
     // Cached TLS sessions have no work in flight. Release them without blocking on SSL_shutdown.
     kgw_tls_discard(entry.ssl);
-    if (entry.socket > 0) close((int)(entry.socket - 1));
+    if (entry.socket > 0) kgw_sock_close(kgw_handle_to_sock(entry.socket));
     kgw_tls_ctx_free(entry.ctx);
 }
 
@@ -1671,17 +2033,17 @@ int64_t kgw_udp_recvfrom(
     int32_t *out_peer_port
 ) {
     if (handle <= 0 || max_bytes <= 0) return -1;
-    int fd = (int)(handle - 1);
+    kgw_sock_t fd = kgw_handle_to_sock(handle);
     size_t cap = (max_bytes > 65535) ? 65535u : (size_t)max_bytes;
     uint8_t buf[65535];
 
     struct sockaddr_storage ss;
     socklen_t slen = sizeof(ss);
-    ssize_t n = recvfrom(fd, buf, cap, MSG_DONTWAIT, (struct sockaddr *)&ss, &slen);
+    ssize_t n = recvfrom(fd, (char *)buf, (int)cap, MSG_DONTWAIT, (struct sockaddr *)&ss, &slen);
     if (n < 0) {
-        int saved = errno;
-        if (saved == EAGAIN || saved == EWOULDBLOCK || saved == EINTR) return -2;
-        kgw_set_error(strerror(saved));
+        int saved = kgw_sock_errno();
+        if (kgw_sock_is_wouldblock(saved) || kgw_sock_is_eintr(saved)) return -2;
+        kgw_set_error(strerror(errno));
         return -1;
     }
     if (n > 0) {
@@ -1710,16 +2072,19 @@ int64_t kgw_udp_recvfrom(
 int64_t kgw_udp_recv(int64_t handle, k_rref out_data) {
     if (handle <= 0) return -1;
     uint8_t buf[65535];
-    ssize_t n = recv((int)(handle - 1), buf, sizeof(buf), MSG_DONTWAIT);
+    ssize_t n = recv(kgw_handle_to_sock(handle), (char *)buf, (int)sizeof(buf), MSG_DONTWAIT);
     if (n > 0) k_bld_append(out_data, buf, (int64_t)n);
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return -2;
+    if (n < 0) {
+        int err = kgw_sock_errno();
+        if (kgw_sock_is_wouldblock(err) || kgw_sock_is_eintr(err)) return -2;
+    }
     return (int64_t)n;
 }
 
 int64_t kgw_udp_send(int64_t handle, kgw_slice data) {
     if (handle <= 0 || data.len < 0) return -1;
-    const void *ptr = data.data ? (const void *)data.data : (const void *)"";
-    return (int64_t)send((int)(handle - 1), ptr, (size_t)data.len, 0);
+    const char *ptr = data.data ? (const char *)data.data : "";
+    return (int64_t)send(kgw_handle_to_sock(handle), ptr, (int)data.len, 0);
 }
 
 int64_t kgw_udp_sendto(int64_t handle, kgw_slice host, int32_t port, kgw_slice data) {
@@ -1727,9 +2092,9 @@ int64_t kgw_udp_sendto(int64_t handle, kgw_slice host, int32_t port, kgw_slice d
     struct sockaddr_storage ss;
     socklen_t slen = 0;
     if (!kgw_udp_resolve(host, port, &ss, &slen)) return -1;
-    int fd = (int)(handle - 1);
-    const void *ptr = data.data ? (const void *)data.data : (const void *)"";
-    ssize_t sent = sendto(fd, ptr, (size_t)data.len, 0, (struct sockaddr *)&ss, slen);
+    kgw_sock_t fd = kgw_handle_to_sock(handle);
+    const char *ptr = data.data ? (const char *)data.data : "";
+    ssize_t sent = sendto(fd, ptr, (int)data.len, 0, (struct sockaddr *)&ss, (int)slen);
     if (sent < 0) {
         kgw_set_error(strerror(errno));
         return -1;
@@ -1739,7 +2104,7 @@ int64_t kgw_udp_sendto(int64_t handle, kgw_slice host, int32_t port, kgw_slice d
 
 void kgw_udp_close(int64_t handle) {
     if (handle > 0) {
-        close((int)(handle - 1));
+        kgw_sock_close(kgw_handle_to_sock(handle));
     }
 }
 
@@ -1832,7 +2197,7 @@ void kgw_udp_batch_free(uint64_t handle) {
 int32_t kgw_udp_batch_recv(uint64_t batch_handle, int64_t listener_handle) {
     if (!batch_handle || listener_handle <= 0) return -1;
     kgw_udp_batch *b = (kgw_udp_batch *)(uintptr_t)batch_handle;
-    int fd = (int)(listener_handle - 1);
+    kgw_sock_t fd = kgw_handle_to_sock(listener_handle);
     b->count = 0;
 #ifdef __linux__
     int reset_n = b->msgs_dirty_rx > KGW_UDP_BATCH_MAX ? KGW_UDP_BATCH_MAX : b->msgs_dirty_rx;
@@ -1866,11 +2231,12 @@ int32_t kgw_udp_batch_recv(uint64_t batch_handle, int64_t listener_handle) {
     int n = 0;
     while (n < KGW_UDP_BATCH_MAX) {
         socklen_t slen = sizeof(b->addrs[n]);
-        ssize_t r = recvfrom(fd, b->bufs + (size_t)n * KGW_UDP_PKT_CAP, KGW_UDP_PKT_CAP, MSG_DONTWAIT,
+        ssize_t r = recvfrom(fd, (char *)(b->bufs + (size_t)n * KGW_UDP_PKT_CAP), KGW_UDP_PKT_CAP, MSG_DONTWAIT,
                              (struct sockaddr *)&b->addrs[n], &slen);
         if (r < 0) {
-            if (errno == EINTR) continue;
-            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+            int err = kgw_sock_errno();
+            if (kgw_sock_is_eintr(err)) continue;
+            if (kgw_sock_is_wouldblock(err)) break;
             return n > 0 ? n : -1;
         }
         b->lens[n] = (int32_t)r;
@@ -1895,17 +2261,17 @@ int32_t kgw_udp_batch_send(uint64_t batch_handle, int32_t idx, int64_t upstream_
     if (!batch_handle || upstream_handle <= 0) return -1;
     kgw_udp_batch *b = (kgw_udp_batch *)(uintptr_t)batch_handle;
     if (idx < 0 || idx >= b->count) return -1;
-    int fd = (int)(upstream_handle - 1);
+    kgw_sock_t fd = kgw_handle_to_sock(upstream_handle);
     int sflags = MSG_DONTWAIT;
 #ifdef MSG_NOSIGNAL
     sflags |= MSG_NOSIGNAL;
 #endif
     ssize_t s;
     do {
-        s = send(fd, b->bufs + (size_t)idx * KGW_UDP_PKT_CAP, (size_t)b->lens[idx], sflags);
-    } while (s < 0 && errno == EINTR);
+        s = send(fd, (const char *)(b->bufs + (size_t)idx * KGW_UDP_PKT_CAP), (int)b->lens[idx], sflags);
+    } while (s < 0 && kgw_sock_is_eintr(kgw_sock_errno()));
     if (s < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+        if (kgw_sock_is_wouldblock(kgw_sock_errno())) return 0;
         return -1;
     }
     return 1;
@@ -1917,8 +2283,8 @@ int32_t kgw_udp_relay_reply_batch(uint64_t batch_handle, int64_t listener_handle
     socklen_t dst_len = 0;
     if (!kgw_udp_key_to_sockaddr(key.data, key.len, &dst_ss, &dst_len)) return -1;
     kgw_udp_batch *b = (kgw_udp_batch *)(uintptr_t)batch_handle;
-    int lfd = (int)(listener_handle - 1);
-    int ufd = (int)(upstream_handle - 1);
+    kgw_sock_t lfd = kgw_handle_to_sock(listener_handle);
+    kgw_sock_t ufd = kgw_handle_to_sock(upstream_handle);
     int sflags = MSG_DONTWAIT;
 #ifdef MSG_NOSIGNAL
     sflags |= MSG_NOSIGNAL;
@@ -1973,18 +2339,18 @@ int32_t kgw_udp_relay_reply_batch(uint64_t batch_handle, int64_t listener_handle
     for (int i = 0; i < KGW_UDP_BATCH_MAX; i++) {
         ssize_t r;
         do {
-            r = recv(ufd, b->bufs, KGW_UDP_PKT_CAP, MSG_DONTWAIT);
-        } while (r < 0 && errno == EINTR);
+            r = recv(ufd, (char *)b->bufs, KGW_UDP_PKT_CAP, MSG_DONTWAIT);
+        } while (r < 0 && kgw_sock_is_eintr(kgw_sock_errno()));
         if (r < 0) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+            if (kgw_sock_is_wouldblock(kgw_sock_errno())) break;
             return total > 0 ? total : -1;
         }
         ssize_t s;
         do {
-            s = sendto(lfd, b->bufs, (size_t)r, sflags, (struct sockaddr *)&dst_ss, dst_len);
-        } while (s < 0 && errno == EINTR);
+            s = sendto(lfd, (const char *)b->bufs, (int)r, sflags, (struct sockaddr *)&dst_ss, (int)dst_len);
+        } while (s < 0 && kgw_sock_is_eintr(kgw_sock_errno()));
         if (s < 0) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+            if (kgw_sock_is_wouldblock(kgw_sock_errno())) break;
             return -1;
         }
         total++;
@@ -2052,16 +2418,22 @@ int64_t kgw_policy_read(uint64_t handle, k_rref out) {
 }
 
 int64_t kgw_available_cpus(void) {
-#ifdef __linux__
+#ifdef _WIN32
+    DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    return n > 0 ? (int64_t)n : 4;
+#elif defined(__linux__)
     cpu_set_t set;
     CPU_ZERO(&set);
     if (sched_getaffinity(0, sizeof(set), &set) == 0) {
         int count = CPU_COUNT(&set);
         if (count > 0) return (int64_t)count;
     }
-#endif
     long n = sysconf(_SC_NPROCESSORS_ONLN);
     return n > 0 ? (int64_t)n : 4;
+#else
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return n > 0 ? (int64_t)n : 4;
+#endif
 }
 
 enum { KGW_EDGE_STATS_LEN = 21 };
@@ -2114,15 +2486,16 @@ void kgw_raw_buf_free(uint64_t handle) {
 int32_t kgw_tcp_forward_chunk(int64_t src_handle, int64_t dst_handle, uint64_t buf_handle, int64_t max_bytes, k_rref overflow, int32_t *out_written) {
     if (out_written) *out_written = 0;
     if (src_handle <= 0 || dst_handle <= 0 || !buf_handle || max_bytes <= 0) return -1;
-    int src = (int)(src_handle - 1);
-    int dst = (int)(dst_handle - 1);
+    kgw_sock_t src = kgw_handle_to_sock(src_handle);
+    kgw_sock_t dst = kgw_handle_to_sock(dst_handle);
     uint8_t *buf = (uint8_t *)(uintptr_t)buf_handle;
+    int want = max_bytes > 0x7fffffffLL ? 0x7fffffff : (int)max_bytes;
     ssize_t n;
     do {
-        n = recv(src, buf, (size_t)max_bytes, MSG_DONTWAIT);
-    } while (n < 0 && errno == EINTR);
+        n = recv(src, (char *)buf, want, MSG_DONTWAIT);
+    } while (n < 0 && kgw_sock_is_eintr(kgw_sock_errno()));
     if (n < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+        if (kgw_sock_is_wouldblock(kgw_sock_errno())) return 0;
         return -1;
     }
     if (n == 0) return -2;
@@ -2132,10 +2505,10 @@ int32_t kgw_tcp_forward_chunk(int64_t src_handle, int64_t dst_handle, uint64_t b
 #endif
     ssize_t sent;
     do {
-        sent = send(dst, buf, (size_t)n, sflags);
-    } while (sent < 0 && errno == EINTR);
+        sent = send(dst, (const char *)buf, (int)n, sflags);
+    } while (sent < 0 && kgw_sock_is_eintr(kgw_sock_errno()));
     if (sent < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        if (kgw_sock_is_wouldblock(kgw_sock_errno())) {
             sent = 0;
         } else {
             return -1;
@@ -2523,20 +2896,20 @@ static inline void kgw_tunnel_forward_one(int32_t i, kgw_socket_handles src_fds,
     }
     ssize_t n;
     do {
-        n = recv((int)(sh - 1), fast_buf, 4096, MSG_DONTWAIT);
-    } while (n < 0 && errno == EINTR);
+        n = recv(kgw_handle_to_sock(sh), (char *)fast_buf, 4096, MSG_DONTWAIT);
+    } while (n < 0 && kgw_sock_is_eintr(kgw_sock_errno()));
     if (n <= 0) {
         if (n == 0) out_rc.data[i] = 3;
-        else if (errno == EAGAIN || errno == EWOULDBLOCK) out_rc.data[i] = 0;
+        else if (kgw_sock_is_wouldblock(kgw_sock_errno())) out_rc.data[i] = 0;
         else out_rc.data[i] = 4;
         return;
     }
     ssize_t sent;
     do {
-        sent = send((int)(dh - 1), fast_buf, (size_t)n, sflags);
-    } while (sent < 0 && errno == EINTR);
+        sent = send(kgw_handle_to_sock(dh), (const char *)fast_buf, (int)n, sflags);
+    } while (sent < 0 && kgw_sock_is_eintr(kgw_sock_errno()));
     if (sent < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        if (kgw_sock_is_wouldblock(kgw_sock_errno())) {
             sent = 0;
         } else {
             out_rc.data[i] = 4;
@@ -2641,17 +3014,13 @@ void kgw_pin_tunnel_worker_pair(int32_t worker_idx) {
 
 uint8_t kgw_set_listener_nonblock(int64_t handle) {
     if (handle <= 0) return 0;
-    int fd = (int)(handle - 1);
-    int flags = fcntl(fd, F_GETFL, 0);
-    if (flags < 0) return 0;
-    if (flags & O_NONBLOCK) return 1;
-    return fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 ? 1 : 0;
+    return (uint8_t)kgw_sock_set_nonblock(kgw_handle_to_sock(handle), 1);
 }
 
 int64_t kgw_accept_nonblock(int64_t listen_handle) {
     if (listen_handle <= 0) return -1;
-    int lfd = (int)(listen_handle - 1);
-    int cfd;
+    kgw_sock_t lfd = kgw_handle_to_sock(listen_handle);
+    kgw_sock_t cfd;
 #ifdef __linux__
     do {
         cfd = accept4(lfd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
@@ -2659,18 +3028,380 @@ int64_t kgw_accept_nonblock(int64_t listen_handle) {
 #else
     do {
         cfd = accept(lfd, NULL, NULL);
-    } while (cfd < 0 && errno == EINTR);
-    if (cfd >= 0) {
-        int fl = fcntl(cfd, F_GETFL, 0);
-        if (fl >= 0) (void)fcntl(cfd, F_SETFL, fl | O_NONBLOCK);
+    } while (!kgw_sock_valid(cfd) && kgw_sock_is_eintr(kgw_sock_errno()));
+    if (kgw_sock_valid(cfd)) {
+        (void)kgw_sock_set_nonblock(cfd, 1);
+#ifndef _WIN32
         (void)fcntl(cfd, F_SETFD, FD_CLOEXEC);
+#endif
     }
 #endif
-    if (cfd < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+    if (!kgw_sock_valid(cfd)) {
+        if (kgw_sock_is_wouldblock(kgw_sock_errno())) return 0;
         return -1;
     }
+#ifdef _WIN32
+    kgw_sock_tune_fast(cfd);
+#else
     int one = 1;
-    (void)setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-    return (int64_t)cfd + 1;
+    (void)setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof(one));
+#endif
+#ifdef SO_NOSIGPIPE
+    (void)setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, (const char *)&one, sizeof(one));
+#endif
+    return kgw_sock_to_handle(cfd);
+}
+
+/* ============================================================================
+ * Unified Cross-Platform TCP Socket Primitives (POSIX fd+1 & Windows SOCKET+1)
+ * ============================================================================ */
+
+int64_t kgw_net_listen_tcp(kgw_slice host, int32_t port) {
+    kgw_wsa_ensure();
+    char hbuf[256], pbuf[16];
+    if (host.len == 0) {
+        memcpy(hbuf, "0.0.0.0", 8);
+    } else if (!kgw_copy_cstr(host, hbuf, sizeof(hbuf))) {
+        return -1;
+    }
+    if (port < 0 || port > 65535) return -1;
+    snprintf(pbuf, sizeof(pbuf), "%d", (int)port);
+
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_protocol = IPPROTO_TCP;
+    hints.ai_flags = AI_PASSIVE;
+    if (getaddrinfo(hbuf, pbuf, &hints, &res) != 0 || !res) return -1;
+
+    kgw_sock_t lfd = KGW_INVALID_SOCK;
+    for (struct addrinfo *p = res; p; p = p->ai_next) {
+        kgw_sock_t s = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (!kgw_sock_valid(s)) continue;
+        int one = 1;
+        (void)setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof(one));
+#ifdef SO_REUSEPORT
+        (void)setsockopt(s, SOL_SOCKET, SO_REUSEPORT, (const char *)&one, sizeof(one));
+#endif
+#ifdef SO_NOSIGPIPE
+        (void)setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, (const char *)&one, sizeof(one));
+#endif
+#ifndef _WIN32
+        (void)fcntl(s, F_SETFD, FD_CLOEXEC);
+#endif
+        if (p->ai_family == AF_INET6 && strcmp(hbuf, "::") == 0) {
+            int zero = 0;
+            (void)setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&zero, sizeof(zero));
+        }
+        if (bind(s, p->ai_addr, (int)p->ai_addrlen) == 0 && listen(s, 1024) == 0) {
+            lfd = s;
+            break;
+        }
+        kgw_sock_close(s);
+    }
+    freeaddrinfo(res);
+    return kgw_sock_to_handle(lfd);
+}
+
+int64_t kgw_net_accept(int64_t listener, int32_t timeout_ms) {
+    if (listener <= 0) return -1;
+    kgw_sock_t lfd = kgw_handle_to_sock(listener);
+    if (timeout_ms >= 0) {
+        kgw_pollfd_t pfd = { .fd = lfd, .events = POLLIN, .revents = 0 };
+        int rc = kgw_poll(&pfd, 1, timeout_ms);
+        if (rc == 0) return 0;
+        if (rc < 0) return kgw_sock_is_eintr(kgw_sock_errno()) ? 0 : -1;
+    }
+    kgw_sock_t cfd;
+    do {
+        cfd = accept(lfd, NULL, NULL);
+    } while (!kgw_sock_valid(cfd) && kgw_sock_is_eintr(kgw_sock_errno()));
+    if (!kgw_sock_valid(cfd)) {
+        return kgw_sock_is_wouldblock(kgw_sock_errno()) ? 0 : -1;
+    }
+#ifdef _WIN32
+    kgw_sock_tune_fast(cfd);
+#else
+    int one = 1;
+    (void)setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof(one));
+#endif
+#ifdef SO_NOSIGPIPE
+    (void)setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, (const char *)&one, sizeof(one));
+#endif
+#ifndef _WIN32
+    (void)fcntl(cfd, F_SETFD, FD_CLOEXEC);
+#endif
+    return kgw_sock_to_handle(cfd);
+}
+
+int64_t kgw_net_connect_tcp(kgw_slice host, int32_t port, int32_t timeout_ms) {
+    int64_t tms = timeout_ms > 0 ? (int64_t)timeout_ms : 10000;
+    int64_t h = kgw_tcp_connect(host, port, tms, 0, 0, NULL);
+    if (h <= 0) return -1;
+    kgw_sock_t s = kgw_handle_to_sock(h);
+    (void)kgw_sock_set_nonblock(s, 0);
+    int one = 1;
+    (void)setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof(one));
+    return h;
+}
+
+int64_t kgw_net_connect_unix(kgw_slice path) {
+#ifdef _WIN32
+    (void)path;
+    return -1;
+#else
+    char cpath[108];
+    if (!kgw_copy_cstr(path, cpath, sizeof(cpath)) || cpath[0] == '\0') return -1;
+    int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (s < 0) return -1;
+    (void)fcntl(s, F_SETFD, FD_CLOEXEC);
+    struct sockaddr_un sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    memcpy(sa.sun_path, cpath, strlen(cpath) + 1);
+    if (connect(s, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+        close(s);
+        return -1;
+    }
+    return (int64_t)s + 1;
+#endif
+}
+
+int32_t kgw_net_local_port(int64_t handle) {
+    return kgw_udp_local_port(handle);
+}
+
+int64_t kgw_net_read(int64_t handle, k_rref out, int64_t max_bytes) {
+    if (handle <= 0 || max_bytes < 0) return -1;
+    if (max_bytes == 0) return 0;
+    kgw_sock_t s = kgw_handle_to_sock(handle);
+    if (max_bytes > 65536) max_bytes = 65536;
+    uint8_t buf[65536];
+    for (;;) {
+        ssize_t n = recv(s, (char *)buf, (int)max_bytes, 0);
+        if (n > 0) {
+            k_bld_append(out, buf, (int64_t)n);
+            return (int64_t)n;
+        }
+        if (n == 0) return 0;
+        int err = kgw_sock_errno();
+        if (kgw_sock_is_eintr(err)) continue;
+        if (kgw_sock_is_wouldblock(err)) {
+            kgw_pollfd_t pfd = { .fd = s, .events = POLLIN, .revents = 0 };
+            if (kgw_poll(&pfd, 1, 5000) <= 0) return -1;
+            continue;
+        }
+        return -1;
+    }
+}
+
+int64_t kgw_net_read_some(int64_t handle, k_rref out, int64_t max_bytes) {
+    if (handle <= 0 || max_bytes < 0) return -1;
+    if (max_bytes == 0) return 0;
+    kgw_sock_t s = kgw_handle_to_sock(handle);
+    if (max_bytes > 65536) max_bytes = 65536;
+    uint8_t buf[65536];
+    ssize_t n;
+    do {
+        n = recv(s, (char *)buf, (int)max_bytes, MSG_DONTWAIT);
+    } while (n < 0 && kgw_sock_is_eintr(kgw_sock_errno()));
+    if (n > 0) {
+        k_bld_append(out, buf, (int64_t)n);
+        return (int64_t)n;
+    }
+    if (n == 0) return 0;
+    return kgw_sock_is_wouldblock(kgw_sock_errno()) ? -2 : -1;
+}
+
+int64_t kgw_net_write(int64_t handle, kgw_slice data) {
+    if (handle <= 0 || data.len < 0) return -1;
+    kgw_sock_t s = kgw_handle_to_sock(handle);
+    int sflags = 0;
+#ifdef MSG_NOSIGNAL
+    sflags |= MSG_NOSIGNAL;
+#endif
+    int64_t off = 0;
+    while (off < data.len) {
+        int64_t rem = data.len - off;
+        int chunk = rem > 65536 ? 65536 : (int)rem;
+        ssize_t n = send(s, (const char *)(data.data + off), chunk, sflags);
+        if (n > 0) {
+            off += (int64_t)n;
+            continue;
+        }
+        int err = kgw_sock_errno();
+        if (n < 0 && kgw_sock_is_eintr(err)) continue;
+        if (n < 0 && kgw_sock_is_wouldblock(err)) {
+            kgw_pollfd_t pfd = { .fd = s, .events = POLLOUT, .revents = 0 };
+            if (kgw_poll(&pfd, 1, 5000) <= 0) return -1;
+            continue;
+        }
+        return -1;
+    }
+    return off;
+}
+
+int64_t kgw_net_write_some(int64_t handle, kgw_slice data) {
+    if (handle <= 0 || data.len < 0) return -1;
+    if (data.len == 0) return 0;
+    kgw_sock_t s = kgw_handle_to_sock(handle);
+    int sflags = MSG_DONTWAIT;
+#ifdef MSG_NOSIGNAL
+    sflags |= MSG_NOSIGNAL;
+#endif
+    int chunk = data.len > 65536 ? 65536 : (int)data.len;
+    ssize_t n;
+    do {
+        n = send(s, (const char *)data.data, chunk, sflags);
+    } while (n < 0 && kgw_sock_is_eintr(kgw_sock_errno()));
+    if (n > 0) return (int64_t)n;
+    return (n < 0 && kgw_sock_is_wouldblock(kgw_sock_errno())) ? 0 : -1;
+}
+
+int32_t kgw_net_poll_read(int64_t handle, int32_t timeout_ms) {
+    return kgw_udp_poll_read(handle, timeout_ms);
+}
+
+uint8_t kgw_net_set_timeout(int64_t handle, int32_t read_ms, int32_t write_ms) {
+    if (handle <= 0) return 0;
+    kgw_sock_t s = kgw_handle_to_sock(handle);
+#ifdef _WIN32
+    if (read_ms >= 0) {
+        DWORD r = (DWORD)read_ms;
+        if (setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&r, sizeof(r)) != 0) return 0;
+    }
+    if (write_ms >= 0) {
+        DWORD w = (DWORD)write_ms;
+        if (setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&w, sizeof(w)) != 0) return 0;
+    }
+#else
+    if (read_ms >= 0) {
+        struct timeval tv = { read_ms / 1000, (read_ms % 1000) * 1000 };
+        if (setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) != 0) return 0;
+    }
+    if (write_ms >= 0) {
+        struct timeval tv = { write_ms / 1000, (write_ms % 1000) * 1000 };
+        if (setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) != 0) return 0;
+    }
+#endif
+    return 1;
+}
+
+uint8_t kgw_net_shutdown_write(int64_t handle) {
+    if (handle <= 0) return 0;
+    return shutdown(kgw_handle_to_sock(handle), SHUT_WR) == 0 ? 1 : 0;
+}
+
+void kgw_net_close(int64_t handle) {
+    if (handle > 0) kgw_sock_close(kgw_handle_to_sock(handle));
+}
+
+uint8_t kgw_net_raw_set_nonblock(uint64_t raw, uint8_t on) {
+    return (uint8_t)kgw_sock_set_nonblock((kgw_sock_t)raw, on ? 1 : 0);
+}
+
+uint8_t kgw_net_raw_set_nodelay(uint64_t raw, uint8_t on) {
+    int v = on ? 1 : 0;
+    return setsockopt((kgw_sock_t)raw, IPPROTO_TCP, TCP_NODELAY, (const char *)&v, sizeof(v)) == 0 ? 1 : 0;
+}
+
+int32_t kgw_net_raw_poll(uint64_t raw, int32_t events, int32_t timeout_ms, int32_t *out_eintr) {
+    if (out_eintr) *out_eintr = 0;
+    kgw_pollfd_t pfd;
+    pfd.fd = (kgw_sock_t)raw;
+    pfd.events = 0;
+    if (events & 1) pfd.events |= POLLIN;
+    if (events & 2) pfd.events |= POLLOUT;
+    pfd.revents = 0;
+    int r = kgw_poll(&pfd, 1, timeout_ms);
+    if (r < 0 && out_eintr && kgw_sock_is_eintr(kgw_sock_errno())) *out_eintr = 1;
+    return r;
+}
+
+/* Direct loopback TCP connect (127.x.x.x / ::1): skips DNS, OS thread spawn,
+ * and wakeup socketpair overhead. Returns >0 handle, 0 to fall back to async dial, -1 on refusal. */
+int64_t kgw_net_connect_loopback_fast(kgw_slice host, int32_t port, int32_t timeout_ms) {
+    if (host.len <= 0 || host.len >= 64 || port <= 0 || port > 65535) return 0;
+    kgw_wsa_ensure();
+    char name[64];
+    if (!kgw_copy_cstr(host, name, sizeof(name))) return 0;
+
+    struct sockaddr_storage ss;
+    socklen_t slen = 0;
+    int family = 0;
+    struct in_addr a4;
+    struct in6_addr a6;
+    if (inet_pton(AF_INET, name, &a4) == 1) {
+        if ((ntohl(a4.s_addr) >> 24) != 127) return 0;
+        struct sockaddr_in *s4 = (struct sockaddr_in *)&ss;
+        memset(s4, 0, sizeof(*s4));
+        s4->sin_family = AF_INET;
+        s4->sin_addr = a4;
+        s4->sin_port = htons((uint16_t)port);
+        slen = (socklen_t)sizeof(*s4);
+        family = AF_INET;
+    } else if (inet_pton(AF_INET6, name, &a6) == 1) {
+        if (!IN6_IS_ADDR_LOOPBACK(&a6)) return 0;
+        struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)&ss;
+        memset(s6, 0, sizeof(*s6));
+        s6->sin6_family = AF_INET6;
+        s6->sin6_addr = a6;
+        s6->sin6_port = htons((uint16_t)port);
+        slen = (socklen_t)sizeof(*s6);
+        family = AF_INET6;
+    } else {
+        return 0;
+    }
+
+    kgw_sock_t s = socket(family, SOCK_STREAM, IPPROTO_TCP);
+    if (!kgw_sock_valid(s)) return 0;
+#ifdef _WIN32
+    kgw_sock_tune_fast(s);
+    DWORD snd_ms = (DWORD)(timeout_ms > 0 ? timeout_ms : 50);
+    (void)setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&snd_ms, sizeof(snd_ms));
+    int cr = connect(s, (struct sockaddr *)&ss, (int)slen);
+    if (cr != 0) {
+        int err = kgw_sock_errno();
+        kgw_sock_close(s);
+        return (err == WSAECONNREFUSED) ? -1 : 0;
+    }
+    if (!kgw_sock_set_nonblock(s, 1)) {
+        kgw_sock_close(s);
+        return 0;
+    }
+    return kgw_sock_to_handle(s);
+#else
+    if (!kgw_sock_set_nonblock(s, 1)) {
+        kgw_sock_close(s);
+        return 0;
+    }
+    (void)fcntl(s, F_SETFD, FD_CLOEXEC);
+    int one = 1;
+    (void)setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof(one));
+#ifdef SO_NOSIGPIPE
+    (void)setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, (const char *)&one, sizeof(one));
+#endif
+    if (connect(s, (struct sockaddr *)&ss, (int)slen) == 0) {
+        return kgw_sock_to_handle(s);
+    }
+    int err = kgw_sock_errno();
+    if (!kgw_sock_is_wouldblock(err) && !kgw_sock_is_eintr(err)) {
+        kgw_sock_close(s);
+        return -1;
+    }
+    kgw_pollfd_t pfd = { .fd = s, .events = POLLOUT, .revents = 0 };
+    int rc = kgw_poll(&pfd, 1, timeout_ms > 0 ? timeout_ms : 50);
+    if (rc <= 0) {
+        kgw_sock_close(s);
+        return 0;
+    }
+    int so_err = 0;
+    socklen_t elen = sizeof(so_err);
+    if (getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&so_err, &elen) != 0 || so_err != 0) {
+        kgw_sock_close(s);
+        return -1;
+    }
+    return kgw_sock_to_handle(s);
+#endif
 }

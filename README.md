@@ -54,7 +54,7 @@ kfik --version
 Or run via the multi-architecture OCI image:
 
 ```sh
-docker run --rm ghcr.io/kense-labs/kfik:1.5.0 --version
+docker run --rm ghcr.io/kense-labs/kfik:1.5.2 --version
 ```
 
 Release archives (`linux-x86_64`, `linux-arm64`, `linux-x86_64-musl`, `linux-arm64-musl`) and `SHA256SUMS` are published on [GitHub Releases](https://github.com/kense-labs/kfik/releases).
@@ -214,7 +214,7 @@ python3 -B scripts/check-enterprise-ga-status.py    # Release & maturity gate ve
 
 ## Maturity & Open Gates
 
-Current release `v1.5.0` carries maturity status **`production-candidate`** ([`release.json`](release.json) · [Enterprise GA Checklist](docs/ops/enterprise-ga-checklist.md)). All K-side engineering, formal proof, dual-architecture CI, and 13/13 performance gates are satisfied. Three external operational gates remain explicitly open before declaring Enterprise GA:
+Current release `v1.5.2` carries maturity status **`production-candidate`** ([`release.json`](release.json) · [Enterprise GA Checklist](docs/ops/enterprise-ga-checklist.md)). Three external operational gates remain explicitly open before declaring Enterprise GA:
 
 1. `published-long-soak` — External 24h+ production-like soak report.
 2. `independent-security-review` — Third-party security audit sign-off.

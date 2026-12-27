@@ -32,16 +32,83 @@ jobs:
       - name: Build and validate KUI docs site & datasets
         run: python3 website/scripts/check_site.py
 
-  formal-and-gates:
-    name: Formal Proofs & Enterprise Gates
+  workflow-lint-and-scan:
+    name: Workflow lint & Trivy source gate
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      KFI_TRIVY_OUTPUT: trivy-workspace.json
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Z3
+      - name: Run pinned actionlint and Trivy gates
+        shell: bash
+        run: bash scripts/check-workflows.sh
+
+      - name: Upload Trivy gate evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-workspace-${{ github.sha }}
+          path: trivy-workspace.json
+          if-no-files-found: error
+          retention-days: 30
+
+  formal-and-gates:
+    name: Formal Proofs & Enterprise Gates
+    runs-on: ubuntu-24.04
+    env:
+      KFI_TLC_REQUIRED: "1"
+      KFI_JRE_VERSION: "17.0.21+9"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Z3 and PyYAML
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends z3
+          sudo apt-get install -y --no-install-recommends z3 python3-yaml
+
+      - name: Install Java and TLC
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl ca-certificates
+          architecture="$(dpkg --print-architecture)"
+          case "$architecture" in
+            amd64)
+              jre_asset='OpenJDK17U-jre_x64_linux_hotspot_17.0.21_9.tar.gz'
+              jre_sha256='9f41bf88c7900c7097444a1bdeb84146ae692bc08842490ab098063c74bf9a8a'
+              ;;
+            arm64)
+              jre_asset='OpenJDK17U-jre_aarch64_linux_hotspot_17.0.21_9.tar.gz'
+              jre_sha256='1114f09d6174f54270c3117410b5e4022b43ebc0b43b751af08b927c55ed7bb5'
+              ;;
+            *)
+              echo "Unsupported runner architecture: $architecture" >&2
+              exit 1
+              ;;
+          esac
+          jre_archive="$RUNNER_TEMP/$jre_asset"
+          curl --fail --location --retry 3 --silent --show-error \
+            "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21%2B9/$jre_asset" \
+            --output "$jre_archive"
+          printf '%s  %s\n' "$jre_sha256" "$jre_archive" | sha256sum --check
+          export JAVA_HOME="$RUNNER_TEMP/temurin-jre-17.0.21+9"
+          mkdir -p "$JAVA_HOME"
+          tar -xzf "$jre_archive" --strip-components=1 --no-same-owner -C "$JAVA_HOME"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          "$JAVA_HOME/bin/java" -version
+          TLC_DIR="$RUNNER_TEMP/tlc"
+          mkdir -p "$TLC_DIR"
+          curl --fail --location --retry 3 --silent --show-error \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar \
+            --output "$TLC_DIR/tla2tools.jar"
+          echo '660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8  '"$TLC_DIR/tla2tools.jar" | sha256sum --check
+          echo "TLA2TOOLS_JAR=$TLC_DIR/tla2tools.jar" >> "$GITHUB_ENV"
+          "$JAVA_HOME/bin/java" -version 2>&1 | grep -F "build $KFI_JRE_VERSION"
 
       - name: Verify gateway and wire arithmetic invariants
         run: |
@@ -53,6 +120,26 @@ jobs:
           python3 -B tests/compare_results_test.py
           python3 -B tests/enterprise_ga_status_test.py
           python3 -B scripts/check-enterprise-ga-status.py
+          python3 -B scripts/check-release-hygiene.py
+
+      - name: Lint and validate production Helm manifests
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+
+      - name: Render and validate Kubernetes manifests
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -B tests/helm_upgrade_test.py
+          helm lint deploy/helm/kfik
+          helm template kfik deploy/helm/kfik --namespace kfik |
+            docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7 \
+              -strict -summary -ignore-missing-schemas -
+          helm lint deploy/helm/kfik --values deploy/helm/kfik/values-dev.yaml
+          helm template kfik-dev deploy/helm/kfik --namespace kfik-dev \
+            --values deploy/helm/kfik/values-dev.yaml |
+            docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7 \
+              -strict -summary -ignore-missing-schemas -
 
   build-and-test:
     name: Build & Test (${{ matrix.platform }})
@@ -91,7 +178,7 @@ jobs:
           docker build -t kfik-klang-tests:ci - <<'DOCKERFILE'
           FROM kfik-klang-toolchain:ci
           RUN apt-get update && apt-get install -y --no-install-recommends \
-              cbmc curl openssl python3 sqlite3 z3 \
+              brotli cbmc curl openssl python3 sqlite3 z3 \
               && rm -rf /var/lib/apt/lists/*
           DOCKERFILE
           docker run --rm kfik-klang-tests:ci git -C /opt/klang-src rev-parse HEAD | grep -Fx "$KLANG_REVISION"

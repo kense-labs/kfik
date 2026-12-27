@@ -4,7 +4,7 @@ FROM ${DEBIAN_BASE} AS klang-builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake git pkg-config ca-certificates \
-    libssl-dev libsqlite3-dev zlib1g-dev libyaml-dev libzstd-dev \
+    libssl-dev libsqlite3-dev zlib1g-dev libyaml-dev libzstd-dev libbrotli-dev \
     && rm -rf /var/lib/apt/lists/*
 
 ARG KLANG_REPO=https://github.com/kense-labs/klang.git
@@ -27,8 +27,9 @@ RUN /opt/klang-src/build/k build cmd/main.k -O3 --lto -o /tmp/kfik \
 FROM ${DEBIAN_BASE} AS runtime
 COPY native/kgw_gcp_unicode.LICENSE /usr/share/licenses/kfik/Unicode.txt
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl openssl libsqlite3-0 zlib1g libyaml-0-2 libzstd1 \
+    ca-certificates curl openssl libsqlite3-0 zlib1g libyaml-0-2 libzstd1 libbrotli1 \
     && rm -rf /var/lib/apt/lists/*
 EXPOSE 80 443 443/udp 8080 8443 8443/udp 9443 9444 9446
 COPY --from=app-builder /tmp/kfik /usr/local/bin/kfik
+USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/kfik"]

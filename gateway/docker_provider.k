@@ -54,14 +54,14 @@ fn docker_api_get(
         return true;
     }
 
-    let fd = net::connect_unix(host);
+    let fd = net_connect_unix(host);
     if fd <= 0 {
         err.append("cannot connect to '");
         err.append(host);
         err.push('\'');
         return false;
     }
-    let _ = net::set_timeout(fd, eff_t as! i32, eff_t as! i32);
+    let _ = net_set_timeout(fd, eff_t as! i32, eff_t as! i32);
     let tr = Transport { net_fd: fd, tls_ssl: 0 };
 
     var req: u8[>..] = [];

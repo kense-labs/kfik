@@ -532,7 +532,7 @@ def render_landing(root, zh):
     install_cmd = "curl -fsSL https://kense-labs.github.io/kfik/install.sh | sh"
     run_cmd = "kfik validate --config gateway.acl && kfik --config gateway.acl"
     verify_cmd = "make verify-native && make cbmc-verify && make formal && make test"
-    docker_cmd = "docker run --rm ghcr.io/kense-labs/kfik:1.5.0 --version"
+    docker_cmd = "docker run --rm ghcr.io/kense-labs/kfik:1.5.2 --version"
 
     doc_base = f"{root}docs/zh/" if zh else f"{root}docs/"
     docs_href = f"{doc_base}index.html"
@@ -661,9 +661,9 @@ services "kstack_llm" {
         (
             "oci-helm",
             _t(zh, "多架构 scratch OCI 镜像 & Helm Chart", "Multi-Arch Scratch OCI & Helm Chart"),
-            _t(zh, "GHCR 发布 linux/amd64 + linux/arm64 多架构镜像与 Helm Chart（v1.5.0），自带活跃与就绪探针。", "Multi-arch linux/amd64 + linux/arm64 GHCR OCI images and Helm chart (v1.5.0) with health probes."),
-            ["GHCR OCI", "Helm v1.5.0", "K8s Ingress"],
-            "docker run --rm ghcr.io/kense-labs/kfik:1.5.0 --version",
+            _t(zh, "GHCR 发布 linux/amd64 + linux/arm64 多架构镜像与 Helm Chart（v1.5.2），自带活跃与就绪探针。", "Multi-arch linux/amd64 + linux/arm64 GHCR OCI images and Helm chart (v1.5.2) with health probes."),
+            ["GHCR OCI", "Helm v1.5.2", "K8s Ingress"],
+            "docker run --rm ghcr.io/kense-labs/kfik:1.5.2 --version",
             qs_href,
             f"{root}k.kcl.html",
             _t(zh, "浏览 k.kcl 清单", "View k.kcl manifest"),
@@ -719,7 +719,7 @@ services "kstack_llm" {
       <div class="kb-hero-copy">
         <div class="kb-pill-note">
           <span class="kb-pill-dot" aria-hidden="true"></span>
-          <span>{_t(zh, "kfik v1.5.0 · klang v0.9.1 纯 K 网关 · HTTP/3 QUIC · 232/232 三引擎证明 + CBMC 244/244 · 35/35 E2E", "kfik v1.5.0 · Pure-K (klang v0.9.1) · HTTP/3 QUIC · 232/232 Triple-Engine Proofs + CBMC 244/244 · 35/35 E2E")}</span>
+          <span>{_t(zh, "kfik v1.5.2 · klang v0.9.1 纯 K 网关 · HTTP/3 QUIC · 232/232 三引擎证明 + CBMC 244/244 · 35/35 E2E", "kfik v1.5.2 · Pure-K (klang v0.9.1) · HTTP/3 QUIC · 232/232 Triple-Engine Proofs + CBMC 244/244 · 35/35 E2E")}</span>
         </div>
         <h1 id="kb-hero-title">{_t(zh, "经形式化验证、极致性能的纯 K 边缘网关与 AI/MaaS 代理", "Formally verified, ultra-fast Pure-K edge gateway & AI/MaaS proxy")}</h1>
         <p class="kb-hero-lead">{_t(zh, "kfik 使用 K 语言（klang v0.9.1）与 DDD 边界工程打造，将 HTTP/1.1、HTTP/2、HTTP/3 (QUIC)、gRPC、WebSocket、SSE、L4 TCP/HostSNI、UDP64、OpenAI AI/MaaS 计量与 SQLite WAL 控制面融于单个静态 Linux 可执行文件——13/13 协议吞吐全面领先 Traefik 3.7.19（高达 2.80×，HTTP/1.1 209k、HTTP/3 57.8k/峰值 70.1k、WebSocket 678k、TCP256 671k），并经 232/232 三引擎形式化验证、实测 CBMC 6.6.0（244/244）与 35 套端到端测试守护。", "Engineered in Pure K (klang v0.9.1) with strict DDD boundaries, kfik unifies HTTP/1.1, HTTP/2, HTTP/3 (QUIC), gRPC, WebSocket, SSE, L4 TCP/HostSNI, UDP64, OpenAI AI/MaaS metering, and a SQLite WAL control plane in one static Linux binary — leading Traefik 3.7.19 on 13/13 protocols (up to 2.80× throughput: 209k HTTP/1.1, 57.8k med / 70.1k peak HTTP/3, 678k WebSocket, 671k TCP256) backed by 232/232 triple-engine proofs, live CBMC 6.6.0 (244/244), and 35 live E2E suites.")}</p>

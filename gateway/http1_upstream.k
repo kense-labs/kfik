@@ -102,7 +102,7 @@ fn http1_protect_platform_response(metadata: const u8[:], saved: Span, resp: Htt
 fn http1_start_upstream(relay: Http1Relay&, client: Transport, req: HttpMessage&, service: i64,
     path: const u8[:], request_headers: const u8[:], affinity: const u8[:], options: H2HttpRouteOptions, buffered: bool,
 ) -> bool {
-    if !client.nonblocking && !net::raw_set_nonblock((client.net_fd - 1) as! u64, true) { return false; }
+    if !client.nonblocking && !net_raw_set_nonblock((client.net_fd - 1) as! u64, true) { return false; }
     tls_resume_writes(client.tls_ssl);
     relay.state.active = true;
     relay.state.keep_alive = req.keep_alive;
@@ -145,8 +145,8 @@ fn edge_start_origin_dial(dial: EdgeOriginDial&, endpoint: const H2UpstreamDial&
     if worker <= 0 {
         channel::release(result);
         dial_cancel_free(cancel);
-        net::close(wakeup.reader);
-        net::close(wakeup.writer);
+        net_close(wakeup.reader);
+        net_close(wakeup.writer);
         return false;
     }
     dial = EdgeOriginDial { worker: worker, cancel: cancel, wakeup: wakeup, result: result, .. };
@@ -158,8 +158,8 @@ fn edge_take_origin_dial(dial: EdgeOriginDial&) -> H2RelayResult {
     let result, ready = channel::try_recv(dial.result);
     channel::release(dial.result);
     dial_cancel_free(dial.cancel);
-    net::close(dial.wakeup.reader);
-    net::close(dial.wakeup.writer);
+    net_close(dial.wakeup.reader);
+    net_close(dial.wakeup.writer);
     dial = EdgeOriginDial { .. };
     return if ready > 0 { result } else { H2RelayResult { .. } };
 }
@@ -245,6 +245,17 @@ fn http1_prepare_backend(relay: Http1Relay&, cfg: GatewayConfig&, balancer: Bala
         return true;
     }
     http.failed_phase = UPSTREAM_EXCHANGE_CONNECT;
+    if !use_tls {
+        let fast_fd = net_connect_loopback_fast(host, port, 50);
+        if fast_fd > 0 {
+            origin.transport = Transport { net_fd: fast_fd, nonblocking: true, .. };
+            origin.tls_ctx = 0;
+            http.phase = HTTP1_UPSTREAM_WRITE;
+            return true;
+        }
+        // A transient loopback refusal can race listener readiness. Fall through to
+        // the cancellable dial path so the configured timeout and retry policy apply.
+    }
     if !edge_start_origin_dial(relay.state.dial, h2_upstream_dial(cfg, service, use_tls, host, port),
         http.timings.first_deadline_ns) { return false; }
     http.phase = HTTP1_UPSTREAM_DIAL;
@@ -381,8 +392,8 @@ fn http1_upstream_read(relay: Http1Relay&, deadline: i64, cached_now: i64 = 0) -
     let now = if cached_now > 0 { cached_now } else { clock_ns() };
     if now >= deadline { return -4; }
     let origin = relay.state.origin.transport;
-    let n = if origin.tls_ssl != 0 { tls_read(origin.tls_ssl, relay.wire, 8192) }
-        else { net::read_some(origin.net_fd, relay.wire, 8192) };
+    let n = if origin.tls_ssl != 0 { tls_read(origin.tls_ssl, relay.wire, 16384) }
+        else { net_read_some(origin.net_fd, relay.wire, 65536) };
     if n == -2 || n == -3 {
         if n == -2 { tcp_quick_ack(origin.net_fd); }
         relay.state.origin_events = if n == -3 { 2 } else { 1 };
@@ -531,7 +542,7 @@ fn http1_drive_upstream(relay: Http1Relay&, client: Transport, cfg: GatewayConfi
             }
             let origin = relay.state.origin.transport;
             let bytes = relay.send[http.written..];
-            let n = if origin.tls_ssl != 0 { tls_write_some(origin.tls_ssl, bytes) } else { net::write_some(origin.net_fd, bytes) };
+            let n = if origin.tls_ssl != 0 { tls_write_some(origin.tls_ssl, bytes) } else { net_write_some(origin.net_fd, bytes) };
             if n > 0 {
                 http.written += n;
                 if http.written < relay.send.len { continue; }

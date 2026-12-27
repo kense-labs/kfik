@@ -3,12 +3,16 @@ kind: Service
 metadata:
   name: {{ .Release.Name }}
   labels:
-    app: {{ .Release.Name }}
+    app.kubernetes.io/name: kfik
+    app.kubernetes.io/instance: {{ .Release.Name }}
 spec:
   type: {{ .Values.service.type }}
   selector:
-    app: {{ .Release.Name }}
+{{ include "kfik.selectorLabels" . | indent 4 }}
   ports:
     - port: {{ .Values.service.port }}
+      name: http
       targetPort: 8080
+{{- if and (eq .Values.service.type "NodePort") .Values.service.nodePort }}
       nodePort: {{ .Values.service.nodePort }}
+{{- end }}

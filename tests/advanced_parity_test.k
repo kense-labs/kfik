@@ -225,6 +225,12 @@ fn test_edge_delegation_verification_and_histograms() {
     assert(kgateway::find_bytes(prom, "kgateway_request_duration_ms_bucket{le=\"1\"} ") >= 0);
     assert(kgateway::find_bytes(prom, "kgateway_request_duration_ms_bucket{le=\"50\"} ") >= 0);
     assert(kgateway::find_bytes(prom, "kgateway_request_duration_ms_count ") >= 0);
+
+    // Prometheus labels use text-format escaping, rather than JSON escaping.
+    let label_input: u8[6] = ['s', 'v', 'c', '"', '\\', '\n'];
+    var label: u8[>..] = [];
+    kgateway::write_prometheus_label(label, label_input);
+    assert(kgateway::bytes_eq(label, "\"svc\\\"\\\\\\n\""));
 }
 
 fn main() {

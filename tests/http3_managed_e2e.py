@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from urllib.parse import urlencode
 
 from quic_client import QuicClient
-from http3_quic_e2e import check_incremental_sse, free_port, gen_cert, run_curl, start_backend
+from http3_quic_e2e import check_incremental_sse, curl_supports_http3, free_port, gen_cert, run_curl, start_backend
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'openai_sdk'))
 from harness import GATEWAY_ID, TEST_ADMIN_TOKEN, TEST_API_KEY, GatewayHarness
@@ -133,6 +133,9 @@ class ManagedGateway(GatewayHarness):
 
 
 def main(binary):
+    if not curl_supports_http3():
+        print('SKIP: curl does not support --http3-only in this environment')
+        return
     with tempfile.TemporaryDirectory(prefix='kfik-h3-managed-') as td:
         root = Path(td)
         server, _ = start_backend('managed')

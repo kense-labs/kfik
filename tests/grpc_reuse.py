@@ -106,6 +106,7 @@ class Origin(socketserver.BaseRequestHandler):
 
 
 def exercise(binary, sizes, coalesce, *, split=False):
+    tcp_cork = getattr(socket, "TCP_CORK", None)
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Origin) as server:
         server.daemon_threads = True
         server.trailer_blocks = Queue()
@@ -125,8 +126,8 @@ def exercise(binary, sizes, coalesce, *, split=False):
                     server.trailer_blocks.put(client.expected_trailers)
                     body = b"\0" + struct.pack("!I", size) + bytes([i]) * size
                     # Put HEADERS and final DATA in the same receive batch.
-                    if coalesce:
-                        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 1)
+                    if coalesce and tcp_cork is not None:
+                        conn.setsockopt(socket.IPPROTO_TCP, tcp_cork, 1)
                     client.start(2*i+1)
                     if split:
                         # The worker must wake for DATA after the origin has
@@ -136,8 +137,8 @@ def exercise(binary, sizes, coalesce, *, split=False):
                         client.send(body[5:], end=True)
                     else:
                         client.send(body, end=True)
-                    if coalesce:
-                        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 0)
+                    if coalesce and tcp_cork is not None:
+                        conn.setsockopt(socket.IPPROTO_TCP, tcp_cork, 0)
                     assert client.until(lambda: client.ended, 5), i
                     assert client.data == body, (i, len(client.data))
                     streams.append(server.streams.get(timeout=1))

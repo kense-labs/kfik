@@ -22,14 +22,14 @@ fn http1_read_edge_request(relay: Http1Relay&, client: Transport, raw: u8[>..]&,
     let fd = (client.net_fd - 1) as! u64;
     var now = if worker_now > 0 { worker_now } else { clock_ns() };
     if !input.active {
-        if !client.nonblocking && client.tls_ssl != 0 && !net::raw_set_nonblock(fd, true) { return -1; }
+        if !client.nonblocking && client.tls_ssl != 0 && !net_raw_set_nonblock(fd, true) { return -1; }
         tls_resume_writes(client.tls_ssl);
         input.active = true;
         input.first = first;
         input.deadline = now + HTTP1_IDLE_TIMEOUT_NS;
     }
     var parsed = false;
-    for iter in 24 {
+    for iter in 64 {
         if iter > 0 && worker_now == 0 { now = clock_ns(); }
         if now >= input.deadline { return -1; }
         if relay.request.len == 0 {
@@ -51,7 +51,7 @@ fn http1_read_edge_request(relay: Http1Relay&, client: Transport, raw: u8[>..]&,
                         raw.clear();
                         raw.append(rem);
                     }
-                    if !client.nonblocking && client.tls_ssl != 0 && !net::raw_set_nonblock(fd, false) { return -1; }
+                    if !client.nonblocking && client.tls_ssl != 0 && !net_raw_set_nonblock(fd, false) { return -1; }
                     input.active = false;
                     relay.unread.clear();
                     relay.state.client_events = HTTP1_WATCH_DISCONNECT;
@@ -85,7 +85,7 @@ fn http1_read_edge_request(relay: Http1Relay&, client: Transport, raw: u8[>..]&,
                 if !parsed && (take_http_request_head(relay.request, req) <= 0 || !validate_http_request_framing(req)) { return -1; }
                 req.body = arena_push(req.buf, relay.send);
                 stream_body_compact(input.body, raw);
-                if !client.nonblocking && client.tls_ssl != 0 && !net::raw_set_nonblock(fd, false) { return -1; }
+                if !client.nonblocking && client.tls_ssl != 0 && !net_raw_set_nonblock(fd, false) { return -1; }
                 input.active = false;
                 relay.request.clear();
                 relay.send.clear();
@@ -96,7 +96,7 @@ fn http1_read_edge_request(relay: Http1Relay&, client: Transport, raw: u8[>..]&,
             }
             stream_body_compact(input.body, raw);
         }
-        let count = if client.tls_ssl != 0 { tls_read(client.tls_ssl, raw, 8192) } else { net::read_some(client.net_fd, raw, 8192) };
+        let count = if client.tls_ssl != 0 { tls_read(client.tls_ssl, raw, 16384) } else { net_read_some(client.net_fd, raw, 65536) };
         if count == -2 || count == -3 {
             relay.state.client_events = if count == -3 { 2 } else { 1 };
             relay.state.wake_at = input.deadline;

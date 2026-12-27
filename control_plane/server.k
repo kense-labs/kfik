@@ -814,12 +814,12 @@ thread_fn control_worker(init: ControlWorkerInit) {
     loop {
         let job = qget<ControlConnJob>();
         if job.client_fd <= 0 { break; }
-        let _ = net::set_timeout(job.client_fd, 15000, 15000);
+        let _ = net_set_timeout(job.client_fd, 15000, 15000);
         var ssl: u64 = 0;
         if job.tls_ctx != 0 {
             ssl = tls_accept(job.tls_ctx, job.client_fd);
             if ssl == 0 {
-                net::close(job.client_fd);
+                net_close(job.client_fd);
                 continue;
             }
         }
@@ -1051,12 +1051,12 @@ fn run_control_server_from_config(config_json: const u8[:], port_override: i32, 
     }
     defer if tls_ctx != 0 { tls_ctx_free(tls_ctx); };
 
-    let listener = net::listen_tcp(bind_host, port);
+    let listener = net_listen_tcp(bind_host, port);
     if listener <= 0 {
         write_stderr("kgateway control: failed binding listener socket\n");
         return 1;
     }
-    defer net::close(listener);
+    defer net_close(listener);
 
     var cfg_copy: u8[>..] = [];
     cfg_copy.append(config_json);
@@ -1130,10 +1130,10 @@ fn run_control_server_from_config(config_json: const u8[:], port_override: i32, 
     }
 
     while !stop_requested() {
-        let fd = net::accept(listener, 100);
+        let fd = net_accept(listener, 100);
         if fd > 0 {
             if !qput(ControlConnJob { client_fd: fd, tls_ctx: tls_ctx }) {
-                net::close(fd);
+                net_close(fd);
             }
         }
     }

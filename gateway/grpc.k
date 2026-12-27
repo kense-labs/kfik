@@ -440,7 +440,7 @@ root struct GrpcOriginSession {
 }
 
 fn grpc_discard_session(session: GrpcOriginSession&, origin_decoder: HpackDynTable&) {
-    if session.fd > 0 { net::close(session.fd); }
+    if session.fd > 0 { net_close(session.fd); }
     session.fd = 0;
     session.can_reuse = false;
     session.flow = GrpcOriginFlow { .. };
@@ -466,7 +466,7 @@ fn grpc_open_upstream(
 ) -> bool {
     let started = clock_ns();
     let total_deadline = timeout_deadline_ns(started, cfg.services[svc_idx].stream_total_timeout_ms);
-    let first_deadline = min(total_deadline, timeout_deadline_ns(started, cfg.services[svc_idx].request_timeout_ms));
+    var first_deadline = min(total_deadline, timeout_deadline_ns(started, cfg.services[svc_idx].request_timeout_ms));
     let idle_ms = cfg.services[svc_idx].stream_idle_timeout_ms;
 
     let srv_cnt = cfg.services[svc_idx].server_count;
@@ -480,6 +480,9 @@ fn grpc_open_upstream(
     var bp_s: u8[>..] = [];
 
     for _ in max_attempts {
+        // Each backend gets its own connect/request window while the overall
+        // stream deadline remains shared across attempts.
+        first_deadline = min(total_deadline, timeout_deadline_ns(clock_ns(), cfg.services[svc_idx].request_timeout_ms));
         let b_idx = balancer_pick(balancer, cfg, svc_idx);
         if b_idx < 0 { break; }
         let url = cfg_str(cfg, cfg.services[svc_idx].servers[b_idx].url);
@@ -493,10 +496,8 @@ fn grpc_open_upstream(
         if !cok {
             balancer_release(balancer, svc_idx, b_idx, false);
             balancer.services[svc_idx].backends[b_idx].healthy = false;
-            if connect_status == 504 {
-                grpc_upstream_timeout(out_resp, out_status);
-                return false;
-            }
+            // A connect deadline applies to this backend. Continue with the
+            // remaining healthy backends before returning service unavailable.
             continue;
         }
         scheme_s.clear();

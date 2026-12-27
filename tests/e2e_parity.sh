@@ -70,16 +70,21 @@ PY
 echo "[1/21] CLI --version / --help / ACL validates / 5-artifact contract registry parity..."
 # Read the complete output before matching so pipefail still checks the program's exit.
 "$BIN" --version >"$TMP/version.txt"
-grep -q "kfik 1.5.0" "$TMP/version.txt"
+grep -q "kfik 1.5.2" "$TMP/version.txt"
 "$BIN" --help >"$TMP/help.txt"
 grep -q "kfik registry" "$TMP/help.txt"
-registry_flags=()
+registry_mode=""
 if grep -q '"title": "kgateway registered API"' "$RUST_REPO/contracts/openapi.json"; then
-    registry_flags+=(--legacy-registry)
+    registry_mode="--legacy-registry"
 fi
 "$BIN" validate --config "$ROOT/deploy/gateway.acl" | grep -q "OK: valid gateway configuration"
-"$BIN" registry "${registry_flags[@]}" --config "$RUST_REPO/deploy/kstack/control.json" --out "$TMP/reg_k"
-"$BIN" registry "${registry_flags[@]}" --config "$RUST_REPO/deploy/kstack/control.json" --output "$TMP/reg_k2"
+if [ -n "$registry_mode" ]; then
+    "$BIN" registry "$registry_mode" --config "$RUST_REPO/deploy/kstack/control.json" --out "$TMP/reg_k"
+    "$BIN" registry "$registry_mode" --config "$RUST_REPO/deploy/kstack/control.json" --output "$TMP/reg_k2"
+else
+    "$BIN" registry --config "$RUST_REPO/deploy/kstack/control.json" --out "$TMP/reg_k"
+    "$BIN" registry --config "$RUST_REPO/deploy/kstack/control.json" --output "$TMP/reg_k2"
+fi
 cmp -s "$TMP/reg_k/openapi.json" "$RUST_REPO/contracts/openapi.json"
 for f in openapi.json routers.acl client.rs client.go manifest.json; do
     test -s "$TMP/reg_k/$f"
@@ -95,11 +100,21 @@ grep -q "pub fn request_maas_models_list" "$TMP/reg_k/client.rs"
 grep -q "func (client \*Client) RequestMaasModelsList(ctx context.Context, body io.Reader)" "$TMP/reg_k/client.go"
 
 echo "[2/21] Allocating ephemeral ports & validating Gateway config..."
+# Keep the inactive backend bound so health probes cannot reach a nested fixture.
+python3 -B "$ROOT/tests/scale_from_zero.py" "$TMP" &
+s2z_pid=$!
+PIDS+=("$s2z_pid")
+for ((attempt=0; attempt<100; attempt++)); do
+    if [ -s "$TMP/s2z.port" ]; then break; fi
+    kill -0 "$s2z_pid" || exit 1
+    sleep 0.05
+done
+S2Z_PORT="$(cat "$TMP/s2z.port")"
 allocate_ports UP_PORT HA1_PORT HA2_PORT FA_PORT TCP_UP_PORT \
     GREETING_PORT UDP_UP_PORT GRPC_UP_PORT SNI_BE_A_PORT SNI_BE_B_PORT \
     DIST_PRE_PORT DIST_DEC_PORT REDIS_MOCK_PORT MCP_A2A_PORT GW_HTTP_PORT \
     GW_TLS_PORT GW_TCP_PORT GW_TCP_DENY_PORT GW_TCP_SNI_PORT GW_TCP_LIM_PORT \
-    S2Z_PORT GW_UDP_PORT MGMT_TLS_PORT CTRL_TLS_PORT WIT_TLS_PORT
+    GW_UDP_PORT MGMT_TLS_PORT CTRL_TLS_PORT WIT_TLS_PORT
 
 echo "[3/21] Generating OpenSSL 4 PKI (SAN/SNI certs + Ed25519) & starting mock backends..."
 mkdir -p "$TMP/pki"
@@ -2026,27 +2041,7 @@ PY
 curl -s -D "$TMP/s2z.hdr" -o "$TMP/s2z.body" "http://127.0.0.1:$GW_HTTP_PORT/s2z/hello" &
 S2Z_CURL_PID=$!
 sleep 0.7
-python3 - <<PY &
-import http.server, socketserver
-
-class H(http.server.BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
-    def do_GET(self):
-        b = b'{"s2z":"up"}'
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(b)))
-        self.end_headers()
-        self.wfile.write(b)
-    def log_message(self, *a): pass
-
-class T(socketserver.ThreadingMixIn, http.server.HTTPServer):
-    allow_reuse_address = True
-    daemon_threads = True
-
-T(("127.0.0.1", $S2Z_PORT), H).serve_forever()
-PY
-PIDS+=($!)
+touch "$TMP/s2z.start"
 wait "$S2Z_CURL_PID"
 grep -q '"s2z":"up"' "$TMP/s2z.body"
 grep -qi '^X-Kense-Buffered: 1' "$TMP/s2z.hdr"

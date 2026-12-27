@@ -102,6 +102,21 @@ fn static_content_type(path: const u8[:]) -> const u8[:] {
     return "application/octet-stream";
 }
 
+fn static_request_no_transform(req: HttpMessage&) -> bool {
+    let value, present = msg_header(req, "Cache-Control");
+    return present && header_has_token(value, "no-transform");
+}
+
+fn static_precompression_vary_enabled(
+    precompressed: bool, no_transform: bool, media_eligible: bool,
+    has_accept_encoding: bool, has_range: bool,
+) -> bool
+    requires true
+    ensures exact: result == (precompressed && !no_transform && media_eligible && has_accept_encoding && !has_range)
+{
+    return precompressed && !no_transform && media_eligible && has_accept_encoding && !has_range;
+}
+
 fn static_etag_matches(if_none_match: const u8[:], etag_hex: const u8[:]) -> bool {
     var trimmed = trim_ascii(if_none_match);
     if bytes_eq(trimmed, "*") { return true; }
@@ -353,6 +368,7 @@ fn static_serve_request_ex(
     req_path: const u8[:],
     req: HttpMessage&,
     out_resp: HttpMessage&,
+    precompressed: bool = false,
 ) -> i32 {
     msg_reset(out_resp);
     let method = msg_str(req, req.method);
@@ -388,32 +404,71 @@ fn static_serve_request_ex(
     var ctype_buf: u8[>..] = [];
     var cache_status: u8[>..] = [];
 
+    let sep = if ends_with(root_dir, "/") { "" } else { "/" };
+    var base_path: u8[>..] = [];
+    base_path.append(root_dir);
+    base_path.append(sep);
+    base_path.append(norm);
+    var selected_path: u8[>..] = [];
+    selected_path.append(base_path);
+    var selected_encoding: u8[>..] = [];
+    // A static service with precompressed assets varies on Accept-Encoding even
+    // when no sidecar exists for the requested object and identity is served.
+    // Keep this signal separate from selected_encoding so 200/304 responses
+    // retain the cache key's representation contract.
+    let _, has_accept_encoding = msg_header(req, "Accept-Encoding");
+    let _, has_range = msg_header(req, "Range");
+    let can_precompress = precompressed && !static_request_no_transform(req) &&
+        compression_media_type(static_content_type(norm)) && !has_range;
+    let precompression_vary = static_precompression_vary_enabled(
+        precompressed, static_request_no_transform(req),
+        compression_media_type(static_content_type(norm)), has_accept_encoding, has_range);
+    if can_precompress {
+        let br_q = compression_quality_for(req, COMPRESSION_BROTLI);
+        let gzip_q = compression_quality_for(req, 1);
+        let identity_q = compression_quality_for(req, COMPRESSION_IDENTITY);
+        let br_path = str(base_path, ".br");
+        let gzip_path = str(base_path, ".gz");
+        if br_q > 0 && br_q >= gzip_q && br_q >= identity_q && file_exists(br_path) {
+            selected_path.clear();
+            selected_path.append(br_path);
+            selected_encoding.append("br");
+        } else if gzip_q > 0 && gzip_q >= identity_q && file_exists(gzip_path) {
+            selected_path.clear();
+            selected_path.append(gzip_path);
+            selected_encoding.append("gzip");
+        }
+    }
+    let using_precompressed = selected_encoding.len > 0;
+
     var cache_key: u8[>..] = [];
-    if cache_max_bytes > 0 {
+    if cache_max_bytes > 0 && !using_precompressed {
         format(cache_key, root_dir, "|", manifest_path, "|", norm);
     }
     var hit = false;
-    if cache_max_bytes > 0 {
+    if cache_max_bytes > 0 && !using_precompressed {
         hit = static_cache_get(ms, cache_key, data, etag_hex, ctype_buf);
     }
     if hit {
         cache_status.append("HIT");
     } else {
-        let sep = if ends_with(root_dir, "/") { "" } else { "/" };
         var full_path: u8[>..] = [];
-        full_path.append(root_dir);
-        full_path.append(sep);
-        full_path.append(norm);
+        full_path.append(selected_path);
 
-        if !file_exists(full_path) && spa_fallback.len > 0 {
+        if !file_exists(base_path) && spa_fallback.len > 0 {
             var spa_norm: u8[>..] = [];
             if static_normalize_path(spa_fallback, spa_norm) {
                 let spa_full = str(root_dir, sep, spa_norm);
                 if file_exists(spa_full) {
                     full_path.clear();
                     full_path.append(spa_full);
+                    base_path.clear();
+                    base_path.append(spa_full);
+                    selected_path.clear();
+                    selected_path.append(spa_full);
                     norm.clear();
                     norm.append(spa_norm);
+                    selected_encoding.clear();
                 }
             }
         }
@@ -427,7 +482,15 @@ fn static_serve_request_ex(
 
         ctype_buf.append(static_content_type(norm));
         if manifest_path.len > 0 {
-            let mrc = static_manifest_verify(manifest_path, norm, data, ctype_buf);
+            var integrity_data: u8[>..] = [];
+            let integrity_ok = if using_precompressed {
+                let original = str(base_path);
+                read_file(original, integrity_data)
+            } else {
+                integrity_data.append(data);
+                true
+            };
+            let mrc = if integrity_ok { static_manifest_verify(manifest_path, norm, integrity_data, ctype_buf) } else { -1 };
             if mrc < 0 {
                 out_resp.status_code = 502;
                 static_push_hdr(out_resp, "content-type", "application/json");
@@ -436,7 +499,7 @@ fn static_serve_request_ex(
             }
         }
         let _ = sha256_hex(data, etag_hex);
-        if cache_max_bytes > 0 {
+        if cache_max_bytes > 0 && !using_precompressed {
             ms.static_misses += 1;
             let eff_ck = str(root_dir, "|", manifest_path, "|", norm);
             static_cache_put(ms, cache_max_bytes, eff_ck, data, etag_hex, ctype_buf);
@@ -446,6 +509,13 @@ fn static_serve_request_ex(
 
     var etag_quoted: u8[>..] = [];
     etag_quoted.push('"');
+
+    if using_precompressed {
+        static_push_hdr(out_resp, "content-encoding", selected_encoding);
+    }
+    if using_precompressed || precompression_vary {
+        static_push_hdr(out_resp, "vary", "Accept-Encoding");
+    }
     etag_quoted.append(etag_hex);
     etag_quoted.push('"');
 

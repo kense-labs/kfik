@@ -37,7 +37,7 @@ thread_fn h2_scale_probe(init: H2ScaleProbe) {
         let deadline = min(init.deadline, timeout_deadline_ns(started, 200));
         let fd = tcp_connect_cancellable(target.host, target.port, 200, deadline, init.cancel);
         if fd > 0 {
-            net::close(fd);
+            net_close(fd);
             let _ = channel::try_send(init.result, target);
             break;
         }

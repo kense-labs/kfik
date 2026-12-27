@@ -154,8 +154,8 @@ fn http1_start_distributed_worker(power: Http1DistributedExchange&, plan: const 
         channel::release(output);
         channel::release(result);
         dial_cancel_free(cancel);
-        net::close(wakeup.reader);
-        net::close(wakeup.writer);
+        net_close(wakeup.reader);
+        net_close(wakeup.writer);
         return false;
     }
     power.active = true;
@@ -174,10 +174,10 @@ fn http1_start_distributed(relay: Http1Relay&, client: Transport, plan: const Di
     compression_level: i64 = 0, deadline: i64 = 0,
 ) -> bool {
     let fd = (client.net_fd - 1) as! u64;
-    if !client.nonblocking && !net::raw_set_nonblock(fd, true) { return false; }
+    if !client.nonblocking && !net_raw_set_nonblock(fd, true) { return false; }
     if !http1_start_distributed_worker(relay.state.distributed, plan, path, body, extras, keep_alive,
         compression, compression_min, compression_level, deadline) {
-        if !client.nonblocking { let _ = net::raw_set_nonblock(fd, false); }
+        if !client.nonblocking { let _ = net_raw_set_nonblock(fd, false); }
         return false;
     }
     tls_resume_writes(client.tls_ssl);
@@ -209,8 +209,8 @@ fn http1_take_distributed_result(power: Http1DistributedExchange&) {
     channel::release(power.output);
     channel::release(power.result);
     dial_cancel_free(power.cancel);
-    net::close(power.wakeup.reader);
-    net::close(power.wakeup.writer);
+    net_close(power.wakeup.reader);
+    net_close(power.wakeup.writer);
     power.worker = 0;
     power.wakeup = H2Wakeup { .. };
 }
@@ -314,7 +314,7 @@ fn http1_resume_legacy_fallback(relay: Http1Relay&, client: Transport, req: Http
 ) -> bool {
     let account = relay.state.account;
     if !http1_restore_queued_request(relay.wire, req) ||
-        (!client.nonblocking && !net::raw_set_nonblock((client.net_fd - 1) as! u64, false)) {
+        (!client.nonblocking && !net_raw_set_nonblock((client.net_fd - 1) as! u64, false)) {
         edge_release_admission(cfg, mw, relay.metadata, account.forwarding);
         http1_reset_relay(relay);
         return false;

@@ -723,7 +723,7 @@ fn h2_local_close_idle(pools: EdgeLocalH2Pools&, local: EdgeLocalH2&) {
         edge_cancel_origin_dial(local.dg.dial);
     }
     if local.dg.fd > 0 {
-        net::close(local.dg.fd);
+        net_close(local.dg.fd);
         local.dg.fd = 0;
     }
     h2_local_free_storage(pools, local);
@@ -1401,8 +1401,8 @@ fn h2_write_wire(t: Transport, frame: const u8[:], deadline_ns: i64, already_non
     }
     if deadline_ns > 0 {
         let socket_fd = (t.net_fd - 1) as! u64;
-        if clock_ns() >= deadline_ns || (!already_nonblocking && !net::raw_set_nonblock(socket_fd, true)) { return false; }
-        defer if !already_nonblocking { let _ = net::raw_set_nonblock(socket_fd, false); };
+        if clock_ns() >= deadline_ns || (!already_nonblocking && !net_raw_set_nonblock(socket_fd, true)) { return false; }
+        defer if !already_nonblocking { let _ = net_raw_set_nonblock(socket_fd, false); };
         return upstream_write_until(t, frame, deadline_ns) > 0;
     }
     return transport_write_all(t, frame);
@@ -1532,7 +1532,7 @@ fn h2_read_at_least(t: Transport, rx: u8[>..]&, off: i64, need: i64, deadline_ns
             continue;
         }
         let n = if try_read {
-            if t.tls_ssl != 0 { tls_read(t.tls_ssl, rx, 8192) } else { net::read_some(t.net_fd, rx, 8192) }
+            if t.tls_ssl != 0 { tls_read(t.tls_ssl, rx, 8192) } else { net_read_some(t.net_fd, rx, 8192) }
         } else {
             upstream_read_until(t, rx, 8192, deadline_ns)
         };
@@ -1836,8 +1836,8 @@ fn h2_process_frame(
 fn h2_receive_preface(t: Transport, conn: H2Connection&, deadline_ns: i64, try_read: bool) -> i32 {
     let tls_nonblocking = (deadline_ns > 0 || try_read) && t.tls_ssl != 0 && !t.h2_tls_nonblocking;
     let socket_fd = (t.net_fd - 1) as! u64;
-    if tls_nonblocking && !net::raw_set_nonblock(socket_fd, true) { return -1; }
-    defer if tls_nonblocking { let _ = net::raw_set_nonblock(socket_fd, false); };
+    if tls_nonblocking && !net_raw_set_nonblock(socket_fd, true) { return -1; }
+    defer if tls_nonblocking { let _ = net_raw_set_nonblock(socket_fd, false); };
     let result = h2_read_at_least(t, conn.rx, conn.rx_offset, H2_PREFACE.len, deadline_ns, try_read);
     if result < 0 { return result; }
     if !bytes_eq(conn.rx[conn.rx_offset..conn.rx_offset + H2_PREFACE.len], H2_PREFACE) { return -1; }
@@ -1856,8 +1856,8 @@ fn h2_receive_wire_frame(
     }
     let tls_nonblocking = (deadline_ns > 0 || try_read) && t.tls_ssl != 0 && !t.h2_tls_nonblocking;
     let socket_fd = (t.net_fd - 1) as! u64;
-    if tls_nonblocking && !net::raw_set_nonblock(socket_fd, true) { return -1; }
-    defer if tls_nonblocking { let _ = net::raw_set_nonblock(socket_fd, false); };
+    if tls_nonblocking && !net_raw_set_nonblock(socket_fd, true) { return -1; }
+    defer if tls_nonblocking { let _ = net_raw_set_nonblock(socket_fd, false); };
     return h2_read_frame_until(t, conn.rx, conn.rx_offset, kind, flags, stream_id, payload, deadline_ns, try_read);
 }
 
@@ -2245,17 +2245,17 @@ fn h2_serve_with_scratch(
         if t.nonblocking {
             t.h2_tls_nonblocking = true;
         } else {
-            t.h2_tls_nonblocking = net::raw_set_nonblock((t.net_fd - 1) as! u64, true);
+            t.h2_tls_nonblocking = net_raw_set_nonblock((t.net_fd - 1) as! u64, true);
             restore_h2_nonblock = t.h2_tls_nonblocking;
         }
     }
-    defer if restore_h2_nonblock { let _ = net::raw_set_nonblock((t.net_fd - 1) as! u64, false); };
+    defer if restore_h2_nonblock { let _ = net_raw_set_nonblock((t.net_fd - 1) as! u64, false); };
     let use_local = local_h2 != null && local_pools != null;
     let resuming_local = local_h2 != null && local_pools != null && local_h2.initialized;
     let has_resume = resume_from.len > 0;
     // Consecutive control, HEADERS and DATA frames must not wait on delayed ACKs.
     if !has_resume && !resuming_local && t.net_fd > 0 {
-        let _ = net::raw_set_nodelay((t.net_fd - 1) as! u64, true);
+        let _ = net_raw_set_nodelay((t.net_fd - 1) as! u64, true);
     }
     var ep_local: u8[..64] = [];
     if ep_name.len <= 64 { ep_local.append(ep_name); }
@@ -2293,8 +2293,8 @@ fn h2_serve_with_scratch(
         h2_direct_grpc_close_streams(conn, direct_grpc, cfg, balancer, mw_state, spool, stats, up_pool);
         h2_admission_close(conn, cfg, mw_state);
         h2_relay_close(conn, cfg, balancer, mw_state, spool, stats, up_pool);
-        if conn.wakeup.reader > 0 { net::close(conn.wakeup.reader); }
-        if conn.wakeup.writer > 0 { net::close(conn.wakeup.writer); }
+        if conn.wakeup.reader > 0 { net_close(conn.wakeup.reader); }
+        if conn.wakeup.writer > 0 { net_close(conn.wakeup.writer); }
         if park_state { park_state.wakeup = H2Wakeup { .. }; }
         if local_h2 && local_pools {
             local_h2.initialized = false;

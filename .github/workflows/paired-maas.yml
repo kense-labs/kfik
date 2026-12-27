@@ -87,11 +87,8 @@ jobs:
         with:
           python-version: '3.13'
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: kfik
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
       - name: Build the kstack web bundle
         working-directory: kstack/ui
@@ -110,38 +107,51 @@ jobs:
           go build -o "$RUNNER_TEMP/kstack" ./cmd/gpuworks
           go build -o "$RUNNER_TEMP/fleet-host" ./test/l2/cmd/fleet-host
 
-      - name: Build kfik and run the paired test
+      - name: Build the pinned K toolchain and current kfik binary
+        uses: docker/build-push-action@v6
+        with:
+          context: kfik
+          file: kfik/Dockerfile.debian
+          target: app-builder
+          load: true
+          tags: kfik-paired-builder:ci
+          build-args: KLANG_REF=708db40924734aa23f8a1e3bc5883991fbb9a800
+          cache-from: type=gha,scope=kfik-paired-klang-${{ runner.arch }}
+          cache-to: type=gha,scope=kfik-paired-klang-${{ runner.arch }},mode=max
+
+      - name: Extract the kfik binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          cid="$(docker create kfik-paired-builder:ci /bin/true)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          docker cp "$cid:/tmp/kfik" "$RUNNER_TEMP/kfik"
+          chmod 755 "$RUNNER_TEMP/kfik"
+          test "$("$RUNNER_TEMP/kfik" --version | awk '{print $1, $2}')" = "kfik 1.5.2"
+
+      - name: Run the paired K gateway test
         working-directory: kfik
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$KFIK_REVISION"
           python -m pip install cryptography==50.0.2 mcp==1.29.0 a2a-sdk==1.3.0 openapi-spec-validator==0.7.2
-          cargo test --locked --lib control_plane
-          cargo test --locked \
-            --test control_plane_delegation_flow \
-            --test control_plane_http_api \
-            --test control_plane_maas_releases \
-            --test control_plane_registry_artifacts \
-            --test control_plane_state_flows \
-            --test control_plane_witness_archive
-          cargo build --locked --bin kfik
           python tests/kstack_maas_transport.py \
-            --kfik target/debug/kfik \
+            --kfik "$RUNNER_TEMP/kfik" \
             --kstack "$RUNNER_TEMP/kstack" \
             --fleet-host "$RUNNER_TEMP/fleet-host" \
             --openbao
           GOBIN="$RUNNER_TEMP/recovery-tools" go install filippo.io/age/cmd/age@v1.3.2 filippo.io/age/cmd/age-keygen@v1.3.2
           PATH="$RUNNER_TEMP/recovery-tools:$PATH" python tests/kstack_maas_transport.py \
-            --kfik target/debug/kfik \
+            --kfik "$RUNNER_TEMP/kfik" \
             --kstack "$RUNNER_TEMP/kstack" \
             --fleet-host "$RUNNER_TEMP/fleet-host" \
             --release-rollout --recovery
           python tests/kstack_maas_transport.py \
-            --kfik target/debug/kfik \
+            --kfik "$RUNNER_TEMP/kfik" \
             --kstack "$RUNNER_TEMP/kstack" \
             --fleet-host "$RUNNER_TEMP/fleet-host" \
             --performance-output "$RUNNER_TEMP/paired-maas-performance.json"
-          target/debug/kfik registry --config deploy/kstack/control.json --output "$RUNNER_TEMP/registry"
+          "$RUNNER_TEMP/kfik" registry --config deploy/kstack/control.json --out "$RUNNER_TEMP/registry"
           cmp contracts/openapi.json "$RUNNER_TEMP/registry/openapi.json"
           {
             printf 'kfik %s\n' "$(git rev-parse HEAD)"
