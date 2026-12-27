@@ -28,6 +28,10 @@ spec:
         app.kubernetes.io/name: kfik
         app.kubernetes.io/instance: {{ .Release.Name }}
     spec:
+{{- if hasKey $selector "app" }}
+      # Own both aliases so server-side rollback can remove both together.
+      serviceAccount: {{ include "kfik.serviceAccountName" . }}
+{{- end }}
       serviceAccountName: {{ include "kfik.serviceAccountName" . }}
       automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
       securityContext:
@@ -50,8 +54,14 @@ spec:
 {{ toYaml .Values.containerSecurityContext | indent 12 }}
           lifecycle:
             preStop:
+              # Let EndpointSlice changes propagate before kubelet sends TERM.
+{{- if semverCompare ">=1.30-0" .Capabilities.KubeVersion.Version }}
+              sleep:
+                seconds: 5
+{{- else }}
               exec:
-                command: ["/bin/sh", "-c", "kill -TERM 1"]
+                command: ["/bin/sleep", "5"]
+{{- end }}
           ports:
             - name: http
               containerPort: 8080

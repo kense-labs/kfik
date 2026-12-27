@@ -34,7 +34,23 @@ class ChartUpgradeTest(unittest.TestCase):
         self.check_selectors(render("--is-upgrade"), STANDARD)
 
     def test_v150_offline_upgrade(self):
-        self.check_selectors(render("--is-upgrade", "--set", "legacySelector=true"), LEGACY)
+        objects = render("--is-upgrade", "--set", "legacySelector=true")
+        self.check_selectors(objects, LEGACY)
+        self.assertNotIn("name", objects["Service"]["spec"]["ports"][0])
+        pod = objects["Deployment"]["spec"]["template"]["spec"]
+        self.assertEqual(pod["serviceAccount"], pod["serviceAccountName"])
+        self.assertFalse(pod["automountServiceAccountToken"])
+
+    def test_endpoint_drain_before_term(self):
+        for version, hook in (
+            ("1.29.0", {"exec": {"command": ["/bin/sleep", "5"]}}),
+            ("1.30.0", {"sleep": {"seconds": 5}}),
+        ):
+            objects = render("--kube-version", version)
+            pod = objects["Deployment"]["spec"]["template"]["spec"]
+            self.assertEqual(pod["containers"][0]["lifecycle"]["preStop"], hook)
+            self.assertGreater(pod["terminationGracePeriodSeconds"], 5)
+            self.assertEqual(objects["Service"]["spec"]["ports"][0]["name"], "http")
 
     def test_config_only_rollout(self):
         def checksum(*args):

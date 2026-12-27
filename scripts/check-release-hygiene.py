@@ -117,7 +117,7 @@ def main() -> int:
     )
     require(
         "deploy/helm/kfik/templates/deployment.yaml",
-        ("lifecycle:", "preStop:", "kill -TERM 1", "startupProbe:"),
+        ("lifecycle:", "preStop:", "sleep:", "seconds: 5", 'command: ["/bin/sleep", "5"]', "startupProbe:"),
         errors,
     )
     require("deploy/helm/kfik/values-dev.yaml", ("type: NodePort",), errors)

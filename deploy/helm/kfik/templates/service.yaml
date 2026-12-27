@@ -1,3 +1,4 @@
+{{- $selector := include "kfik.selectorLabels" . | fromYaml -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -8,10 +9,12 @@ metadata:
 spec:
   type: {{ .Values.service.type }}
   selector:
-{{ include "kfik.selectorLabels" . | indent 4 }}
+{{ toYaml $selector | indent 4 }}
   ports:
     - port: {{ .Values.service.port }}
+{{- if not (hasKey $selector "app") }}
       name: http
+{{- end }}
       targetPort: 8080
 {{- if and (eq .Values.service.type "NodePort") .Values.service.nodePort }}
       nodePort: {{ .Values.service.nodePort }}
