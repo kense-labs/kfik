@@ -1,5 +1,5 @@
 {
-  "version": "1.5.1",
+  "version": "1.5.2",
   "implementation": "klang",
   "toolchain": "klang v0.9.1+708db40",
   "maturity": "production-candidate",
@@ -9,7 +9,8 @@
     "production-adoption"
   ],
   "notes": [
-    "Kfik 1.5.1 remains a production candidate. Published long-duration testing, independent security review and production adoption are still open.",
+    "Kfik 1.5.2 remains a production candidate. Published long-duration testing, independent security review and production adoption are still open.",
+    "Refreshes Alpine packages during musl and runtime builds and verifies signed SPDX 2.3 attestations before publishing. Use 1.5.2 in place of the blocked 1.5.1 images.",
     "Adds Brotli and static precompressed responses, updates the Helm chart and runs the Debian and scratch runtime images as a non-root user.",
     "Pins the Linux verification runtime and adds workflow linting, Trivy scans and signed OCI provenance and SBOM checks."
   ],

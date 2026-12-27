@@ -75,7 +75,7 @@ def main() -> int:
             "attestations: write",
             "artifact-metadata: write",
             "--type slsaprovenance1",
-            "--type spdxjson",
+            "--type https://spdx.dev/Document/v2.3",
             "cosign verify \\",
             "--certificate-identity",
             "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25",
@@ -106,6 +106,8 @@ def main() -> int:
         ),
         errors,
     )
+    for path in ("Dockerfile", "Dockerfile.musl"):
+        require(path, ("apk upgrade --no-cache",), errors)
     require("Dockerfile", ("ARG ALPINE_BASE=alpine:3.24@sha256:", "FROM ${ALPINE_BASE}"), errors)
 
     require(

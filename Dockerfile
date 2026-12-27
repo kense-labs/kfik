@@ -16,7 +16,7 @@ ARG BINARY_NAME=kfik
 ENV BINARY_NAME=${BINARY_NAME}
 
 # Install CA certificates for HTTPS and set timezone data
-RUN apk add --no-cache ca-certificates tzdata && \
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata && \
     addgroup -S -g 10001 gateway && adduser -S -u 10001 gateway -G gateway && \
     mkdir -p /var/lib/kfik /var/lib/kfik-control && \
     chown gateway:gateway /var/lib/kfik /var/lib/kfik-control

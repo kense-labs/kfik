@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 ARG ALPINE_BASE=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 FROM ${ALPINE_BASE} AS klang-builder
-RUN apk add --no-cache build-base linux-headers cmake git pkgconf ca-certificates \
+RUN apk upgrade --no-cache && apk add --no-cache build-base linux-headers cmake git pkgconf ca-certificates \
     openssl-dev openssl-libs-static sqlite-dev sqlite-static zlib-dev zlib-static \
     yaml-dev yaml-static brotli-dev brotli-static
 ARG KLANG_REF=708db40924734aa23f8a1e3bc5883991fbb9a800

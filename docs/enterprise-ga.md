@@ -1,6 +1,6 @@
 # Enterprise GA Maturity & Open External Gates
 
-`kfik` enforces **fail-closed maturity honesty** via [`scripts/check-enterprise-ga-status.py`](https://github.com/kense-labs/kfik/blob/main/scripts/check-enterprise-ga-status.py) and [`release.json`](../release.json). Release `v1.5.1` is classified as **`production-candidate`** — never prematurely promoted to `enterprise-ga` until all external operational gates are independently signed off.
+`kfik` enforces **fail-closed maturity honesty** via [`scripts/check-enterprise-ga-status.py`](https://github.com/kense-labs/kfik/blob/main/scripts/check-enterprise-ga-status.py) and [`release.json`](../release.json). Release `v1.5.2` is classified as **`production-candidate`** — never prematurely promoted to `enterprise-ga` until all external operational gates are independently signed off.
 
 ## Engineering & Verification Gates (All Landed)
 

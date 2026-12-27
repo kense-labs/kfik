@@ -1,7 +1,7 @@
 # Production-safe defaults. Use values-dev.yaml for a local NodePort deployment.
 image:
   repository: ghcr.io/kense-labs/kfik
-  tag: "1.5.1"
+  tag: "1.5.2"
   digest: ""
   pullPolicy: IfNotPresent
 

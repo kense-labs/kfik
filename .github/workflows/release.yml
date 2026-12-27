@@ -424,36 +424,6 @@ jobs:
             cosign sign --yes "$ref"
           done
 
-      - name: Scan signed linux/amd64 image
-        env:
-          TRIVY_PLATFORM: linux/amd64
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
-        with:
-          version: v0.77.0
-          image-ref: ${{ steps.image-digests.outputs.amd64 }}
-          format: json
-          output: evidence/trivy-amd64.json
-          exit-code: '1'
-          ignore-unfixed: true
-          vuln-type: os,library
-          scanners: vuln,secret,misconfig
-          severity: CRITICAL,HIGH
-
-      - name: Scan signed linux/arm64 image
-        env:
-          TRIVY_PLATFORM: linux/arm64
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
-        with:
-          version: v0.77.0
-          image-ref: ${{ steps.image-digests.outputs.arm64 }}
-          format: json
-          output: evidence/trivy-arm64.json
-          exit-code: '1'
-          ignore-unfixed: true
-          vuln-type: os,library
-          scanners: vuln,secret,misconfig
-          severity: CRITICAL,HIGH
-
       - name: Export immutable supply-chain evidence
         env:
           AMD64: ${{ steps.image-digests.outputs.amd64 }}
@@ -471,10 +441,42 @@ jobs:
               "${flags[@]}" --output json "$ref" > "evidence/$stem.signature.json"
             if [[ "$stem" != INDEX ]]; then
               cosign verify-attestation --type slsaprovenance1 "${flags[@]}" "$ref" > "evidence/$stem.slsa.json"
-              cosign verify-attestation --type spdxjson "${flags[@]}" "$ref" > "evidence/$stem.spdx.json"
+              cosign verify-attestation --type https://spdx.dev/Document/v2.3 "${flags[@]}" "$ref" > "evidence/$stem.spdx.json"
               test -s "evidence/$stem.slsa.json" && test -s "evidence/$stem.spdx.json" || exit 1
             fi
           done
+
+      - name: Scan signed linux/amd64 image
+        id: scan-amd64
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: v0.77.0
+          image-ref: ${{ steps.image-digests.outputs.amd64 }}
+          format: json
+          output: evidence/trivy-amd64.json
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: os,library
+          scanners: vuln,secret,misconfig
+          severity: CRITICAL,HIGH
+
+      - name: Scan signed linux/arm64 image
+        if: always() && steps.scan-amd64.outcome != 'skipped' && !cancelled()
+        env:
+          TRIVY_PLATFORM: linux/arm64
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: v0.77.0
+          image-ref: ${{ steps.image-digests.outputs.arm64 }}
+          format: json
+          output: evidence/trivy-arm64.json
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: os,library
+          scanners: vuln,secret,misconfig
+          severity: CRITICAL,HIGH
 
       - name: Upload OCI supply-chain evidence
         if: always()

@@ -127,7 +127,7 @@ jobs:
           trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
           docker cp "$cid:/tmp/kfik" "$RUNNER_TEMP/kfik"
           chmod 755 "$RUNNER_TEMP/kfik"
-          test "$("$RUNNER_TEMP/kfik" --version | awk '{print $1, $2}')" = "kfik 1.5.1"
+          test "$("$RUNNER_TEMP/kfik" --version | awk '{print $1, $2}')" = "kfik 1.5.2"
 
       - name: Run the paired K gateway test
         working-directory: kfik
