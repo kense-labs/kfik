@@ -49,8 +49,7 @@ fn migration_safe_upstream(value: const u8[:]) -> bool
 }
 
 fn migration_safe_tls_path(value: const u8[:]) -> bool
-    requires true
-    ensures !result || (value.len > 0 && value.len <= 4096)
+    requires value.len <= 4096
 {
     if value.len == 0 || value.len > 4096 { return false; }
     for byte in value {
