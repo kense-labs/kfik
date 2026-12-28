@@ -128,6 +128,7 @@ def main(binary):
         port = free_port(socket.SOCK_STREAM)
         config = Path(work) / "test.acl"
         config.write_text(f"""
+shutdown_timeout_secs {{ shutdown_timeout_secs = 2 }}
 entrypoints "stream" {{ address = "127.0.0.1:{port}" protocol = "tcp" tcp_service = "echo" }}
 routers "stream" {{ rule = "PathPrefix(`/`)" service = "echo" entrypoints = ["stream"] }}
 services "echo" {{ load_balancer {{ servers = [{{ url = "tcp://127.0.0.1:{server.getsockname()[1]}" }}] }} }}
@@ -175,9 +176,13 @@ services "echo" {{ load_balancer {{ servers = [{{ url = "tcp://127.0.0.1:{server
                 with closing(server.accept()[0]) as origin:
                     origin.settimeout(5)
                     assert read_exact(origin, 4) == b"last"
+                    # Leave both ends open until the configured drain deadline.
+                    started = time.monotonic()
                     process.terminate()
-                    assert process.wait(timeout=6) == 0
+                    origin.settimeout(6)
                     assert origin.recv(1) == b""
+                    assert time.monotonic() - started >= 1.8
+                    assert process.wait(timeout=max(0, 6 - (time.monotonic() - started))) == 0
                     assert peer.recv(1) == b""
         finally:
             if process.poll() is None:
