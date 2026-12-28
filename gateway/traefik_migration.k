@@ -376,6 +376,19 @@ fn traefik_acl_extract_quoted(line: const u8[:], marker: const u8[:], out: u8[>.
     return true;
 }
 
+fn traefik_acl_extract_single_server_url(line: const u8[:], out: u8[>..]&) -> bool
+    requires line.len <= 8192
+{
+    let marker = "servers = [";
+    let marker_pos = find_bytes(line, marker);
+    if marker_pos < 0 { return false; }
+    var quote_count: i64 = 0;
+    for i in marker_pos + marker.len..line.len {
+        if line[i] == '"' { quote_count++; }
+    }
+    return quote_count == 2 && traefik_acl_extract_quoted(line, marker, out);
+}
+
 fn traefik_gateway_rule_parts(
     rule: const u8[:], host: u8[>..]&, path: u8[>..]&,
 ) -> bool
@@ -435,31 +448,65 @@ fn traefik_emit_gateway_yaml_route(
     return true;
 }
 
-fn migration_traefik_acl_to_gateway_yaml(acl: const u8[:], out: u8[>..]&, report: u8[>..]&) -> bool
+struct TraefikGatewayAclRouter {
+    name: Span,
+    rule: Span,
+    service: Span,
+}
+
+struct TraefikGatewayAclService {
+    name: Span,
+    url: Span,
+}
+
+root struct TraefikGatewayAclEntities {
+    buf: u8[>..] = [],
+    routers: TraefikGatewayAclRouter[>..] = [],
+    services: TraefikGatewayAclService[>..] = [],
+}
+
+fn migration_traefik_acl_to_gateway_yaml_multi(acl: const u8[:], out: u8[>..]&, report: u8[>..]&) -> bool
     requires acl.len <= 1048576
 {
     out.clear(); report.clear();
-    var router_name: u8[>..] = []; var router_rule: u8[>..] = [];
-    var router_service: u8[>..] = []; var service_name: u8[>..] = []; var service_url: u8[>..] = [];
+    var entities = TraefikGatewayAclEntities { .. };
+    var rendered: u8[>..] = [];
     var pos: i64 = 0;
     while pos <= acl.len {
         let end0 = find_byte(acl, '\n', pos); let end = if end0 < 0 { acl.len } else { end0 };
         let line = trim_ascii(acl[pos..end]);
         if line.len > 0 {
             if starts_with(line, "routers ") {
-                if router_name.len > 0 || !traefik_acl_extract_quoted(line, "routers ", router_name) ||
+                var router_name: u8[>..] = []; var router_rule: u8[>..] = []; var router_service: u8[>..] = [];
+                if !traefik_acl_extract_quoted(line, "routers ", router_name) ||
                     !traefik_acl_extract_quoted(line, "rule = ", router_rule) ||
                     !traefik_acl_extract_quoted(line, "service = ", router_service) {
-                    report.append("blocking traefik Gateway API mapping: one complete router is required\n"); return false;
+                    report.append("blocking traefik Gateway API mapping: router requires name, rule, and service\n"); return false;
                 }
                 if find_bytes(line, "middlewares = ") >= 0 || find_bytes(line, "entrypoints = ") >= 0 {
                     report.append("blocking traefik Gateway API mapping: middleware and entrypoint fields are unsupported\n"); return false;
                 }
-            } else if starts_with(line, "services ") {
-                if service_name.len > 0 || !traefik_acl_extract_quoted(line, "services ", service_name) ||
-                    !traefik_acl_extract_quoted(line, "servers = [", service_url) {
-                    report.append("blocking traefik Gateway API mapping: one complete service is required\n"); return false;
+                if entities.routers.len >= 64 { report.append("blocking traefik Gateway API mapping: too many routers\n"); return false; }
+                for existing in entities.routers {
+                    if bytes_eq(span_slice(entities.buf, existing.name), router_name) { report.append("blocking traefik Gateway API mapping: duplicate router\n"); return false; }
                 }
+                entities.routers.push(TraefikGatewayAclRouter {
+                    name: arena_push(entities.buf, router_name), rule: arena_push(entities.buf, router_rule),
+                    service: arena_push(entities.buf, router_service),
+                });
+            } else if starts_with(line, "services ") {
+                var service_name: u8[>..] = []; var service_url: u8[>..] = [];
+                if !traefik_acl_extract_quoted(line, "services ", service_name) ||
+                    !traefik_acl_extract_single_server_url(line, service_url) {
+                    report.append("blocking traefik Gateway API mapping: service requires name and one server URL\n"); return false;
+                }
+                if entities.services.len >= 64 { report.append("blocking traefik Gateway API mapping: too many services\n"); return false; }
+                for existing in entities.services {
+                    if bytes_eq(span_slice(entities.buf, existing.name), service_name) { report.append("blocking traefik Gateway API mapping: duplicate service\n"); return false; }
+                }
+                entities.services.push(TraefikGatewayAclService {
+                    name: arena_push(entities.buf, service_name), url: arena_push(entities.buf, service_url),
+                });
             } else if starts_with(line, "middlewares ") || starts_with(line, "entrypoints ") {
                 report.append("blocking traefik Gateway API mapping: middleware and entrypoint blocks are unsupported\n"); return false;
             } else {
@@ -469,11 +516,42 @@ fn migration_traefik_acl_to_gateway_yaml(acl: const u8[:], out: u8[>..]&, report
         if end == acl.len { break; }
         pos = end + 1;
     }
-    if router_name.len == 0 || router_rule.len == 0 || router_service.len == 0 || service_name.len == 0 || service_url.len == 0 ||
-        !bytes_eq(router_service, service_name) {
-        report.append("blocking traefik Gateway API mapping: router and service linkage is incomplete\n"); return false;
+    if entities.routers.len == 0 || entities.services.len == 0 { report.append("blocking traefik Gateway API mapping: at least one router and service are required\n"); return false; }
+    var order: i64[>..] = [];
+    for i in entities.routers.len { order.push(i); }
+    for i in order.len {
+        var j = i;
+        while j > 0 && compare_bytes_lex(
+            span_slice(entities.buf, entities.routers[order[j - 1]].name),
+            span_slice(entities.buf, entities.routers[order[j]].name),
+        ) > 0 {
+            let tmp = order[j - 1]; order[j - 1] = order[j]; order[j] = tmp; j--;
+        }
     }
-    return traefik_emit_gateway_yaml_route(router_name, router_rule, service_name, service_url, out, report);
+    for index in order {
+        let router = entities.routers[index];
+        let router_service = span_slice(entities.buf, router.service);
+        var matched = false;
+        for service in entities.services {
+            if bytes_eq(router_service, span_slice(entities.buf, service.name)) {
+                if matched { report.append("blocking traefik Gateway API mapping: ambiguous service linkage\n"); return false; }
+                matched = true;
+                if !traefik_emit_gateway_yaml_route(
+                    span_slice(entities.buf, router.name), span_slice(entities.buf, router.rule),
+                    span_slice(entities.buf, service.name), span_slice(entities.buf, service.url), rendered, report,
+                ) { return false; }
+            }
+        }
+        if !matched { report.append("blocking traefik Gateway API mapping: router service linkage is incomplete\n"); return false; }
+    }
+    out.append(rendered);
+    return true;
+}
+
+fn migration_traefik_acl_to_gateway_yaml(acl: const u8[:], out: u8[>..]&, report: u8[>..]&) -> bool
+    requires acl.len <= 1048576
+{
+    return migration_traefik_acl_to_gateway_yaml_multi(acl, out, report);
 }
 
 fn migration_traefik_docker_labels_gateway_yaml(text: const u8[:], out: u8[>..]&, report: u8[>..]&) -> bool
