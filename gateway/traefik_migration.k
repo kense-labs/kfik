@@ -483,3 +483,104 @@ fn migration_traefik_docker_labels_gateway_yaml(text: const u8[:], out: u8[>..]&
     }
     return migration_traefik_acl_to_gateway_yaml(acl, out, report);
 }
+
+fn traefik_tcp_rule_host(rule: const u8[:], host: u8[>..]&) -> bool
+    requires rule.len <= 4096
+{
+    let prefix = "HostSNI(`";
+    if !starts_with(rule, prefix) { return false; }
+    let end = find_byte(rule, '`', prefix.len);
+    if end < 0 || end + 2 != rule.len || rule[end + 1] != ')' { return false; }
+    host.clear(); host.append(rule[prefix.len..end]);
+    if bytes_eq(host, "*") { return true; }
+    return gateway_api_hostname_valid(host);
+}
+
+fn traefik_emit_tcp_gateway_yaml_route(
+    router_name: const u8[:], host: const u8[:], service_name: const u8[:], port: i64, tls: bool,
+    out: u8[>..]&, report: u8[>..]&,
+) -> bool
+    requires router_name.len <= 63 && host.len <= 253 && service_name.len <= 63 && port > 0 && port <= 65535
+{
+    if !kube_dns_name(router_name, true) || !valid_identifier(service_name) ||
+        (!bytes_eq(host, "*") && !gateway_api_hostname_valid(host)) {
+        report.append("blocking traefik Gateway API TCP mapping: unsafe router, host, or service\n"); return false;
+    }
+    let kind = if tls { "TLSRoute" } else { "TCPRoute" };
+    if !tls && !bytes_eq(host, "*") {
+        report.append("blocking traefik Gateway API TCP mapping: non-wildcard HostSNI requires TLSRoute\n"); return false;
+    }
+    out.append("apiVersion: gateway.networking.k8s.io/v1alpha2\nkind: "); out.append(kind);
+    out.append("\nmetadata:\n  name: traefik-"); out.append(router_name);
+    out.append("\n  namespace: default\nspec:\n  parentRefs:\n    - name: public-gateway\n      sectionName: ");
+    out.append(if tls { "tls" } else { "tcp" });
+    if !bytes_eq(host, "*") {
+        out.append("\n  hostnames:\n    - "); write_acl_quoted_str(out, host);
+    }
+    out.append("\n  rules:\n    - backendRefs:\n        - name: "); write_acl_quoted_str(out, service_name);
+    out.append("\n          port: "); format(out, port); out.append("\n---\n");
+    report.append("mapped traefik Gateway API "); report.append(kind); report.append(" ");
+    report.append(router_name); report.push('\n');
+    return true;
+}
+
+fn migration_traefik_tcp_labels_gateway_yaml(text: const u8[:], out: u8[>..]&, report: u8[>..]&) -> bool
+    requires text.len <= 1048576
+{
+    out.clear(); report.clear();
+    var router_name: u8[>..] = []; var router_rule: u8[>..] = [];
+    var router_service: u8[>..] = []; var service_name: u8[>..] = [];
+    var service_port: u8[>..] = []; var host: u8[>..] = [];
+    var tls = false; var pos: i64 = 0;
+    while pos <= text.len {
+        let end0 = find_byte(text, '\n', pos); let end = if end0 < 0 { text.len } else { end0 };
+        let line = trim_ascii(text[pos..end]);
+        if line.len > 0 {
+            let eq = find_byte(line, '=', 0);
+            if eq <= 0 { report.append("blocking traefik Gateway API TCP mapping: expected key=value label\n"); return false; }
+            let key = trim_ascii(line[..eq]); let value = trim_ascii(line[eq + 1..]);
+            var p0: u8[>..] = []; var p1: u8[>..] = []; var p2: u8[>..] = [];
+            var p3: u8[>..] = []; var p4: u8[>..] = []; var p5: u8[>..] = [];
+            var p6: u8[>..] = [];
+            if !traefik_section_part(key, 0, p0) || !bytes_eq(p0, "traefik") ||
+                !traefik_section_part(key, 1, p1) || !bytes_eq(p1, "tcp") {
+                report.append("blocking traefik Gateway API TCP mapping: unsupported label namespace\n"); return false;
+            }
+            if traefik_section_part(key, 2, p2) && bytes_eq(p2, "routers") &&
+                traefik_section_part(key, 3, p3) && traefik_section_part(key, 4, p4) {
+                if !valid_identifier(p3) { report.append("blocking traefik Gateway API TCP mapping: unsafe router name\n"); return false; }
+                if router_name.len > 0 && !bytes_eq(router_name, p3) {
+                    report.append("blocking traefik Gateway API TCP mapping: multiple routers are unsupported\n"); return false;
+                }
+                if router_name.len == 0 { router_name.append(p3); }
+                if bytes_eq(p4, "rule") { router_rule.clear(); router_rule.append(value); }
+                else if bytes_eq(p4, "service") { router_service.clear(); router_service.append(value); }
+                else if bytes_eq(p4, "tls") {
+                    if !bytes_eq(value, "true") && !bytes_eq(value, "false") { report.append("blocking traefik Gateway API TCP mapping: tls must be boolean\n"); return false; }
+                    tls = bytes_eq(value, "true");
+                } else { report.append("blocking traefik Gateway API TCP mapping: unsupported router label\n"); return false; }
+            } else if traefik_section_part(key, 2, p2) && bytes_eq(p2, "services") &&
+                traefik_section_part(key, 3, p3) && traefik_section_part(key, 4, p4) &&
+                traefik_section_part(key, 5, p5) && traefik_section_part(key, 6, p6) &&
+                bytes_eq(p4, "loadbalancer") && bytes_eq(p5, "server") && bytes_eq(p6, "port") {
+                if !valid_identifier(p3) { report.append("blocking traefik Gateway API TCP mapping: unsafe service name\n"); return false; }
+                if service_name.len > 0 && !bytes_eq(service_name, p3) {
+                    report.append("blocking traefik Gateway API TCP mapping: multiple services are unsupported\n"); return false;
+                }
+                if service_name.len == 0 { service_name.append(p3); }
+                service_port.clear(); service_port.append(value);
+            } else {
+                report.append("blocking traefik Gateway API TCP mapping: unsupported label\n"); return false;
+            }
+        }
+        if end == text.len { break; }
+        pos = end + 1;
+    }
+    if router_name.len == 0 || router_rule.len == 0 || router_service.len == 0 || service_name.len == 0 || service_port.len == 0 ||
+        !bytes_eq(router_service, service_name) || !traefik_tcp_rule_host(router_rule, host) {
+        report.append("blocking traefik Gateway API TCP mapping: router, HostSNI rule, service, and port are required\n"); return false;
+    }
+    let port, ok = parse_uint(service_port);
+    if !ok || port <= 0 || port > 65535 { report.append("blocking traefik Gateway API TCP mapping: port is invalid\n"); return false; }
+    return traefik_emit_tcp_gateway_yaml_route(router_name, host, service_name, port as i64, tls, out, report);
+}

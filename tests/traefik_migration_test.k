@@ -52,5 +52,25 @@ fn main() {
     let middleware_labels = "traefik.http.routers.api.rule=Host(`api.example.test`)\ntraefik.http.routers.api.service=api\ntraefik.http.routers.api.middlewares=strip\ntraefik.http.services.api.loadbalancer.server.port=8080\ntraefik.http.middlewares.strip.stripprefix.prefixes=/v1\n";
     assert(!kgateway::migration_traefik_docker_labels_gateway_yaml(middleware_labels, dynamic_yaml, dynamic_report));
     assert(kgateway::find_bytes(dynamic_report, "middleware") >= 0);
+    var tls_yaml: u8[>..] = [];
+    var tls_report: u8[>..] = [];
+    let tls_labels = "traefik.tcp.routers.db.rule=HostSNI(`db.example.test`)\ntraefik.tcp.routers.db.service=db\ntraefik.tcp.routers.db.tls=true\ntraefik.tcp.services.db.loadbalancer.server.port=5432\n";
+    assert(kgateway::migration_traefik_tcp_labels_gateway_yaml(tls_labels, tls_yaml, tls_report));
+    assert(kgateway::find_bytes(tls_yaml, "apiVersion: gateway.networking.k8s.io/v1alpha2") >= 0);
+    assert(kgateway::find_bytes(tls_yaml, "kind: TLSRoute") >= 0);
+    assert(kgateway::find_bytes(tls_yaml, "db.example.test") >= 0);
+    assert(kgateway::find_bytes(tls_yaml, "port: 5432") >= 0);
+    var tcp_yaml: u8[>..] = [];
+    var tcp_report: u8[>..] = [];
+    let tcp_labels = "traefik.tcp.routers.cache.rule=HostSNI(`*`)\ntraefik.tcp.routers.cache.service=cache\ntraefik.tcp.services.cache.loadbalancer.server.port=6379\n";
+    assert(kgateway::migration_traefik_tcp_labels_gateway_yaml(tcp_labels, tcp_yaml, tcp_report));
+    assert(kgateway::find_bytes(tcp_yaml, "kind: TCPRoute") >= 0);
+    var bad_tcp_yaml: u8[>..] = [];
+    var bad_tcp_report: u8[>..] = [];
+    let bad_tcp_labels = "traefik.tcp.routers.db.rule=HostSNI(`db.example.test`)\ntraefik.tcp.routers.db.service=db\ntraefik.tcp.services.db.loadbalancer.server.port=5432\n";
+    assert(!kgateway::migration_traefik_tcp_labels_gateway_yaml(bad_tcp_labels, bad_tcp_yaml, bad_tcp_report));
+    assert(kgateway::find_bytes(bad_tcp_report, "TLSRoute") >= 0);
+    let bad_rule_labels = "traefik.tcp.routers.db.rule=Host(`db.example.test`)\ntraefik.tcp.routers.db.service=db\ntraefik.tcp.services.db.loadbalancer.server.port=5432\n";
+    assert(!kgateway::migration_traefik_tcp_labels_gateway_yaml(bad_rule_labels, bad_tcp_yaml, bad_tcp_report));
     write_stdout("traefik_migration_test: ALL PASSED\n");
 }
