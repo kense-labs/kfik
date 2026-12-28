@@ -177,22 +177,6 @@ jobs:
           DOCKERFILE
           docker run --rm kfik-klang-tests:ci git -C /opt/klang-src rev-parse HEAD | grep -Fx "$KLANG_REVISION"
 
-      - name: Check gateway and prove drain contracts in the application and standalone
-        run: |
-          docker run --rm --volume "$PWD:/workspace" --workdir /workspace \
-            --env K=/opt/klang-src/build/k kfik-klang-tests:ci bash -euc '
-              export K_HOME=/tmp/kfik-klang-home
-              "$K" --version
-              make check
-              "$K" verify cmd/main.k --solver builtin --stats
-              for entry in gateway/drain.k gateway/h3_drain.k; do
-                "$K" verify "$entry" --solver builtin --stats > /tmp/proofs 2>&1 || { cat /tmp/proofs; exit 1; }
-                cat /tmp/proofs
-                grep -Eq "obligations=[1-9][0-9]*" /tmp/proofs
-                grep -Eq "smt_verified=[1-9][0-9]* .*counterexamples=0 vacuous=0 weak_spec=0 unknown=0 failed=0" /tmp/proofs
-              done
-            '
-
       - name: Run native K verification, CBMC, BCE, protocol drain, unit and E2E suites
         run: |
           docker run --rm --volume "$PWD:/workspace" --workdir /workspace \
@@ -203,6 +187,16 @@ jobs:
               export K_HOME=/tmp/kfik-klang-home
               make verify-native
               make cbmc-verify
+              "$K" --version
+              "$K" fetch cmd/main.k
+              make check
+              "$K" verify cmd/main.k --solver builtin --stats
+              for entry in gateway/drain.k gateway/h3_drain.k; do
+                "$K" verify "$entry" --solver builtin --stats > /tmp/proofs 2>&1 || { cat /tmp/proofs; exit 1; }
+                cat /tmp/proofs
+                grep -Eq "obligations=[1-9][0-9]*" /tmp/proofs
+                grep -Eq "smt_verified=[1-9][0-9]* .*counterexamples=0 vacuous=0 weak_spec=0 unknown=0 failed=0" /tmp/proofs
+              done
               make bce-test
               make protocol-drain
               make test
