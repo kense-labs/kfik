@@ -1,6 +1,6 @@
 K ?= k
 
-.PHONY: formal verify-native emit-bmc cbmc-verify bce-report bce-test release-hygiene workflow-gates all build build-release build-native check test e2e e2e-native site bench clean
+.PHONY: formal verify-native emit-bmc cbmc-verify bce-report bce-test release-hygiene workflow-gates gateway-yaml-schema all build build-release build-native check test e2e e2e-native site bench clean
 
 all: build
 
@@ -13,6 +13,9 @@ release-hygiene:
 
 workflow-gates:
 	bash scripts/check-workflows.sh
+
+gateway-yaml-schema:
+	bash scripts/check-migration-gateway-yaml.sh
 
 verify-native:
 	$(K) verify --cross-check --stats --timeout 15000 --check-freeze verification/kfik.verify.lock --verify-cert verification/kfik.cert.json domain/verified_kernel.k

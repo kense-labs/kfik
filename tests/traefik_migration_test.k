@@ -39,6 +39,7 @@ fn main() {
     assert(kgateway::find_bytes(gateway_yaml, "api.example.test") >= 0);
     assert(kgateway::find_bytes(gateway_yaml, "name: \"api\"") >= 0);
     assert(kgateway::find_bytes(gateway_yaml, "value: \"/v1\"") >= 0);
+    assert(write_file_atomic("/tmp/kfik-traefik-http.yaml", gateway_yaml));
     var fqdn_yaml: u8[>..] = [];
     var fqdn_report: u8[>..] = [];
     let fqdn_acl = "services \"backend.default.svc.cluster.local\" { load_balancer { servers = [\"http://backend.default.svc.cluster.local:8080\"] } }\nrouters \"api\" { rule = \"Host(`api.example.test`)\" service = \"backend.default.svc.cluster.local\" }\n";
@@ -62,11 +63,13 @@ fn main() {
     assert(kgateway::find_bytes(tls_yaml, "kind: TLSRoute") >= 0);
     assert(kgateway::find_bytes(tls_yaml, "db.example.test") >= 0);
     assert(kgateway::find_bytes(tls_yaml, "port: 5432") >= 0);
+    assert(write_file_atomic("/tmp/kfik-traefik-tls.yaml", tls_yaml));
     var tcp_yaml: u8[>..] = [];
     var tcp_report: u8[>..] = [];
     let tcp_labels = "traefik.tcp.routers.cache.rule=HostSNI(`*`)\ntraefik.tcp.routers.cache.service=cache\ntraefik.tcp.services.cache.loadbalancer.server.port=6379\n";
     assert(kgateway::migration_traefik_tcp_labels_gateway_yaml(tcp_labels, tcp_yaml, tcp_report));
     assert(kgateway::find_bytes(tcp_yaml, "kind: TCPRoute") >= 0);
+    assert(write_file_atomic("/tmp/kfik-traefik-tcp.yaml", tcp_yaml));
     var bad_tcp_yaml: u8[>..] = [];
     var bad_tcp_report: u8[>..] = [];
     let bad_tcp_labels = "traefik.tcp.routers.db.rule=HostSNI(`db.example.test`)\ntraefik.tcp.routers.db.service=db\ntraefik.tcp.services.db.loadbalancer.server.port=5432\n";
@@ -84,6 +87,7 @@ fn main() {
     assert(kgateway::find_bytes(grpc_yaml, "kind: GRPCRoute") >= 0);
     assert(kgateway::find_bytes(grpc_yaml, "service: \"helloworld.Greeter\"") >= 0);
     assert(kgateway::find_bytes(grpc_yaml, "name: \"grpc\"") >= 0);
+    assert(write_file_atomic("/tmp/kfik-traefik-grpc.yaml", grpc_yaml));
     var grpc_protocol_yaml: u8[>..] = [];
     var grpc_protocol_report: u8[>..] = [];
     let grpc_protocol_labels = "traefik.http.routers.grpc.rule=Host(`grpc.example.test`) && PathPrefix(`/helloworld.Greeter/SayHello`)\ntraefik.http.routers.grpc.service=grpc\ntraefik.http.services.grpc.loadbalancer.server.port=50051\ntraefik.http.services.grpc.protocol=grpc\n";
