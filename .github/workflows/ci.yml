@@ -200,6 +200,7 @@ jobs:
               make bce-test
               make protocol-drain
               make test
+              KFI_USE_EXISTING_MIGRATION_TESTS=1 make gateway-yaml-schema
               ./build/kfik --version
               sha256sum build/kfik "$K"
               make e2e

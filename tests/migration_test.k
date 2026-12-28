@@ -57,6 +57,7 @@ fn main() {
     assert(kgateway::find_bytes(route_yaml, "name: public-gateway") >= 0);
     assert(kgateway::find_bytes(route_yaml, "name: \"backend\"") >= 0);
     assert(kgateway::find_bytes(route_yaml, "value: \"/v1/\"") >= 0);
+    assert(write_file_atomic("/tmp/kfik-migration-http.yaml", route_yaml));
     var dotted_yaml: u8[>..] = [];
     var dotted_report: u8[>..] = [];
     let dotted = "http {\n server {\n  server_name dotted.example;\n  location / {\n   proxy_pass http://backend.default.svc.cluster.local:8080;\n  }\n }\n}\n";
@@ -84,12 +85,14 @@ fn main() {
     assert(kgateway::find_bytes(stream_tcp_yaml, "source-listen-port: 9000") >= 0);
     assert(kgateway::find_bytes(stream_tcp_yaml, "name: \"backend\"") >= 0);
     assert(kgateway::find_bytes(stream_tcp_yaml, "port: 9001") >= 0);
+    assert(write_file_atomic("/tmp/kfik-migration-tcp.yaml", stream_tcp_yaml));
     var stream_tls_yaml: u8[>..] = [];
     var stream_tls_report: u8[>..] = [];
     let stream_tls = "stream {\n server {\n  listen 443;\n  server_name tls.example.test;\n  ssl_preread on;\n  proxy_pass tcp://tls-backend:9443;\n }\n}\n";
     assert(kgateway::migration_nginx_import_stream_gateway_yaml(stream_tls, stream_tls_yaml, stream_tls_report));
     assert(kgateway::find_bytes(stream_tls_yaml, "kind: TLSRoute") >= 0);
     assert(kgateway::find_bytes(stream_tls_yaml, "tls.example.test") >= 0);
+    assert(write_file_atomic("/tmp/kfik-migration-tls.yaml", stream_tls_yaml));
     var stream_bad_yaml: u8[>..] = [];
     var stream_bad_report: u8[>..] = [];
     assert(!kgateway::migration_nginx_import_stream_gateway_yaml("stream {\n server {\n  listen 443 ssl;\n  proxy_pass tcp://backend:443;\n }\n}\n", stream_bad_yaml, stream_bad_report));
@@ -107,6 +110,7 @@ fn main() {
     assert(kgateway::find_bytes(grpc_yaml, "service: \"acme.Echo\"") >= 0);
     assert(kgateway::find_bytes(grpc_yaml, "method: \"Echo\"") >= 0);
     assert(kgateway::find_bytes(grpc_yaml, "port: 50051") >= 0);
+    assert(write_file_atomic("/tmp/kfik-migration-grpc.yaml", grpc_yaml));
     var h2c_yaml: u8[>..] = [];
     var h2c_report: u8[>..] = [];
     let h2c_source = "http {\n server {\n  listen 8080 http2;\n  server_name h2c.example.test;\n  location / {\n   grpc_pass h2c://grpc-backend:50052;\n  }\n }\n}\n";
