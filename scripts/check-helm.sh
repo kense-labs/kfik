@@ -25,6 +25,11 @@ while read -r expected file source; do
         "https://raw.githubusercontent.com/datreeio/CRDs-catalog/$gateway_revision/gateway.networking.k8s.io/$source" \
         -o "$schemas/$file"
     printf '%s  %s\n' "$expected" "$schemas/$file" | shasum -a 256 -c -
+    # kubeconform normalizes CRD kinds to lowercase on Linux. Keep the
+    # canonical filename for audit evidence and a lowercase lookup alias for
+    # case-sensitive runners. macOS may hide this mismatch on its default FS.
+    lower_file=$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')
+    cp "$schemas/$file" "$schemas/$lower_file"
 done < tests/k3d/gateway_schemas.sha256
 
 check_chart() {
