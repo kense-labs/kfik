@@ -81,6 +81,7 @@ test: build check-pod
 	$(K) build tests/edge_resilience_test.k -o build/edge_resilience_test
 	$(K) build tests/providers_test.k -o build/providers_test
 	$(K) build tests/gateway_api_test.k -o build/gateway_api_test
+	$(K) build tests/migration_test.k -o build/migration_test
 	$(K) build tests/inference_sched_test.k -o build/inference_sched_test
 	./build/crypto_sqlite_test
 	./build/domain_test
@@ -99,6 +100,7 @@ test: build check-pod
 	./build/edge_resilience_test
 	./build/providers_test
 	./build/gateway_api_test
+	./build/migration_test
 	./build/inference_sched_test
 
 .PHONY: protocol-drain
