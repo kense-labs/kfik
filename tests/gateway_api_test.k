@@ -42,5 +42,6 @@ fn main() {
     assert(kgateway::gateway_api_snapshot_render(json_snapshot, json_out));
     assert(kgateway::find_bytes(json_out, "PathPrefix(\"/json\")") >= 0);
     assert(kgateway::find_bytes(json_out, "Method(\"POST\")") >= 0);
+    assert(kgateway::find_bytes(json_out, "weight = 2") >= 0);
     write_stdout("gateway_api_test: ALL PASSED\n");
 }
