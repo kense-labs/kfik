@@ -335,6 +335,7 @@ root struct GatewayConfig {
     kubernetes_label_selector: Span = Span { .. },
     kubernetes_watch_interval_secs: i64 = 30,
     kubernetes_ingress_route_crd: bool = false,
+    kubernetes_gateway_api: bool = false,
     file_provider_enabled: bool = false,
     discovery_enabled: bool = false,
     entrypoints: EntrypointCfg[>..] = [],
@@ -1604,9 +1605,10 @@ fn parse_providers_block(text: const u8[:], start: i64, end: i64, cfg: GatewayCo
                     let seconds, parsed_ok = parse_i64_slice(value);
                     if !parsed_ok { return false; }
                     cfg.kubernetes_watch_interval_secs = seconds;
-                } else if bytes_eq(field, "ingress_route_crd") {
+                } else if bytes_eq(field, "ingress_route_crd") || bytes_eq(field, "gateway_api") {
                     if !bytes_eq(value, "true") && !bytes_eq(value, "false") { return false; }
-                    cfg.kubernetes_ingress_route_crd = bytes_eq(value, "true");
+                    if bytes_eq(field, "ingress_route_crd") { cfg.kubernetes_ingress_route_crd = bytes_eq(value, "true"); }
+                    else { cfg.kubernetes_gateway_api = bytes_eq(value, "true"); }
                 }
                 bp = next;
             }
@@ -2428,10 +2430,12 @@ fn parse_gateway_json(text: const u8[:], cfg: GatewayConfig&, err: u8[>..]&) -> 
             let selector, selected = json::as_string(json::member(kube, "label_selector"));
             let interval, scheduled = json::as_i64(json::member(kube, "watch_interval_secs"));
             let crd, enabled = json::as_bool(json::member(kube, "ingress_route_crd"));
+            let gateway_api, gateway_enabled = json::as_bool(json::member(kube, "gateway_api"));
             if known_ns { cfg.kubernetes_namespace = arena_push(cfg.buf, ns); }
             if selected { cfg.kubernetes_label_selector = arena_push(cfg.buf, selector); }
             if scheduled { cfg.kubernetes_watch_interval_secs = interval; }
             if enabled { cfg.kubernetes_ingress_route_crd = crd; }
+            if gateway_enabled { cfg.kubernetes_gateway_api = gateway_api; }
         }
     }
 
@@ -3338,6 +3342,7 @@ fn gateway_config_reset(cfg: GatewayConfig&) {
     cfg.kubernetes_label_selector = Span { .. };
     cfg.kubernetes_watch_interval_secs = 30;
     cfg.kubernetes_ingress_route_crd = false;
+    cfg.kubernetes_gateway_api = false;
     cfg.file_provider_enabled = false;
     cfg.discovery_enabled = false;
     cfg.inference_workers.clear();
