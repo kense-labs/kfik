@@ -336,6 +336,12 @@ fn kube_gateway_api_page(
     var doc: json::Node[>..] = [];
     var strings: u8[>..] = [];
     let listing, _ = json::parse(msg_str(response, response.body), doc, strings);
+    let list_meta = json::member(listing, "metadata");
+    let resource_version = managed_control_string(list_meta, "resourceVersion");
+    if resource_version.len == 0 || !gateway_api_snapshot_observe_resource_version(snapshot, resource_version) {
+        err.append("Gateway API list has missing or stale resourceVersion");
+        return false;
+    }
     let items = json::member(listing, "items");
     if !items || !platform_array(items) { return false; }
     var item = items.first;
