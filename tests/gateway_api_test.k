@@ -18,6 +18,9 @@ fn main() {
     assert(cfg.kubernetes_gateway_api);
     var snapshot = kgateway::GatewayApiSnapshot { .. };
     assert(kgateway::gateway_api_snapshot_set_resource_version(snapshot, "42"));
+    assert(kgateway::gateway_api_snapshot_observe_resource_version(snapshot, "42"));
+    assert(!kgateway::gateway_api_snapshot_observe_resource_version(snapshot, "41"));
+    assert(kgateway::gateway_api_snapshot_observe_resource_version(snapshot, "43"));
     var err: u8[>..] = [];
     let b = route("default", "backend", "HTTPRoute", "public", "*.example.test", "/v1/", "backend", 8080, 3, 1, snapshot);
     let a = route("default", "api", "GRPCRoute", "public", "api.example.test", "/echo.Echo/", "grpc", 9090, 1, 2, snapshot);

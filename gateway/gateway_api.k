@@ -111,11 +111,23 @@ fn gateway_api_snapshot_sort(snapshot: GatewayApiSnapshot&) {
     }
 }
 
-fn gateway_api_snapshot_set_resource_version(snapshot: GatewayApiSnapshot&, value: const u8[:]) -> bool {
-    let parsed, ok = parse_uint(value);
-    if !ok || parsed == 0 { return false; }
+fn gateway_api_snapshot_observe_resource_version(snapshot: GatewayApiSnapshot&, value: const u8[:]) -> bool
+    requires value.len <= 128
+{
+    let incoming, ok = parse_uint(value);
+    if !ok || incoming == 0 { return false; }
+    if snapshot.resource_version.len > 0 {
+        let current, current_ok = parse_uint(span_slice(snapshot.buf, snapshot.resource_version));
+        if !current_ok || incoming < current { return false; }
+        if incoming == current { return true; }
+    }
     snapshot.resource_version = arena_push(snapshot.buf, value);
     return true;
+}
+
+fn gateway_api_snapshot_set_resource_version(snapshot: GatewayApiSnapshot&, value: const u8[:]) -> bool {
+    snapshot.resource_version = Span { .. };
+    return gateway_api_snapshot_observe_resource_version(snapshot, value);
 }
 
 
