@@ -31,5 +31,26 @@ fn main() {
     var bad_docker_report: u8[>..] = [];
     assert(!kgateway::migration_traefik_docker_labels("traefik.http.routers.api.unknown=x\n", bad_docker_acl, bad_docker_report));
     assert(kgateway::find_bytes(bad_docker_report, "blocking traefik docker") >= 0);
+    var gateway_yaml: u8[>..] = [];
+    var gateway_report: u8[>..] = [];
+    let gateway_labels = "traefik.http.routers.api.rule=Host(`api.example.test`) && PathPrefix(`/v1`)\ntraefik.http.routers.api.service=api\ntraefik.http.services.api.loadbalancer.server.port=8080\n";
+    assert(kgateway::migration_traefik_docker_labels_gateway_yaml(gateway_labels, gateway_yaml, gateway_report));
+    assert(kgateway::find_bytes(gateway_yaml, "kind: HTTPRoute") >= 0);
+    assert(kgateway::find_bytes(gateway_yaml, "api.example.test") >= 0);
+    assert(kgateway::find_bytes(gateway_yaml, "name: \"api\"") >= 0);
+    assert(kgateway::find_bytes(gateway_yaml, "value: \"/v1\"") >= 0);
+    var fqdn_yaml: u8[>..] = [];
+    var fqdn_report: u8[>..] = [];
+    let fqdn_acl = "services \"backend.default.svc.cluster.local\" { load_balancer { servers = [\"http://backend.default.svc.cluster.local:8080\"] } }\nrouters \"api\" { rule = \"Host(`api.example.test`)\" service = \"backend.default.svc.cluster.local\" }\n";
+    assert(kgateway::migration_traefik_acl_to_gateway_yaml(fqdn_acl, fqdn_yaml, fqdn_report));
+    assert(kgateway::find_bytes(fqdn_yaml, "backend.default.svc.cluster.local") >= 0);
+    var dynamic_yaml: u8[>..] = [];
+    var dynamic_report: u8[>..] = [];
+    let dynamic_acl = "services \"api\" { load_balancer { servers = [\"http://api:8080\"] } }\nrouters \"api\" { rule = \"Host(`api.example.test`) && Method(`GET`)\" service = \"api\" }\n";
+    assert(!kgateway::migration_traefik_acl_to_gateway_yaml(dynamic_acl, dynamic_yaml, dynamic_report));
+    assert(kgateway::find_bytes(dynamic_report, "rule") >= 0);
+    let middleware_labels = "traefik.http.routers.api.rule=Host(`api.example.test`)\ntraefik.http.routers.api.service=api\ntraefik.http.routers.api.middlewares=strip\ntraefik.http.services.api.loadbalancer.server.port=8080\ntraefik.http.middlewares.strip.stripprefix.prefixes=/v1\n";
+    assert(!kgateway::migration_traefik_docker_labels_gateway_yaml(middleware_labels, dynamic_yaml, dynamic_report));
+    assert(kgateway::find_bytes(dynamic_report, "middleware") >= 0);
     write_stdout("traefik_migration_test: ALL PASSED\n");
 }

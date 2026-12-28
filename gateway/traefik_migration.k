@@ -354,3 +354,132 @@ fn migration_traefik_docker_labels(text: const u8[:], out: u8[>..]&, report: u8[
     report.append("mapped traefik docker labels\n");
     return true;
 }
+
+// Extract one quoted scalar from the bounded ACL representation emitted by
+// the importer above. The converter deliberately consumes only this stable
+// representation so unsupported provider features fail closed.
+fn traefik_acl_extract_quoted(line: const u8[:], marker: const u8[:], out: u8[>..]&) -> bool
+    requires line.len <= 8192 && marker.len > 0
+{
+    let marker_pos = find_bytes(line, marker);
+    if marker_pos < 0 { return false; }
+    var start = marker_pos + marker.len;
+    if start >= line.len || line[start] != '"' { return false; }
+    start++;
+    var end = start;
+    while end < line.len {
+        if line[end] == '"' && (end == start || line[end - 1] != '\\') { break; }
+        end++;
+    }
+    if end >= line.len { return false; }
+    out.clear(); out.append(line[start..end]);
+    return true;
+}
+
+fn traefik_gateway_rule_parts(
+    rule: const u8[:], host: u8[>..]&, path: u8[>..]&,
+) -> bool
+    requires rule.len <= 4096
+{
+    let trimmed = trim_ascii(rule);
+    let host_prefix = "Host(`";
+    let host_pos = find_bytes(trimmed, host_prefix);
+    if host_pos != 0 { return false; }
+    let host_start = host_prefix.len;
+    let host_end = find_byte(trimmed, '`', host_start);
+    if host_end < 0 { return false; }
+    host.clear(); host.append(trimmed[host_start..host_end]);
+    if !gateway_api_hostname_valid(host) { return false; }
+
+    let host_suffix = host_end + 2;
+    path.clear(); path.append("/");
+    if host_suffix == trimmed.len { return true; }
+    let path_prefix = " && PathPrefix(`";
+    if host_suffix + path_prefix.len >= trimmed.len || !bytes_eq(trimmed[host_suffix..host_suffix + path_prefix.len], path_prefix) {
+        return false;
+    }
+    let path_start = host_suffix + path_prefix.len;
+    let path_end = find_byte(trimmed, '`', path_start);
+    if path_end < 0 || path_end + 2 != trimmed.len || trimmed[path_end + 1] != ')' { return false; }
+    path.clear(); path.append(trimmed[path_start..path_end]);
+    return gateway_api_path_valid(path);
+}
+
+fn traefik_emit_gateway_yaml_route(
+    router_name: const u8[:], rule: const u8[:], service_name: const u8[:], service_url: const u8[:],
+    out: u8[>..]&, report: u8[>..]&,
+) -> bool
+    requires router_name.len <= 63 && rule.len <= 4096 && service_name.len <= 253 && service_url.len <= 2048
+{
+    if !kube_dns_name(router_name, true) || !migration_safe_backend_host(service_name) {
+        report.append("blocking traefik Gateway API mapping: unsafe router or service name\n"); return false;
+    }
+    var host: u8[>..] = []; var path: u8[>..] = [];
+    if !traefik_gateway_rule_parts(rule, host, path) {
+        report.append("blocking traefik Gateway API mapping: rule must be Host with optional PathPrefix\n"); return false;
+    }
+    var backend: u8[>..] = []; var port: i64 = 80;
+    if !migration_parse_backend_url(service_url, backend, port) || !bytes_eq(backend, service_name) {
+        report.append("blocking traefik Gateway API mapping: service URL does not match backend name\n"); return false;
+    }
+    out.append("apiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nmetadata:\n  name: traefik-");
+    out.append(router_name); out.append("\n  namespace: default\nspec:\n  parentRefs:\n    - name: public-gateway\n  hostnames:\n    - ");
+    write_acl_quoted_str(out, host);
+    out.append("\n  rules:\n    - matches:\n        - path:\n            type: PathPrefix\n            value: ");
+    write_acl_quoted_str(out, path);
+    out.append("\n      backendRefs:\n        - name: "); write_acl_quoted_str(out, service_name);
+    out.append("\n          port: "); format(out, port); out.append("\n---\n");
+    report.append("mapped traefik Gateway API HTTPRoute "); report.append(router_name); report.push('\n');
+    return true;
+}
+
+fn migration_traefik_acl_to_gateway_yaml(acl: const u8[:], out: u8[>..]&, report: u8[>..]&) -> bool
+    requires acl.len <= 1048576
+{
+    out.clear(); report.clear();
+    var router_name: u8[>..] = []; var router_rule: u8[>..] = [];
+    var router_service: u8[>..] = []; var service_name: u8[>..] = []; var service_url: u8[>..] = [];
+    var pos: i64 = 0;
+    while pos <= acl.len {
+        let end0 = find_byte(acl, '\n', pos); let end = if end0 < 0 { acl.len } else { end0 };
+        let line = trim_ascii(acl[pos..end]);
+        if line.len > 0 {
+            if starts_with(line, "routers ") {
+                if router_name.len > 0 || !traefik_acl_extract_quoted(line, "routers ", router_name) ||
+                    !traefik_acl_extract_quoted(line, "rule = ", router_rule) ||
+                    !traefik_acl_extract_quoted(line, "service = ", router_service) {
+                    report.append("blocking traefik Gateway API mapping: one complete router is required\n"); return false;
+                }
+                if find_bytes(line, "middlewares = ") >= 0 || find_bytes(line, "entrypoints = ") >= 0 {
+                    report.append("blocking traefik Gateway API mapping: middleware and entrypoint fields are unsupported\n"); return false;
+                }
+            } else if starts_with(line, "services ") {
+                if service_name.len > 0 || !traefik_acl_extract_quoted(line, "services ", service_name) ||
+                    !traefik_acl_extract_quoted(line, "servers = [", service_url) {
+                    report.append("blocking traefik Gateway API mapping: one complete service is required\n"); return false;
+                }
+            } else if starts_with(line, "middlewares ") || starts_with(line, "entrypoints ") {
+                report.append("blocking traefik Gateway API mapping: middleware and entrypoint blocks are unsupported\n"); return false;
+            } else {
+                report.append("blocking traefik Gateway API mapping: unknown ACL block\n"); return false;
+            }
+        }
+        if end == acl.len { break; }
+        pos = end + 1;
+    }
+    if router_name.len == 0 || router_rule.len == 0 || router_service.len == 0 || service_name.len == 0 || service_url.len == 0 ||
+        !bytes_eq(router_service, service_name) {
+        report.append("blocking traefik Gateway API mapping: router and service linkage is incomplete\n"); return false;
+    }
+    return traefik_emit_gateway_yaml_route(router_name, router_rule, service_name, service_url, out, report);
+}
+
+fn migration_traefik_docker_labels_gateway_yaml(text: const u8[:], out: u8[>..]&, report: u8[>..]&) -> bool
+    requires text.len <= 1048576
+{
+    var acl: u8[>..] = []; var acl_report: u8[>..] = [];
+    if !migration_traefik_docker_labels(text, acl, acl_report) {
+        report.clear(); report.append(acl_report); out.clear(); return false;
+    }
+    return migration_traefik_acl_to_gateway_yaml(acl, out, report);
+}
