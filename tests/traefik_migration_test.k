@@ -70,6 +70,9 @@ fn main() {
     let bad_tcp_labels = "traefik.tcp.routers.db.rule=HostSNI(`db.example.test`)\ntraefik.tcp.routers.db.service=db\ntraefik.tcp.services.db.loadbalancer.server.port=5432\n";
     assert(!kgateway::migration_traefik_tcp_labels_gateway_yaml(bad_tcp_labels, bad_tcp_yaml, bad_tcp_report));
     assert(kgateway::find_bytes(bad_tcp_report, "TLSRoute") >= 0);
+    let duplicate_tcp_labels = "traefik.tcp.routers.db.rule=HostSNI(`db.example.test`)\ntraefik.tcp.routers.db.rule=HostSNI(`other.example.test`)\ntraefik.tcp.routers.db.service=db\ntraefik.tcp.services.db.loadbalancer.server.port=5432\n";
+    assert(!kgateway::migration_traefik_tcp_labels_gateway_yaml(duplicate_tcp_labels, bad_tcp_yaml, bad_tcp_report));
+    assert(kgateway::find_bytes(bad_tcp_report, "duplicate router rule") >= 0);
     let bad_rule_labels = "traefik.tcp.routers.db.rule=Host(`db.example.test`)\ntraefik.tcp.routers.db.service=db\ntraefik.tcp.services.db.loadbalancer.server.port=5432\n";
     assert(!kgateway::migration_traefik_tcp_labels_gateway_yaml(bad_rule_labels, bad_tcp_yaml, bad_tcp_report));
     write_stdout("traefik_migration_test: ALL PASSED\n");
