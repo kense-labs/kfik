@@ -19,5 +19,17 @@ fn main() {
     var bad_report: u8[>..] = [];
     assert(!kgateway::migration_traefik_import("[http.routers.api]\nentrypointz = \"web\"\n", bad_acl, bad_report));
     assert(kgateway::find_bytes(bad_report, "blocking traefik") >= 0);
+    var docker_acl: u8[>..] = [];
+    var docker_report: u8[>..] = [];
+    let labels = "traefik.http.routers.api.rule=Host(`api.example.test`)\ntraefik.http.routers.api.service=api\ntraefik.http.routers.api.middlewares=strip\ntraefik.http.routers.api.entrypoints=web\ntraefik.http.services.api.loadbalancer.server.port=8080\ntraefik.http.middlewares.strip.stripprefix.prefixes=/v1\ntraefik.entrypoints.web.address=:80\n";
+    assert(kgateway::migration_traefik_docker_labels(labels, docker_acl, docker_report));
+    assert(kgateway::find_bytes(docker_acl, "http://api:8080") >= 0);
+    assert(kgateway::find_bytes(docker_acl, "strip_prefix") >= 0);
+    assert(kgateway::find_bytes(docker_acl, "entrypoints") >= 0);
+    assert(kgateway::find_bytes(docker_acl, ":80") >= 0);
+    var bad_docker_acl: u8[>..] = [];
+    var bad_docker_report: u8[>..] = [];
+    assert(!kgateway::migration_traefik_docker_labels("traefik.http.routers.api.unknown=x\n", bad_docker_acl, bad_docker_report));
+    assert(kgateway::find_bytes(bad_docker_report, "blocking traefik docker") >= 0);
     write_stdout("traefik_migration_test: ALL PASSED\n");
 }

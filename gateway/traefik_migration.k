@@ -79,6 +79,23 @@ fn traefik_emit_router(
     return true;
 }
 
+fn traefik_emit_docker_router(
+    name: const u8[:], rule: const u8[:], service: const u8[:], middleware: const u8[:],
+    entrypoint: const u8[:], out: u8[>..]&, report: u8[>..]&,
+) -> bool requires name.len <= 63 && rule.len <= 4096 && service.len <= 63 {
+    if !valid_identifier(name) || rule.len == 0 || !valid_identifier(service) ||
+        (entrypoint.len > 0 && !valid_identifier(entrypoint)) {
+        report.append("blocking traefik docker mapping: router requires safe name, rule, service, and entrypoint\n");
+        return false;
+    }
+    out.append("routers "); write_acl_quoted_str(out, name); out.append(" { rule = "); write_acl_quoted_str(out, rule);
+    out.append(" service = "); write_acl_quoted_str(out, service);
+    if middleware.len > 0 { out.append(" middlewares = ["); write_acl_quoted_str(out, middleware); out.append("]"); }
+    if entrypoint.len > 0 { out.append(" entrypoints = ["); write_acl_quoted_str(out, entrypoint); out.append("]"); }
+    out.append(" }\n"); report.append("mapped traefik docker router "); report.append(name); report.push('\n');
+    return true;
+}
+
 fn traefik_emit_service(
     name: const u8[:], url: const u8[:], out: u8[>..]&, report: u8[>..]&,
 ) -> bool requires name.len <= 63 && url.len <= 2048 {
@@ -224,5 +241,116 @@ fn migration_traefik_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) 
     if !traefik_flush_current(mode, current_name, rule, service, middleware, tls, priority, url, middleware_kind, middleware_value, out, report) { return false; }
     produced = out.len > 0;
     if !produced { report.append("blocking traefik mapping: no supported routers, services, or middlewares\n"); return false; }
+    return true;
+}
+
+// Import one bounded Docker-label graph. A container may define one router,
+// one service, one strip-prefix middleware and one entrypoint in this subset.
+// Ambiguous or unknown labels fail closed instead of silently dropping them.
+fn migration_traefik_docker_labels(text: const u8[:], out: u8[>..]&, report: u8[>..]&) -> bool
+    requires text.len <= 1048576
+{
+    out.clear(); report.clear();
+    var router_name: u8[>..] = [];
+    var router_rule: u8[>..] = [];
+    var router_service: u8[>..] = [];
+    var router_middleware: u8[>..] = [];
+    var router_entrypoint: u8[>..] = [];
+    var service_name: u8[>..] = [];
+    var service_port: u8[>..] = [];
+    var middleware_name: u8[>..] = [];
+    var strip_prefix: u8[>..] = [];
+    var entrypoint_name: u8[>..] = [];
+    var entrypoint_address: u8[>..] = [];
+    var pos: i64 = 0;
+    while pos <= text.len {
+        let end0 = find_byte(text, '\n', pos);
+        let end = if end0 < 0 { text.len } else { end0 };
+        let line = trim_ascii(text[pos..end]);
+        if line.len > 0 {
+            let eq = find_byte(line, '=', 0);
+            if eq <= 0 { report.append("blocking traefik docker mapping: expected key=value label\n"); return false; }
+            let key = trim_ascii(line[..eq]);
+            let value = trim_ascii(line[eq + 1..]);
+            var p0: u8[>..] = []; var p1: u8[>..] = []; var p2: u8[>..] = [];
+            var p3: u8[>..] = []; var p4: u8[>..] = []; var p5: u8[>..] = [];
+            var p6: u8[>..] = [];
+            if !traefik_section_part(key, 0, p0) || !bytes_eq(p0, "traefik") {
+                report.append("blocking traefik docker mapping: unsupported label namespace\n"); return false;
+            }
+            if traefik_section_part(key, 1, p1) && bytes_eq(p1, "http") &&
+                traefik_section_part(key, 2, p2) && traefik_section_part(key, 3, p3) &&
+                traefik_section_part(key, 4, p4) &&
+                (bytes_eq(p2, "routers") || bytes_eq(p2, "middlewares")) {
+                if bytes_eq(p2, "routers") {
+                    if !valid_identifier(p3) { report.append("blocking traefik docker mapping: unsafe router name\n"); return false; }
+                    if router_name.len > 0 && !bytes_eq(router_name, p3) { report.append("blocking traefik docker mapping: multiple routers are unsupported\n"); return false; }
+                    if router_name.len == 0 { router_name.append(p3); }
+                    if bytes_eq(p4, "rule") { router_rule.clear(); router_rule.append(value); }
+                    else if bytes_eq(p4, "service") { router_service.clear(); router_service.append(value); }
+                    else if bytes_eq(p4, "middlewares") { router_middleware.clear(); router_middleware.append(value); }
+                    else if bytes_eq(p4, "entrypoints") { router_entrypoint.clear(); router_entrypoint.append(value); }
+                    else { report.append("blocking traefik docker mapping: unsupported router label\n"); return false; }
+                } else if bytes_eq(p2, "services") && bytes_eq(p4, "port") &&
+                    traefik_section_part(key, 5, p5) && bytes_eq(p3, "loadbalancer") {
+                    // This branch is intentionally rejected because the service
+                    // name is p3 in the canonical key and loadbalancer is p4.
+                    report.append("blocking traefik docker mapping: malformed service label\n"); return false;
+                } else if bytes_eq(p2, "middlewares") && bytes_eq(p4, "stripprefix") &&
+                    traefik_section_part(key, 5, p5) && bytes_eq(p5, "prefixes") {
+                    if middleware_name.len == 0 { middleware_name.append(p3); }
+                    strip_prefix.clear(); strip_prefix.append(value);
+                } else {
+                    // Service and middleware keys are handled below with their
+                    // complete segment counts to avoid accepting near misses.
+                    report.append("blocking traefik docker mapping: unsupported http label\n"); return false;
+                }
+            } else if traefik_section_part(key, 1, p1) && bytes_eq(p1, "http") &&
+                traefik_section_part(key, 2, p2) && bytes_eq(p2, "services") &&
+                traefik_section_part(key, 3, p3) && traefik_section_part(key, 4, p4) &&
+                traefik_section_part(key, 5, p5) && traefik_section_part(key, 6, p6) &&
+                bytes_eq(p4, "loadbalancer") && bytes_eq(p5, "server") && bytes_eq(p6, "port") {
+                if !valid_identifier(p3) { report.append("blocking traefik docker mapping: unsafe service name\n"); return false; }
+                if service_name.len > 0 && !bytes_eq(service_name, p3) { report.append("blocking traefik docker mapping: multiple services are unsupported\n"); return false; }
+                if service_name.len == 0 { service_name.append(p3); }
+                service_port.clear(); service_port.append(value);
+            } else if traefik_section_part(key, 1, p1) && bytes_eq(p1, "entrypoints") &&
+                traefik_section_part(key, 2, p2) && traefik_section_part(key, 3, p3) {
+                if bytes_eq(p3, "address") { entrypoint_name.clear(); entrypoint_name.append(p2); entrypoint_address.clear(); entrypoint_address.append(value); }
+                else { report.append("blocking traefik docker mapping: unsupported entrypoint label\n"); return false; }
+            } else {
+                report.append("blocking traefik docker mapping: unsupported label\n"); return false;
+            }
+        }
+        if end == text.len { break; }
+        pos = end + 1;
+    }
+    if router_name.len == 0 || router_rule.len == 0 || router_service.len == 0 || service_name.len == 0 || service_port.len == 0 {
+        report.append("blocking traefik docker mapping: router, service, rule, and port are required\n"); return false;
+    }
+    let _, port_ok = parse_uint(service_port);
+    if !bytes_eq(router_service, service_name) || !port_ok {
+        report.append("blocking traefik docker mapping: router service or port is invalid\n"); return false;
+    }
+    if middleware_name.len > 0 {
+        out.append("middlewares "); write_acl_quoted_str(out, middleware_name); out.append(" { kind = \"strip_prefix\" prefix = ");
+        write_acl_quoted_str(out, strip_prefix); out.append(" }\n");
+    }
+    if entrypoint_name.len > 0 {
+        if entrypoint_address.len == 0 || entrypoint_address.len > 128 || entrypoint_address[0] != ':' {
+            report.append("blocking traefik docker mapping: entrypoint address is invalid\n"); return false;
+        }
+        for byte in entrypoint_address {
+            if byte == ' ' || byte == '\t' || byte == '"' || byte == '\'' || byte == '\n' || byte == '\r' {
+                report.append("blocking traefik docker mapping: entrypoint address is invalid\n"); return false;
+            }
+        }
+        out.append("entrypoints "); write_acl_quoted_str(out, entrypoint_name); out.append(" { address = ");
+        write_acl_quoted_str(out, entrypoint_address); out.append(" }\n");
+    }
+    let service_url = str("http://", service_name, ":", service_port);
+    if !traefik_emit_service(service_name, service_url, out, report) { return false; }
+    if !traefik_emit_docker_router(router_name, router_rule, router_service, middleware_name, router_entrypoint, out, report) { return false; }
+    report.append("mapped traefik docker labels\n");
     return true;
 }
