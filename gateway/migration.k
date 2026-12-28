@@ -376,3 +376,112 @@ fn migration_nginx_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) ->
     if out.len == 0 { report.append("blocking nginx mapping: no server route was produced\n"); return false; }
     return true;
 }
+
+fn migration_parse_backend_url(url: const u8[:], host: u8[>..]&, port: i64&) -> bool
+    requires url.len <= 2048
+{
+    let rest = if starts_with(url, "http://") { url[7..] } else if starts_with(url, "https://") { url[8..] } else { return false; };
+    if rest.len == 0 { return false; }
+    var host_end = rest.len;
+    let colon = find_byte(rest, ':', 0);
+    let slash = find_byte(rest, '/', 0);
+    if colon >= 0 && colon < host_end { host_end = colon; }
+    if slash >= 0 && slash < host_end { host_end = slash; }
+    let backend_host = rest[..host_end];
+    if !migration_safe_backend_host(backend_host) { return false; }
+    host.clear(); host.append(rest[..host_end]); port = 80;
+    if colon >= 0 {
+        let port_end = if slash > colon { slash } else { rest.len };
+        let parsed, ok = parse_uint(rest[colon + 1..port_end]);
+        if !ok || parsed <= 0 || parsed > 65535 { return false; }
+        port = parsed as i64;
+    }
+    return true;
+}
+
+fn migration_safe_backend_host(value: const u8[:]) -> bool
+    requires value.len <= 255
+{
+    if value.len == 0 || value.len > 253 { return false; }
+    var label_len: i64 = 0;
+    for byte in value {
+        if byte == '.' {
+            if label_len == 0 { return false; }
+            label_len = 0;
+        } else {
+            if !is_ascii_alnum(byte) && byte != '-' { return false; }
+            if label_len == 0 && byte == '-' { return false; }
+            label_len++;
+            if label_len > 63 { return false; }
+        }
+    }
+    if label_len == 0 { return false; }
+    return value[value.len - 1] != '-';
+}
+
+fn migration_emit_gateway_yaml_route(
+    host: const u8[:], path: const u8[:], upstream: const u8[:], route_index: i64,
+    out: u8[>..]&, report: u8[>..]&,
+) -> bool
+    requires host.len <= 255 && path.len <= 2048 && upstream.len <= 2048 && route_index > 0
+{
+    if !migration_safe_name(host) || path.len == 0 || path[0] != '/' { report.append("blocking nginx Gateway API mapping: invalid host or path\n"); return false; }
+    var backend: u8[>..] = [];
+    var port: i64 = 80;
+    if !migration_parse_backend_url(upstream, backend, port) { report.append("blocking nginx Gateway API mapping: proxy_pass must be a direct HTTP service URL\n"); return false; }
+    out.append("apiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nmetadata:\n  name: nginx-"); out.append(host); out.append("-"); format(out, route_index);
+    out.append("\n  namespace: default\nspec:\n  parentRefs:\n    - name: public-gateway\n  hostnames:\n    - "); write_acl_quoted_str(out, host);
+    out.append("\n  rules:\n    - matches:\n        - path:\n            type: PathPrefix\n            value: "); write_acl_quoted_str(out, path);
+    out.append("\n      backendRefs:\n        - name: "); write_acl_quoted_str(out, backend); out.append("\n          port: "); format(out, port); out.append("\n---\n");
+    report.append("mapped nginx Gateway API HTTPRoute "); report.append(host); report.append(" "); report.append(path); report.push('\n');
+    return true;
+}
+
+fn migration_nginx_import_gateway_yaml(text: const u8[:], out: u8[>..]&, report: u8[>..]&) -> bool
+    requires text.len <= 1048576
+{
+    out.clear(); report.clear();
+    var host: u8[>..] = []; var path: u8[>..] = []; var upstream: u8[>..] = [];
+    var in_server = false; var in_location = false; var outer_blocks: i64 = 0; var route_index: i64 = 0;
+    var pos: i64 = 0;
+    while pos <= text.len {
+        var end = find_byte(text, '\n', pos); if end < 0 { end = text.len; }
+        let line = trim_ascii(text[pos..end]);
+        if line.len > 0 && line[0] != '#' {
+            if starts_with(line, "http {") || starts_with(line, "events {") || starts_with(line, "stream {") { outer_blocks++; }
+            else if starts_with(line, "server {") {
+                if in_server { report.append("blocking nginx Gateway API mapping: nested server block\n"); return false; }
+                in_server = true; host.clear(); path.clear(); upstream.clear();
+            } else if starts_with(line, "location ") {
+                if !in_server || in_location { report.append("blocking nginx Gateway API mapping: invalid location nesting\n"); return false; }
+                var name: u8[>..] = []; var value: u8[>..] = [];
+                if !migration_directive(line, name, value) || !bytes_eq(name, "location") { return false; }
+                path.clear(); path.append(value); in_location = true;
+            } else if line[0] == '}' {
+                if in_location {
+                    route_index++;
+                    if !migration_emit_gateway_yaml_route(host, path, upstream, route_index, out, report) { return false; }
+                    in_location = false; path.clear(); upstream.clear();
+                } else if in_server { in_server = false; host.clear(); }
+                else if outer_blocks > 0 { outer_blocks--; }
+                else { report.append("blocking nginx Gateway API mapping: unmatched closing brace\n"); return false; }
+            } else {
+                var name: u8[>..] = []; var value: u8[>..] = [];
+                if !migration_directive(line, name, value) { report.append("blocking nginx Gateway API mapping: malformed directive\n"); return false; }
+                if bytes_eq(name, "server_name") && in_server && !in_location { host.clear(); host.append(value); }
+                else if bytes_eq(name, "proxy_pass") && in_location { upstream.clear(); upstream.append(value); }
+                else if bytes_eq(name, "listen") || bytes_eq(name, "ssl_certificate") || bytes_eq(name, "ssl_certificate_key") ||
+                    bytes_eq(name, "proxy_read_timeout") || bytes_eq(name, "proxy_connect_timeout") || bytes_eq(name, "proxy_send_timeout") ||
+                    bytes_eq(name, "include") || bytes_eq(name, "default_type") ||
+                    bytes_eq(name, "sendfile") || bytes_eq(name, "keepalive_timeout") || bytes_eq(name, "access_log") ||
+                    bytes_eq(name, "error_log") || bytes_eq(name, "worker_processes") { }
+                else { report.append("blocking nginx Gateway API mapping: unsupported directive "); report.append(name); report.push('\n'); return false; }
+            }
+        }
+        if end == text.len { break; }
+        pos = end + 1;
+    }
+    if in_server || in_location || outer_blocks != 0 { report.append("blocking nginx Gateway API mapping: unterminated block\n"); return false; }
+    if route_index == 0 { report.append("blocking nginx Gateway API mapping: no HTTPRoute was produced\n"); return false; }
+    return true;
+}
