@@ -29,7 +29,7 @@ while read -r expected file source; do
     # canonical filename for audit evidence and a lowercase lookup alias for
     # case-sensitive runners. macOS may hide this mismatch on its default FS.
     lower_file=$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')
-    if [[ "$lower_file" != "$file" ]]; then
+    if [[ ! -e "$schemas/$lower_file" ]]; then
         cp "$schemas/$file" "$schemas/$lower_file"
     fi
 done < tests/k3d/gateway_schemas.sha256
