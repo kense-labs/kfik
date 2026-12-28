@@ -49,5 +49,26 @@ fn main() {
     var bad_map_report: u8[>..] = [];
     assert(!kgateway::migration_nginx_import("http {\n map $http_host $backend {\n  default http://default:8080;\n  ~^api http://api:8080;\n }\n server { server_name api.example.test; location / { proxy_pass $backend; } }\n}\n", bad_map_acl, bad_map_report));
     assert(kgateway::find_bytes(bad_map_report, "exact") >= 0);
+    var route_yaml: u8[>..] = [];
+    var route_report: u8[>..] = [];
+    let yaml_source = "http {\n server {\n  server_name api.example.test;\n  location /v1/ {\n   proxy_pass http://backend:8080;\n  }\n }\n}\n";
+    assert(kgateway::migration_nginx_import_gateway_yaml(yaml_source, route_yaml, route_report));
+    assert(kgateway::find_bytes(route_yaml, "kind: HTTPRoute") >= 0);
+    assert(kgateway::find_bytes(route_yaml, "name: public-gateway") >= 0);
+    assert(kgateway::find_bytes(route_yaml, "name: \"backend\"") >= 0);
+    assert(kgateway::find_bytes(route_yaml, "value: \"/v1/\"") >= 0);
+    var dotted_yaml: u8[>..] = [];
+    var dotted_report: u8[>..] = [];
+    let dotted = "http {\n server {\n  server_name dotted.example;\n  location / {\n   proxy_pass http://backend.default.svc.cluster.local:8080;\n  }\n }\n}\n";
+    assert(kgateway::migration_nginx_import_gateway_yaml(dotted, dotted_yaml, dotted_report));
+    assert(kgateway::find_bytes(dotted_yaml, "name: \"backend.default.svc.cluster.local\"") >= 0);
+    var bad_yaml: u8[>..] = [];
+    var bad_yaml_report: u8[>..] = [];
+    assert(!kgateway::migration_nginx_import_gateway_yaml("http { server { server_name x.example; location / { proxy_pass $backend; } } }\n", bad_yaml, bad_yaml_report));
+    assert(kgateway::find_bytes(bad_yaml_report, "Gateway API") >= 0);
+    var stream_yaml: u8[>..] = [];
+    var stream_report: u8[>..] = [];
+    assert(!kgateway::migration_nginx_import_gateway_yaml("stream {\n server {\n  proxy_pass backend:9000;\n }\n}\n", stream_yaml, stream_report));
+    assert(kgateway::find_bytes(stream_report, "stream blocks") >= 0);
     write_stdout("migration_test: ALL PASSED\n");
 }
