@@ -328,8 +328,8 @@ fn migration_traefik_docker_labels(text: const u8[:], out: u8[>..]&, report: u8[
     if router_name.len == 0 || router_rule.len == 0 || router_service.len == 0 || service_name.len == 0 || service_port.len == 0 {
         report.append("blocking traefik docker mapping: router, service, rule, and port are required\n"); return false;
     }
-    let _, port_ok = parse_uint(service_port);
-    if !bytes_eq(router_service, service_name) || !port_ok {
+    let parsed_port, port_ok = parse_uint(service_port);
+    if !bytes_eq(router_service, service_name) || !port_ok || parsed_port <= 0 || parsed_port > 65535 {
         report.append("blocking traefik docker mapping: router service or port is invalid\n"); return false;
     }
     if middleware_name.len > 0 {
