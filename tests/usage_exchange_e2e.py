@@ -11,11 +11,11 @@ import sys
 import tempfile
 from uuid import uuid4
 
-import httpx
-from openai import AsyncOpenAI
-
 
 async def exercise(gateway, suite, directory, expected_retained, endpoint=None, inspect=None):
+    import httpx
+    from openai import AsyncOpenAI
+
     class DurableHarness(suite.GatewayHarness):
         def _bootstrap_acl(self):
             bootstrap = super()._bootstrap_acl()

@@ -22,6 +22,8 @@ class ChartUpgradeTest(unittest.TestCase):
     def check_selectors(self, objects, expected):
         deployment = objects["Deployment"]["spec"]
         labels = deployment["template"]["metadata"]["labels"]
+        security = deployment["template"]["spec"]["securityContext"]
+        self.assertEqual(security["fsGroupChangePolicy"], "OnRootMismatch")
         self.assertEqual(deployment["selector"], {"matchLabels": expected})
         self.assertEqual(objects["Service"]["spec"]["selector"], expected)
         self.assertEqual(objects["PodDisruptionBudget"]["spec"]["selector"], deployment["selector"])

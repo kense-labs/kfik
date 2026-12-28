@@ -42,7 +42,7 @@ def running(binary, config, base, environment, log_path):
                     continue
                 assert status == 200 and json.loads(body) == {"ok": True}, (status, body)
                 break
-            yield
+            yield process
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -91,13 +91,7 @@ def usage_batch(replica, lease, subject, epoch, sequence, after=None):
     return batch
 
 
-def test_exchange(writer, reader, directory):
-    environment = {**os.environ}
-    for name in ("TEST_CONTROL_OPERATOR", "TEST_CONTROL_NODE", "TEST_CONTROL_USAGE"):
-        environment[name] = secrets.token_urlsafe(32)
-    token = "Bearer " + environment["TEST_CONTROL_OPERATOR"]
-    port = free_port()
-    base = f"http://127.0.0.1:{port}"
+def write_policy(directory, port):
     config = directory / "control.json"
     replica = str(uuid4())
     (directory / "replica.acl").write_text(f'managed {{ gateway_id = "{replica}" }}\n')
@@ -126,6 +120,17 @@ def test_exchange(writer, reader, directory):
         "budgets": [{"tenant": "tenant-test", "operation": OPERATION, "requests": 4, "replicas": {replica: 4}}],
     }))
 
+    return config, replica
+
+
+def test_exchange(writer, reader, directory):
+    environment = {**os.environ}
+    for name in ("TEST_CONTROL_OPERATOR", "TEST_CONTROL_NODE", "TEST_CONTROL_USAGE"):
+        environment[name] = secrets.token_urlsafe(32)
+    token = "Bearer " + environment["TEST_CONTROL_OPERATOR"]
+    port = free_port()
+    base = f"http://127.0.0.1:{port}"
+    config, replica = write_policy(directory, port)
     keys = base + "/v1/keys"
     usage = base + "/v1/usage"
     producer = "Bearer " + environment["TEST_CONTROL_USAGE"]

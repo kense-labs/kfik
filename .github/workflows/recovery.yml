@@ -1,0 +1,99 @@
+name: Kubernetes recovery
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'ci/recovery-*']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recovery-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  drill:
+    name: Recovery (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            k3d: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
+            helm: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+            kubectl: 8b8f088da2dab964f853b38464033b1be15ede2839eca751482357c45abdd05a
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            k3d: 03cde5cf23e6e8e67de5a039ecf26e5b85aca82fba3e5d13dadf904cd218a250
+            helm: 4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637
+            kubectl: 0ecf44450ee6063bf19dd166a103ee6df4a9034455c2abce626e6eea657d73fb
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      CLUSTER: kfik-${{ github.run_id }}${{ github.run_attempt }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        with:
+          cosign-release: v3.1.7
+      - name: Verify tools and release metadata
+        run: |
+          set -euo pipefail
+          python3 -B scripts/check-enterprise-ga-status.py
+          python3 -B tests/k3d/test_restore.py
+          shellcheck scripts/drill-pvc.sh scripts/drill-failures.sh scripts/drill-kubernetes.sh
+          mkdir -p "$RUNNER_TEMP/tools"
+          cd "$RUNNER_TEMP/tools"
+          curl -fsSL --retry 3 "https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-$ARCH" -o k3d
+          curl -fsSL --retry 3 "https://get.helm.sh/helm-v4.3.3-linux-$ARCH.tar.gz" -o helm.tgz
+          curl -fsSL --retry 3 "https://dl.k8s.io/release/v1.36.4/bin/linux/$ARCH/kubectl" -o kubectl
+          echo "${{ matrix.k3d }}  k3d" | sha256sum -c -
+          echo "${{ matrix.helm }}  helm.tgz" | sha256sum -c -
+          echo "${{ matrix.kubectl }}  kubectl" | sha256sum -c -
+          tar xzf helm.tgz --strip-components=1 "linux-$ARCH/helm"
+          chmod +x helm k3d kubectl
+          echo "$PWD" >> "$GITHUB_PATH"
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+      - name: Start disposable two-node cluster
+        id: cluster
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          git rev-parse HEAD 'v1.5.0^{commit}' > evidence/commits.txt
+          k3d cluster create "$CLUSTER" --agents 1 --no-lb --wait \
+            --image rancher/k3s:v1.36.4-k3s1 --k3s-arg '--disable=traefik@server:0' \
+            --kubeconfig-update-default=false --kubeconfig-switch-context=false
+          k3d kubeconfig get "$CLUSTER" > "$KUBECONFIG"
+          kubectl wait node --all --for=condition=Ready --timeout=120s
+          kubectl get nodes -o wide | tee evidence/nodes.txt
+      - name: Cross-version WAL, audit, snapshots, usage and PVC restore
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/drill-pvc.sh evidence/pvc
+      - name: Signed Helm rollout and rollback
+        if: ${{ !cancelled() && steps.cluster.outcome == 'success' }}
+        run: scripts/drill-kubernetes.sh evidence/helm
+      - name: SIGKILL, connection drain and node failure
+        if: ${{ !cancelled() && steps.cluster.outcome == 'success' }}
+        run: scripts/drill-failures.sh evidence/failures
+      - name: Remove disposable cluster
+        if: always()
+        run: |
+          if command -v k3d >/dev/null; then
+            docker unpause "k3d-$CLUSTER-agent-0" 2>/dev/null || true
+            k3d cluster delete "$CLUSTER"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recovery-${{ matrix.arch }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
