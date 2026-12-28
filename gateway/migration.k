@@ -106,6 +106,57 @@ fn migration_parse_rewrite(
     return true;
 }
 
+fn migration_parse_map_header(line: const u8[:], source: u8[>..]&, target: u8[>..]&) -> bool
+    requires line.len <= 4096
+{
+    var name: u8[>..] = [];
+    var first: u8[>..] = [];
+    var second: u8[>..] = [];
+    let p1, ok1 = migration_next_token(line, 0, name);
+    let p2, ok2 = migration_next_token(line, p1, first);
+    let _, ok3 = migration_next_token(line, p2, second);
+    if !ok1 || !ok2 || !ok3 || !bytes_eq(name, "map") || !bytes_eq(first, "$http_host") ||
+        second.len < 2 || second[0] != '$' || !valid_identifier(second[1..]) || find_byte(line, '{', 0) < 0 {
+        return false;
+    }
+    source.clear(); source.append(first); target.clear(); target.append(second);
+    return true;
+}
+
+fn migration_safe_map_value(value: const u8[:]) -> bool
+    requires value.len <= 2048
+{
+    return (starts_with(value, "http://") || starts_with(value, "https://")) &&
+        migration_safe_upstream(value);
+}
+
+fn migration_map_add_entry(key: const u8[:], value: const u8[:], entries: u8[>..]&) -> bool
+    requires key.len <= 255 && value.len <= 2048
+{
+    if key.len == 0 || find_byte(key, '=', 0) >= 0 || find_byte(key, '\n', 0) >= 0 ||
+        !migration_safe_map_value(value) { return false; }
+    if entries.len > 0 { entries.push('\n'); }
+    entries.append(key); entries.push('='); entries.append(value);
+    return true;
+}
+
+fn migration_map_lookup(host: const u8[:], entries: const u8[:], default_value: const u8[:], out: u8[>..]&) -> bool
+    requires host.len <= 255
+{
+    var pos: i64 = 0;
+    while pos <= entries.len {
+        var end = find_byte(entries, '\n', pos);
+        if end < 0 { end = entries.len; }
+        let row = entries[pos..end];
+        let split = find_byte(row, '=', 0);
+        if split > 0 && bytes_eq(row[..split], host) { out.clear(); out.append(row[split + 1..]); return true; }
+        if end == entries.len { break; }
+        pos = end + 1;
+    }
+    if default_value.len > 0 { out.clear(); out.append(default_value); return true; }
+    return false;
+}
+
 fn migration_append_upstream_server(value: const u8[:], servers: u8[>..]&, report: u8[>..]&) -> bool
     requires true
 {
@@ -214,6 +265,10 @@ fn migration_nginx_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) ->
     var tls_enabled = false;
     var rewrite_strip: u8[>..] = [];
     var rewrite_add: u8[>..] = [];
+    var map_source: u8[>..] = [];
+    var map_target: u8[>..] = [];
+    var map_entries: u8[>..] = [];
+    var map_default: u8[>..] = [];
     var in_server = false;
     var in_location = false;
     var in_upstream = false;
@@ -236,6 +291,14 @@ fn migration_nginx_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) ->
                     report.append("blocking nginx mapping: invalid or duplicate upstream block\n"); return false;
                 }
                 upstream_name.append(block_value); upstream_servers.clear(); in_upstream = true;
+            } else if starts_with(line, "map ") {
+                if in_server || in_location || in_upstream || map_target.len > 0 {
+                    report.append("blocking nginx mapping: nested or duplicate map block\n"); return false;
+                }
+                if !migration_parse_map_header(line, map_source, map_target) {
+                    report.append("blocking nginx mapping: map only supports $http_host and a safe target variable\n"); return false;
+                }
+                map_entries.clear(); map_default.clear(); in_upstream = true;
             } else if starts_with(line, "server {") {
                 if in_server || in_upstream { report.append("blocking nginx mapping: nested server block\n"); return false; }
                 in_server = true; host.clear(); path.clear(); upstream.clear(); timeout.clear(); listen_port.clear();
@@ -247,12 +310,22 @@ fn migration_nginx_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) ->
                 if !migration_directive(line, name, value) || !bytes_eq(name, "location") { return false; }
                 path.clear(); path.append(value); in_location = true;
             } else if line[0] == '}' {
-                if in_upstream {
+                if in_upstream && map_target.len > 0 {
+                    if map_default.len == 0 || map_entries.len == 0 {
+                        report.append("blocking nginx mapping: map requires a default and exact entries\n"); return false;
+                    }
+                    in_upstream = false;
+                } else if in_upstream {
                     if upstream_servers.len == 0 {
                         report.append("blocking nginx mapping: upstream has no server entries\n"); return false;
                     }
                     in_upstream = false;
                 } else if in_location {
+                    if starts_with(upstream, "$") {
+                        if !bytes_eq(upstream, map_target) || !migration_map_lookup(host, map_entries, map_default, upstream) {
+                            report.append("blocking nginx mapping: proxy_pass map variable has no safe exact match\n"); return false;
+                        }
+                    }
                     if rewrite_strip.len > 0 {
                         let service = str("nginx-", host); let strip_name = str(service, "-strip"); let add_name = str(service, "-add");
                         out.append("middlewares "); write_acl_quoted_str(out, strip_name); out.append(" { kind = \"strip_prefix\" prefix = "); write_acl_quoted_str(out, rewrite_strip); out.append(" }\n");
@@ -266,7 +339,15 @@ fn migration_nginx_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) ->
             } else {
                 var name: u8[>..] = []; var value: u8[>..] = [];
                 if !migration_directive(line, name, value) { report.append("blocking nginx mapping: malformed directive\n"); return false; }
-                if in_upstream && bytes_eq(name, "server") {
+                if in_upstream && map_target.len > 0 {
+                    if bytes_eq(name, "default") {
+                        if !migration_safe_map_value(value) || map_default.len > 0 { report.append("blocking nginx mapping: invalid map default\n"); return false; }
+                        map_default.append(value);
+                    } else if starts_with(name, "~") || !migration_map_add_entry(name, value, map_entries) {
+                        report.append("blocking nginx mapping: map accepts exact host entries only\n"); return false;
+                    }
+                }
+                else if in_upstream && bytes_eq(name, "server") {
                     if !migration_append_upstream_server(value, upstream_servers, report) { return false; }
                 }
                 else if bytes_eq(name, "server_name") && in_server && !in_location { host.clear(); host.append(value); }

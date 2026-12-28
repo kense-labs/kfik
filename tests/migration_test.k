@@ -40,5 +40,14 @@ fn main() {
     var bad_rewrite_report: u8[>..] = [];
     assert(!kgateway::migration_nginx_import("http {\n server {\n server_name rewrite.example;\n location / {\n rewrite ^/a/(.*)$ /b/$1 permanent;\n proxy_pass http://backend:8080;\n }\n }\n}\n", bad_rewrite_acl, bad_rewrite_report));
     assert(kgateway::find_bytes(bad_rewrite_report, "rewrite") >= 0);
+    var map_acl: u8[>..] = [];
+    var map_report: u8[>..] = [];
+    let mapped = "http {\n map $http_host $backend {\n  default http://default:8080;\n  api.example.test http://api:8080;\n }\n server {\n  server_name api.example.test;\n  location / {\n   proxy_pass $backend;\n  }\n }\n}\n";
+    assert(kgateway::migration_nginx_import(mapped, map_acl, map_report));
+    assert(kgateway::find_bytes(map_acl, "http://api:8080") >= 0);
+    var bad_map_acl: u8[>..] = [];
+    var bad_map_report: u8[>..] = [];
+    assert(!kgateway::migration_nginx_import("http {\n map $http_host $backend {\n  default http://default:8080;\n  ~^api http://api:8080;\n }\n server { server_name api.example.test; location / { proxy_pass $backend; } }\n}\n", bad_map_acl, bad_map_report));
+    assert(kgateway::find_bytes(bad_map_report, "exact") >= 0);
     write_stdout("migration_test: ALL PASSED\n");
 }
