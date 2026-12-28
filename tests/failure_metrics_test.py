@@ -19,6 +19,10 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(metrics["baseline"]["detecting"]["loss_pct"], 10)
         self.assertEqual(metrics["baseline"]["recovery_seconds"], 3.2)
         self.assertEqual(metrics["preferred"]["recovery_seconds"], 0)
+        self.assertEqual(metrics["optimization"]["loss_rate_before_pct"], 10)
+        self.assertEqual(metrics["optimization"]["loss_rate_after_pct"], 0)
+        self.assertEqual(metrics["optimization"]["loss_rate_reduction_pct"], 10)
+        self.assertEqual(metrics["optimization"]["recovery_time_reduction_seconds"], 3.2)
         gate(metrics)
 
     def test_no_hidden_failures(self):

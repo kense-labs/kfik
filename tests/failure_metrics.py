@@ -41,6 +41,18 @@ def compare(rows, events):
         last = max((i for i, r in enumerate(outage) if r["result"] != "ok"), default=-1)
         verify(len(outage) - last - 1 >= 10, "insufficient stable recovery samples")
         stats["recovery_seconds"] = 0 if last < 0 else round(max(0, outage[last + 1]["sent"] - fault), 3)
+    baseline = result["baseline"]
+    preferred = result["preferred"]
+    result["optimization"] = {
+        "loss_rate_before_pct": baseline["detecting"]["loss_pct"],
+        "loss_rate_after_pct": preferred["detecting"]["loss_pct"],
+        "loss_rate_reduction_pct": round(
+            baseline["detecting"]["loss_pct"] - preferred["detecting"]["loss_pct"], 2),
+        "recovery_time_before_seconds": baseline["recovery_seconds"],
+        "recovery_time_after_seconds": preferred["recovery_seconds"],
+        "recovery_time_reduction_seconds": round(
+            baseline["recovery_seconds"] - preferred["recovery_seconds"], 3),
+    }
     return result
 
 
@@ -51,6 +63,11 @@ def gate(metrics):
     baseline = metrics["baseline"]["detecting"]
     verify(0 < baseline["failed"] < baseline["requests"], "fault did not exercise both endpoints")
     verify(metrics["preferred"]["detecting"]["failed"] == 0, "local route lost requests")
+    optimization = metrics["optimization"]
+    verify(optimization["loss_rate_after_pct"] <= optimization["loss_rate_before_pct"],
+           "optimized route increased request loss")
+    verify(optimization["recovery_time_after_seconds"] <= optimization["recovery_time_before_seconds"],
+           "optimized route increased recovery time")
 
 
 if __name__ == "__main__":

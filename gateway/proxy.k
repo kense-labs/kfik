@@ -4426,6 +4426,32 @@ struct BgHealthUpdate {
     healthy: bool,
 }
 
+let HEALTH_PROBE_MIN_TIMEOUT_MS: i64 = 100;
+let HEALTH_PROBE_MAX_TIMEOUT_MS: i64 = 2500;
+
+// Bound a health probe to a fraction of the service interval. A frozen node
+// must not hold the single background probe worker for the full request timeout.
+fn health_probe_timeout_ms(svc: const ServiceCfg&) -> i64
+    requires svc.connect_timeout_ms >= 0 && svc.health_interval_ms >= 0
+    ensures exact: result >= HEALTH_PROBE_MIN_TIMEOUT_MS && result <= HEALTH_PROBE_MAX_TIMEOUT_MS
+{
+    let connect_budget = if svc.connect_timeout_ms < HEALTH_PROBE_MIN_TIMEOUT_MS {
+        HEALTH_PROBE_MIN_TIMEOUT_MS
+    } else if svc.connect_timeout_ms > HEALTH_PROBE_MAX_TIMEOUT_MS {
+        HEALTH_PROBE_MAX_TIMEOUT_MS
+    } else { svc.connect_timeout_ms };
+    let interval_raw = svc.health_interval_ms / 2;
+    let interval_budget = if interval_raw < HEALTH_PROBE_MIN_TIMEOUT_MS {
+        HEALTH_PROBE_MIN_TIMEOUT_MS
+    } else if interval_raw > HEALTH_PROBE_MAX_TIMEOUT_MS {
+        HEALTH_PROBE_MAX_TIMEOUT_MS
+    } else { interval_raw };
+    let selected = if connect_budget < interval_budget { connect_budget } else { interval_budget };
+    if selected < HEALTH_PROBE_MIN_TIMEOUT_MS { return HEALTH_PROBE_MIN_TIMEOUT_MS; }
+    if selected > HEALTH_PROBE_MAX_TIMEOUT_MS { return HEALTH_PROBE_MAX_TIMEOUT_MS; }
+    return selected;
+}
+
 thread_fn bg_health_usage_worker(args: BgSyncArgs) {
     defer tls_thread_stop();
     var cfg = GatewayConfig { .. };
@@ -4481,12 +4507,15 @@ thread_fn bg_health_usage_worker(args: BgSyncArgs) {
             let iv = max(200, cfg.services[si].health_interval_ms);
             if elapsed_ms - last_probe_ms[si] < iv { continue; }
             last_probe_ms[si] = elapsed_ms;
+            let probe_timeout_ms = health_probe_timeout_ms(cfg.services[si]);
             for bi in cfg.services[si].server_count {
                 if stop_requested() { break; }
                 let srv_url = cfg_str(cfg, cfg.services[si].servers[bi].url);
                 let probe_url = str(srv_url, hp);
                 var resp = HttpMessage { .. };
-                let ok = http_client_request("GET", probe_url, "", "", cfg_str(cfg, cfg.services[si].tls_ca_file), cfg_str(cfg, cfg.services[si].tls_client_cert_file), cfg_str(cfg, cfg.services[si].tls_client_key_file), resp);
+                let ok = http_client_request_timeout("GET", probe_url, "", "",
+                    cfg_str(cfg, cfg.services[si].tls_ca_file), cfg_str(cfg, cfg.services[si].tls_client_cert_file),
+                    cfg_str(cfg, cfg.services[si].tls_client_key_file), probe_timeout_ms, resp, "", -1, false, true);
                 let _ = qput(BgHealthUpdate {
                     svc_idx: si,
                     backend_idx: bi,
