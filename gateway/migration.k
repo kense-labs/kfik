@@ -487,3 +487,145 @@ fn migration_nginx_import_gateway_yaml(text: const u8[:], out: u8[>..]&, report:
     if route_index == 0 { report.append("blocking nginx Gateway API mapping: no HTTPRoute was produced\n"); return false; }
     return true;
 }
+
+fn migration_parse_stream_listen(value: const u8[:], port: i64&, tls_termination: bool&) -> bool
+    requires value.len <= 4096
+{
+    var endpoint: u8[>..] = [];
+    let _, ok = migration_next_token(value, 0, endpoint);
+    if !ok || endpoint.len == 0 || find_byte(endpoint, '/', 0) >= 0 || find_byte(endpoint, '[', 0) >= 0 ||
+        find_byte(endpoint, ']', 0) >= 0 {
+        return false;
+    }
+    let colon = find_byte(endpoint, ':', 0);
+    var port_text: u8[>..] = [];
+    if colon >= 0 {
+        if colon == 0 || colon + 1 >= endpoint.len { return false; }
+        port_text.append(endpoint[colon + 1..]);
+    } else {
+        port_text.append(endpoint);
+    }
+    let parsed, parsed_ok = parse_uint(port_text);
+    if !parsed_ok || parsed <= 0 || parsed > 65535 { return false; }
+    port = parsed as i64;
+    tls_termination = migration_contains_word(value, "ssl");
+    return true;
+}
+
+fn migration_parse_stream_backend(url: const u8[:], host: u8[>..]&, port: i64&) -> bool
+    requires url.len <= 2048
+{
+    let value = trim_ascii(url);
+    if value.len == 0 || find_byte(value, '$', 0) >= 0 { return false; }
+    var rest = value;
+    var has_http_scheme = false;
+    if starts_with(value, "tcp://") { rest = value[6..]; }
+    else if starts_with(value, "http://") { rest = value[7..]; has_http_scheme = true; }
+    else if starts_with(value, "https://") || starts_with(value, "unix:") { return false; }
+    if rest.len == 0 || find_byte(rest, '/', 0) >= 0 || find_byte(rest, '?', 0) >= 0 || find_byte(rest, '#', 0) >= 0 {
+        return false;
+    }
+    let colon = find_byte(rest, ':', 0);
+    var host_end = if colon >= 0 { colon } else { rest.len };
+    if host_end <= 0 { return false; }
+    var host_value: u8[>..] = [];
+    host_value.append(rest[..host_end]);
+    if !migration_safe_backend_host(host_value) { return false; }
+    host.clear(); host.append(host_value);
+    if colon < 0 {
+        if !has_http_scheme { return false; }
+        port = 80;
+        return true;
+    }
+    if colon + 1 >= rest.len { return false; }
+    let parsed, parsed_ok = parse_uint(rest[colon + 1..]);
+    if !parsed_ok || parsed <= 0 || parsed > 65535 { return false; }
+    port = parsed as i64;
+    return true;
+}
+
+fn migration_emit_stream_gateway_yaml_route(
+    route_index: i64, listen_port: i64, backend: const u8[:], backend_port: i64,
+    tls_passthrough: bool, server_host: const u8[:], out: u8[>..]&, report: u8[>..]&,
+) -> bool
+    requires route_index > 0 && route_index <= 256 && listen_port > 0 && listen_port <= 65535 &&
+        backend.len <= 253 && backend_port > 0 && backend_port <= 65535 && server_host.len <= 253
+{
+    if !migration_safe_backend_host(backend) || (server_host.len > 0 && !gateway_api_hostname_valid(server_host)) {
+        report.append("blocking nginx stream Gateway API mapping: invalid backend or server_name\n"); return false;
+    }
+    if !tls_passthrough && server_host.len > 0 {
+        report.append("blocking nginx stream Gateway API mapping: server_name requires ssl_preread TLSRoute\n"); return false;
+    }
+    let kind = if tls_passthrough { "TLSRoute" } else { "TCPRoute" };
+    out.append("apiVersion: gateway.networking.k8s.io/v1alpha2\nkind: "); out.append(kind);
+    out.append("\nmetadata:\n  name: nginx-stream-"); format(out, route_index);
+    out.append("\n  namespace: default\n  annotations:\n    kfik.kense.io/source-listen-port: "); format(out, listen_port);
+    out.append("\nspec:\n  parentRefs:\n    - name: public-gateway\n      sectionName: "); out.append(if tls_passthrough { "tls" } else { "tcp" });
+    if tls_passthrough && server_host.len > 0 {
+        out.append("\n  hostnames:\n    - "); write_acl_quoted_str(out, server_host);
+    }
+    out.append("\n  rules:\n    - backendRefs:\n        - name: "); write_acl_quoted_str(out, backend);
+    out.append("\n          port: "); format(out, backend_port); out.append("\n---\n");
+    report.append("mapped nginx stream Gateway API "); report.append(kind); report.append(" listen="); format(report, listen_port); report.push('\n');
+    return true;
+}
+
+fn migration_nginx_import_stream_gateway_yaml(text: const u8[:], out: u8[>..]&, report: u8[>..]&) -> bool
+    requires text.len <= 1048576
+{
+    out.clear(); report.clear();
+    var in_stream = false; var stream_closed = false; var in_server = false;
+    var listen_port: i64 = 0; var listen_tls_termination = false; var tls_passthrough = false;
+    var server_host: u8[>..] = []; var upstream: u8[>..] = [];
+    var route_index: i64 = 0; var pos: i64 = 0;
+    while pos <= text.len {
+        var end = find_byte(text, '\n', pos); if end < 0 { end = text.len; }
+        let line = trim_ascii(text[pos..end]);
+        if line.len > 0 && line[0] != '#' {
+            if starts_with(line, "stream {") {
+                if in_stream || stream_closed { report.append("blocking nginx stream Gateway API mapping: one stream block is required\n"); return false; }
+                in_stream = true;
+            } else if starts_with(line, "server {") {
+                if !in_stream || in_server { report.append("blocking nginx stream Gateway API mapping: server must be inside stream\n"); return false; }
+                in_server = true; listen_port = 0; listen_tls_termination = false; tls_passthrough = false;
+                server_host.clear(); upstream.clear();
+            } else if line[0] == '}' {
+                if in_server {
+                    if listen_port == 0 || upstream.len == 0 { report.append("blocking nginx stream Gateway API mapping: server requires listen and proxy_pass\n"); return false; }
+                    if listen_tls_termination { report.append("blocking nginx stream Gateway API mapping: TLS termination needs explicit Gateway certificate configuration\n"); return false; }
+                    var backend: u8[>..] = []; var backend_port: i64 = 0;
+                    if !migration_parse_stream_backend(upstream, backend, backend_port) { report.append("blocking nginx stream Gateway API mapping: proxy_pass must be a direct tcp/http backend\n"); return false; }
+                    route_index++; if !migration_emit_stream_gateway_yaml_route(route_index, listen_port, backend, backend_port, tls_passthrough, server_host, out, report) { return false; }
+                    in_server = false;
+                } else if in_stream {
+                    in_stream = false; stream_closed = true;
+                } else { report.append("blocking nginx stream Gateway API mapping: unmatched closing brace\n"); return false; }
+            } else if !in_server {
+                report.append("blocking nginx stream Gateway API mapping: unsupported directive outside stream server\n"); return false;
+            } else {
+                var name: u8[>..] = []; var value: u8[>..] = [];
+                if !migration_directive(line, name, value) { report.append("blocking nginx stream Gateway API mapping: malformed directive\n"); return false; }
+                if bytes_eq(name, "listen") {
+                    if listen_port != 0 || !migration_parse_stream_listen(value, listen_port, listen_tls_termination) { report.append("blocking nginx stream Gateway API mapping: invalid listen\n"); return false; }
+                    listen_tls_termination = listen_tls_termination || migration_contains_word(line, "ssl");
+                } else if bytes_eq(name, "proxy_pass") {
+                    if upstream.len > 0 { report.append("blocking nginx stream Gateway API mapping: duplicate proxy_pass\n"); return false; }
+                    upstream.append(value);
+                } else if bytes_eq(name, "server_name") {
+                    if server_host.len > 0 { report.append("blocking nginx stream Gateway API mapping: duplicate server_name\n"); return false; }
+                    server_host.append(value);
+                } else if bytes_eq(name, "ssl_preread") {
+                    if !bytes_eq(value, "on") { report.append("blocking nginx stream Gateway API mapping: ssl_preread must be on\n"); return false; }
+                    tls_passthrough = true;
+                } else {
+                    report.append("blocking nginx stream Gateway API mapping: unsupported directive "); report.append(name); report.push('\n'); return false;
+                }
+            }
+        }
+        if end == text.len { break; }
+        pos = end + 1;
+    }
+    if in_stream || in_server || !stream_closed || route_index == 0 { report.append("blocking nginx stream Gateway API mapping: no complete stream route was produced\n"); return false; }
+    return true;
+}

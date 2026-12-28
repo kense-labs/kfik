@@ -70,5 +70,25 @@ fn main() {
     var stream_report: u8[>..] = [];
     assert(!kgateway::migration_nginx_import_gateway_yaml("stream {\n server {\n  proxy_pass backend:9000;\n }\n}\n", stream_yaml, stream_report));
     assert(kgateway::find_bytes(stream_report, "stream blocks") >= 0);
+    var stream_tcp_yaml: u8[>..] = [];
+    var stream_tcp_report: u8[>..] = [];
+    let stream_tcp = "stream {\n server {\n  listen 9000;\n  proxy_pass tcp://backend:9001;\n }\n}\n";
+    assert(kgateway::migration_nginx_import_stream_gateway_yaml(stream_tcp, stream_tcp_yaml, stream_tcp_report));
+    assert(kgateway::find_bytes(stream_tcp_yaml, "kind: TCPRoute") >= 0);
+    assert(kgateway::find_bytes(stream_tcp_yaml, "source-listen-port: 9000") >= 0);
+    assert(kgateway::find_bytes(stream_tcp_yaml, "name: \"backend\"") >= 0);
+    assert(kgateway::find_bytes(stream_tcp_yaml, "port: 9001") >= 0);
+    var stream_tls_yaml: u8[>..] = [];
+    var stream_tls_report: u8[>..] = [];
+    let stream_tls = "stream {\n server {\n  listen 443;\n  server_name tls.example.test;\n  ssl_preread on;\n  proxy_pass tcp://tls-backend:9443;\n }\n}\n";
+    assert(kgateway::migration_nginx_import_stream_gateway_yaml(stream_tls, stream_tls_yaml, stream_tls_report));
+    assert(kgateway::find_bytes(stream_tls_yaml, "kind: TLSRoute") >= 0);
+    assert(kgateway::find_bytes(stream_tls_yaml, "tls.example.test") >= 0);
+    var stream_bad_yaml: u8[>..] = [];
+    var stream_bad_report: u8[>..] = [];
+    assert(!kgateway::migration_nginx_import_stream_gateway_yaml("stream {\n server {\n  listen 443 ssl;\n  proxy_pass tcp://backend:443;\n }\n}\n", stream_bad_yaml, stream_bad_report));
+    assert(kgateway::find_bytes(stream_bad_report, "TLS termination") >= 0);
+    assert(!kgateway::migration_nginx_import_stream_gateway_yaml("stream {\n server {\n  listen 9000;\n  proxy_pass $backend;\n }\n}\n", stream_bad_yaml, stream_bad_report));
+    assert(kgateway::find_bytes(stream_bad_report, "direct tcp/http") >= 0);
     write_stdout("migration_test: ALL PASSED\n");
 }
