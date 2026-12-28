@@ -49,7 +49,7 @@ fn edge_drive_tcp(relay: Http1Relay&, client: Transport, cfg: GatewayConfig&, ba
     relay.state.active = true;
     relay.state.client_events = HTTP1_WATCH_DISCONNECT;
     relay.state.origin_events = 0;
-    if closing || stop_requested() || relay.state.dial.cancelled {
+    if closing || (stop_requested() && tcp.phase != EDGE_TCP_FORWARD) || relay.state.dial.cancelled {
         return if edge_wait_origin_dial(relay, true) { relay.state.client_events } else { 0 };
     }
     if tcp.phase == 0 {

@@ -99,6 +99,12 @@ test: build check-pod
 	./build/providers_test
 	./build/inference_sched_test
 
+.PHONY: protocol-drain
+protocol-drain: E2E_BIN ?= build/kfik
+protocol-drain:
+	python3 -B tests/protocol_drain.py $(E2E_BIN)
+	python3 -B tests/http3_drain.py $(E2E_BIN)
+
 e2e: E2E_BIN := build/kfik
 e2e: export KFIK_BINARY := $(CURDIR)/build/kfik
 e2e: build
@@ -141,6 +147,7 @@ e2e e2e-native:
 	python3 tests/http1_security_limits_e2e.py $(E2E_BIN)
 	python3 tests/http3_quic_e2e.py $(E2E_BIN)
 	python3 tests/http3_managed_e2e.py $(E2E_BIN)
+	$(MAKE) protocol-drain E2E_BIN=$(E2E_BIN)
 	bash tests/e2e_parity.sh
 
 site:

@@ -41,6 +41,7 @@ let H2_ERR_PROTOCOL_ERROR: u32 = 0x1;
 let H2_ERR_INTERNAL_ERROR: u32 = 0x2;
 let H2_ERR_FLOW_CONTROL_ERROR: u32 = 0x3;
 let H2_ERR_STREAM_CLOSED: u32 = 0x5;
+let H2_ERR_REFUSED_STREAM: u32 = 0x7;
 let H2_ERR_FRAME_SIZE_ERROR: u32 = 0x6;
 let H2_ERR_COMPRESSION_ERROR: u32 = 0x9;
 let H2_ERR_ENHANCE_YOUR_CALM: u32 = 0xb;
@@ -479,6 +480,7 @@ root struct H2Connection {
     header_cont_count: i64 = 0,
     rst_stream_count: i64 = 0,
     last_stream: u64 = 0,
+    drain_notified: bool = false,
     response_stream: u64 = 0,
     response_window: i64 = 0,
     response_cancelled: bool = false,
@@ -535,6 +537,7 @@ struct H2SessionState {
     preface_pending: bool,
     settings_pending: bool,
     last_stream: u64,
+    drain_notified: bool,
     conn_send_window: i64,
     peer_init_stream_window: i64,
     peer_max_frame_size: i64,
@@ -613,6 +616,7 @@ struct EdgeLocalH2 {
     preface_pending: bool = true,
     settings_pending: bool = true,
     last_stream: u64 = 0,
+    drain_notified: bool = false,
     conn_send_window: i64 = 65535,
     peer_init_stream_window: i64 = 65535,
     peer_max_frame_size: i64 = 16384,
@@ -730,6 +734,14 @@ fn h2_local_close_idle(pools: EdgeLocalH2Pools&, local: EdgeLocalH2&) {
     local = EdgeLocalH2 { .. };
 }
 
+fn h2_has_admitted_work(conn: H2Connection&) -> bool {
+    if conn.relay_count > 0 || conn.admission_count > 0 || conn.header_stream != 0 { return true; }
+    for slot in conn.state.slots {
+        if slot.active { return true; }
+    }
+    return false;
+}
+
 fn h2_local_save(conn: H2Connection&, dg: H2DirectGrpc&, settings_pending: bool,
     pools: EdgeLocalH2Pools&, local: EdgeLocalH2&, park: H2Park&,
 ) {
@@ -738,6 +750,7 @@ fn h2_local_save(conn: H2Connection&, dg: H2DirectGrpc&, settings_pending: bool,
     local.preface_pending = conn.preface_pending;
     local.settings_pending = settings_pending;
     local.last_stream = conn.last_stream;
+    local.drain_notified = conn.drain_notified;
     local.conn_send_window = conn.state.conn_send_window;
     local.peer_init_stream_window = conn.state.peer_init_stream_window;
     local.peer_max_frame_size = conn.state.peer_max_frame_size;
@@ -769,7 +782,7 @@ fn h2_local_save(conn: H2Connection&, dg: H2DirectGrpc&, settings_pending: bool,
             local.hpack_values = h2_pool_save_spans(pools.spans, h_vals);
         }
     }
-    let active = conn.relay_count > 0;
+    let active = h2_has_admitted_work(conn);
     local.buffered_bytes = conn.state.buffered_bytes;
     local.relay_retry_bytes = conn.state.relay_retry_bytes;
     local.relay_count = conn.relay_count;
@@ -899,6 +912,7 @@ fn h2_local_restore(conn: H2Connection&, dg: H2DirectGrpc&, settings_pending: bo
     conn.preface_pending = local.preface_pending;
     settings_pending = local.settings_pending;
     conn.last_stream = local.last_stream;
+    conn.drain_notified = local.drain_notified;
     conn.state.conn_send_window = local.conn_send_window;
     conn.state.peer_init_stream_window = local.peer_init_stream_window;
     conn.state.peer_max_frame_size = local.peer_max_frame_size;
@@ -921,7 +935,7 @@ fn h2_local_restore(conn: H2Connection&, dg: H2DirectGrpc&, settings_pending: bo
     conn.relay_count = local.relay_count;
     conn.admission_count = local.admission_count;
     conn.admission_probes = local.admission_probes;
-    if local.relay_count > 0 {
+    if local.relay_count > 0 || local.slots.len > 0 {
         if local.request_bytes.len > 0 {
             conn.state.request_bytes.items.append(span_slice(pools.bytes.items, local.request_bytes));
         }
@@ -1008,7 +1022,7 @@ fn h2_save_session(conn: H2Connection&, settings_pending: bool, cfg: GatewayConf
         hpack_names.push(arena_push(hpack_arena, span_slice(decoder.arena, decoder.n_spans[i])));
         hpack_values.push(arena_push(hpack_arena, span_slice(decoder.arena, decoder.v_spans[i])));
     }
-    let active = conn.relay_count > 0;
+    let active = h2_has_admitted_work(conn);
     var saved_box: H2ParkedBox[>..] = [];
     var saved_balancer: ServiceBalancerState[>..] = [];
     var relays: H2RelayStream[>..] = [];
@@ -1039,6 +1053,7 @@ fn h2_save_session(conn: H2Connection&, settings_pending: bool, cfg: GatewayConf
         preface_pending: conn.preface_pending,
         settings_pending: settings_pending,
         last_stream: conn.last_stream,
+        drain_notified: conn.drain_notified,
         conn_send_window: conn.state.conn_send_window,
         peer_init_stream_window: conn.state.peer_init_stream_window,
         peer_max_frame_size: conn.state.peer_max_frame_size,
@@ -1092,6 +1107,7 @@ fn h2_restore_session(conn: H2Connection&, image: const u8[:], settings_pending:
         conn.preface_pending = saved.preface_pending;
         settings_pending = saved.settings_pending;
         conn.last_stream = saved.last_stream;
+        conn.drain_notified = saved.drain_notified;
         conn.state.conn_send_window = saved.conn_send_window;
         conn.state.peer_init_stream_window = saved.peer_init_stream_window;
         conn.state.peer_max_frame_size = saved.peer_max_frame_size;
@@ -1110,7 +1126,7 @@ fn h2_restore_session(conn: H2Connection&, image: const u8[:], settings_pending:
         conn.relay_count = saved.relay_count;
         conn.admission_count = saved.admission_count;
         conn.admission_probes = saved.admission_probes;
-        if saved.relay_count > 0 {
+        if saved.relay_count > 0 || saved.slots.len > 0 {
             conn.state.request_bytes.items.append(saved.request_bytes);
             conn.state.request_bytes.nodes.append(saved.free_runs);
             conn.state.request_bytes.tree = saved.free_tree;
@@ -1381,7 +1397,7 @@ fn h2_write_frame(
         loop {
             let closed = if t.h2_worker_inbox != 0 { (worker_inbox_events(t.h2_worker_inbox) & H2_WORKER_INPUT_CLOSED) != 0 }
                 else { channel::is_closed(t.h2_relay_in) };
-            if closed || stop_requested() || (deadline_ns > 0 && clock_ns() >= deadline_ns) { return false; }
+            if closed || (stop_requested() && !drain_relay_open(true, stream_drain_deadline(), clock_ns())) || (deadline_ns > 0 && clock_ns() >= deadline_ns) { return false; }
             let sent = if t.h2_worker_inbox != 0 { worker_inbox_send_output(t.h2_worker_inbox, frame, t.relay_wakeup) }
                 else { channel::try_send(t.h2_relay_out, frame) };
             if sent != 0 {
@@ -1522,7 +1538,7 @@ fn h2_read_at_least(t: Transport, rx: u8[>..]&, off: i64, need: i64, deadline_ns
     while rx.len - off < need {
         if t.h2_relay_in.id != 0 {
             let read = channel::try_recv(t.h2_relay_in, rx);
-            if read < 0 || stop_requested() { return -1; }
+            if read < 0 || (stop_requested() && !drain_relay_open(true, stream_drain_deadline(), clock_ns())) { return -1; }
             if read > 0 {
                 edge_wakeup_notify(t.relay_wakeup);
                 continue;
@@ -1673,7 +1689,7 @@ fn h2_accept_header_frame(
         if !live_request && stream_id <= conn.last_stream && pending_slot < 0 {
             return h2_fail_connection(t, conn, H2_ERR_STREAM_CLOSED);
         }
-        conn.last_stream = max(conn.last_stream, stream_id);
+        if !conn.drain_notified { conn.last_stream = max(conn.last_stream, stream_id); }
         if (flags & H2_FLAG_PADDED) != 0 {
             if payload.len < 1 { return h2_fail_connection(t, conn, H2_ERR_FRAME_SIZE_ERROR); }
             begin++;
@@ -1704,6 +1720,11 @@ fn h2_accept_header_frame(
         return h2_fail_connection(t, conn, H2_ERR_COMPRESSION_ERROR);
     }
     conn.header_stream = 0;
+    // Keep HPACK synchronized even for a stream racing the GOAWAY cutoff.
+    if conn.drain_notified && stream_id > conn.last_stream {
+        h2_release_slot(conn.state, slot);
+        return if h2_reset_stream(t, stream_id, H2_ERR_REFUSED_STREAM) { 1 } else { -1 };
+    }
     if live_request {
         if grpc >= 0 {
             let stream: H2RelayStream& = conn.relay_streams[grpc];
@@ -1740,6 +1761,9 @@ fn h2_ack_request_bytes(t: Transport, conn: H2Connection&, count: i64, deadline_
 fn h2_accept_data_frame(
     t: Transport, conn: H2Connection&, flags: u8, stream_id: u64, payload: const u8[:], deadline_ns: i64,
 ) -> i32 {
+    if conn.drain_notified && stream_id > conn.last_stream {
+        return if payload.len == 0 || h2_send_window_update(t, 0, payload.len, deadline_ns) { 1 } else { -1 };
+    }
     if stream_id == 0 || stream_id > conn.last_stream {
         return h2_fail_connection(t, conn, H2_ERR_PROTOCOL_ERROR);
     }
@@ -1863,7 +1887,7 @@ fn h2_receive_wire_frame(
 
 fn h2_receive_worker_credit(t: Transport, conn: H2Connection&) -> i32 {
     let credit = worker_inbox_take_credit(t.h2_worker_inbox);
-    if credit < 0 || stop_requested() {
+    if credit < 0 || (stop_requested() && !drain_relay_open(true, stream_drain_deadline(), clock_ns())) {
         conn.closed = true;
         return -1;
     }
@@ -2340,7 +2364,14 @@ fn h2_serve_with_scratch(
     var poll_interests: u8[>..<] = [];
     var poll_ready: u8[>..<] = [];
     var direct_slot_idx: i64[>..<] = [];
-    while !stop_requested() && !conn.closed && (conn_cancel == 0 || !dial_cancel_requested(conn_cancel)) {
+    while !conn.closed && (conn_cancel == 0 || !dial_cancel_requested(conn_cancel)) {
+        if stop_requested() {
+            if !conn.drain_notified {
+                h2_send_goaway(t, conn.last_stream, H2_ERR_NO_ERROR);
+                conn.drain_notified = true;
+            }
+            if !drain_relay_open(h2_has_admitted_work(conn), stream_drain_deadline(), clock_ns()) { break; }
+        }
         // Let ready input amortize the relay scan, then revisit it before waiting.
         if conn.relay_count == 0 || input_steps == 0 || input_steps >= H2_RELAY_INPUT_STEPS {
             input_steps = 0;
@@ -2359,13 +2390,14 @@ fn h2_serve_with_scratch(
             direct_ready_mask = 0;
             dg_read_ready = false;
         }
+        if conn.drain_notified && !h2_has_admitted_work(conn) { break; }
         var ready: i64 = -1;
         var can_park = park_state != null && (conn.relay_count == 0 || conn.wakeup.reader > 0);
         if h2_relay_has_capacity(conn) {
             for slot in conn.state.slots.len {
                 let pending = conn.state.slots[slot]; // bce:elide
                 if !pending.active { continue; }
-                if conn.relay_count == 0 { can_park = false; }
+                if conn.relay_count == 0 && !conn.drain_notified { can_park = false; }
                 if pending.headers_done && (pending.end_stream || !pending.wait_for_body) {
                     ready = slot;
                     break;
@@ -2449,7 +2481,8 @@ fn h2_serve_with_scratch(
                     poll_ready.clear();
                     poll_ready.resize(poll_handles.len, 0);
                     let polled = socket_poll_wait(poll_handles, poll_interests, poll_ready, poll_ms as! i32);
-                    if stop_requested() || (conn_cancel != 0 && dial_cancel_requested(conn_cancel)) { break; }
+                    if conn_cancel != 0 && dial_cancel_requested(conn_cancel) { break; }
+                    if stop_requested() && !conn.drain_notified { continue; }
                     if polled < 0 {
                         sleep_ms(1);
                         input_steps = 0;
@@ -2506,7 +2539,7 @@ fn h2_serve_with_scratch(
             input_steps = if received > 0 { input_steps + 1 } else { 0 };
         }
     }
-    if !conn.closed { h2_send_goaway(t, conn.last_stream, H2_ERR_NO_ERROR); }
+    if !conn.closed && !conn.drain_notified { h2_send_goaway(t, conn.last_stream, H2_ERR_NO_ERROR); }
     return 0;
 }
 

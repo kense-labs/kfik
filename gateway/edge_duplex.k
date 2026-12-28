@@ -58,7 +58,7 @@ fn edge_duplex_write(dst: Transport, flow: EdgeDuplexFlow&, bytes: u8[>..]&, now
 fn http1_drive_websocket(relay: Http1Relay&, client: Transport, close_only: bool) -> i32 {
     let ws .= relay.state.websocket;
     relay.state.origin_events = 0;
-    if close_only || stop_requested() { return -1; }
+    if close_only || (stop_requested() && !ws.upgraded) { return -1; }
     if !ws.upgraded {
         relay.state.client_events = HTTP1_WATCH_DISCONNECT;
         for _ in 24 {

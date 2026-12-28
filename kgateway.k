@@ -13,6 +13,8 @@ import .domain.canonical_json;
 import .domain.events;
 
 import .gateway.config;
+import .gateway.drain;
+import .gateway.h3_drain;
 import .gateway.acme;
 import .gateway.wire;
 import .gateway.router;

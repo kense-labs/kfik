@@ -299,7 +299,7 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
     var ready: u8[>..<] = [];
     var scratch: u8[>..] = [];
     var incoming = true;
-    var closed = false;
+    var accepting = true;
     var now = clock_ns();
     var next_sweep = now + 50000000;
     var clock_tick: i64 = 0;
@@ -309,13 +309,13 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
     var large_seen: i64 = 0;
     var affinity_pinned = true;
     loop {
-        if incoming {
+        if incoming && accepting {
             edge_wakeup_drain(inbox.reader);
             for _ in 64 {
                 scratch.clear();
                 let status = channel::try_recv(inbox.jobs, scratch);
                 if status <= 0 {
-                    closed = status < 0;
+                    accepting = status >= 0;
                     incoming = false;
                     break;
                 }
@@ -344,6 +344,8 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
         // Handoff and shutdown both signal inbox.reader. Only live sockets
         // need the short cancellation and deadline sweep.
         let active_socks = sockets.len - free_slots.len;
+        let closed = !accepting && (!stop_requested() || stream_drain_deadline() == 0 ||
+            !drain_relay_open(active_socks > 0, stream_drain_deadline(), clock_ns()));
         let wait_ms: i32 = if closed || incoming { 0 } else if active_socks == 0 { EDGE_EMPTY_WAIT_MS } else { 50 };
         if ep > 0 {
             if affinity_pinned && tunnel_should_unpin_affinity(active_socks, 48) {

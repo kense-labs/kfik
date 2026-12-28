@@ -3565,9 +3565,14 @@ fn edge_local_step_conn_cfg(
     peer_scratch: u8[>..]&,
     ep_scratch: u8[>..]&,
 ) -> bool {
-    let draining_http1 = conn.active_relay && conn.resumed_http1 && !conn.is_tcp;
-    let closing = (stop_requested() && !draining_http1) || dial_cancel_requested(conn.cancel) || conn.close_only || expired;
+    let closing = (stop_requested() && !drain_relay_open(conn.active_relay, stream_drain_deadline(), worker_now)) || dial_cancel_requested(conn.cancel) || conn.close_only || expired;
     if closing && !conn.active_relay {
+        if stop_requested() && h2_local_slot_valid(conn.h2_local_slot, local_h2s.len) &&
+            local_h2s[conn.h2_local_slot].initialized && !local_h2s[conn.h2_local_slot].preface_pending &&
+            !local_h2s[conn.h2_local_slot].drain_notified {
+            let client = Transport { net_fd: conn.client_fd, tls_ssl: conn.tls_ssl, nonblocking: conn.client_nonblock, .. };
+            h2_send_goaway(client, local_h2s[conn.h2_local_slot].last_stream, H2_ERR_NO_ERROR);
+        }
         edge_ep_detach_conn(ep, ep_origins, conn, false);
         edge_close_idle(conn.client_fd, conn.tls_ssl, conn.tls_ctx, conn.h2_wakeup, conn.client_nonblock);
         conn.tls_ctx = 0;
@@ -3754,8 +3759,7 @@ fn edge_local_step_conn_cfg(
     let active_http1 = http1_relay.state.active || http1_relay.state.input.active;
     let active = active_http1 || h2_park.active;
     if wait_for > 0 {
-        let can_keep = !stop_requested() || (active_http1 && !conn.is_tcp &&
-            (stream_drain_deadline() == 0 || clock_ns() < stream_drain_deadline()));
+        let can_keep = !stop_requested() || drain_relay_open(active, stream_drain_deadline(), clock_ns());
         if can_keep {
             // Check fast-path handoff to dedicated plain TCP/WebSocket tunnel workers.
             if active_http1 && ssl == 0 && http1_relay.state.origin.transport.tls_ssl == 0 &&
@@ -4108,9 +4112,10 @@ thread_fn edge_worker(init: EdgeWorkerInit) {
             let drain_expired = drain > 0 && now >= drain;
             for ci in conns.len {
                 if !conns[ci].active { continue; }
-                let draining_http1 = conns[ci].active_relay && conns[ci].resumed_http1 && !conns[ci].is_tcp;
-                if drain_expired || !draining_http1 {
-                    let keep = edge_local_step_conn(init, ep, ep_origins, conns[ci], true, true, false, now,
+                let h2_slot = conns[ci].h2_local_slot;
+                let notify_h2 = h2_local_slot_valid(h2_slot, local_h2s.len) && !local_h2s[h2_slot].drain_notified;
+                if drain_visit_connection(conns[ci].active_relay, drain_expired, notify_h2) {
+                    let keep = edge_local_step_conn(init, ep, ep_origins, conns[ci], drain_expired, true, false, now,
                         worker_stats, worker_recorded, local_bufs, local_cursors, snapshots,
                         local_h2s, free_h2_slots, h2_pools,
                         cfg, balancer, mw_state, pa, spool, up_pool, cached_cfg_ver,
@@ -5389,6 +5394,13 @@ fn run_gateway_server_full(
     let drain = clock_ns() + cfg.shutdown_timeout_secs * 1000000000;
     stream_drain_publish(drain);
     if mgmt_listener > 0 { net_close(mgmt_listener); }
+    // Stop TCP admission before waiting for any UDP or QUIC workers.
+    for listener in live.listeners {
+        if !listener.is_udp && !listener.is_http3 && listener.fd > 0 {
+            net_close(listener.fd);
+            listener.fd = 0;
+        }
+    }
     for listener in live.listeners { close_gateway_listener(listener); }
     for inbox in tunnels {
         channel::close(inbox.jobs);

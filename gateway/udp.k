@@ -230,12 +230,14 @@ thread_fn udp_proxy_worker(args: UdpProxyArgs) {
                         }
                     }
                 }
-                if listener_ready {
+                if listener_ready && !stop_requested() {
                     for _ in 4 {
+                        if stop_requested() { break; }
                         let pkt_cnt = udp_batch_recv(batch, args.listener_fd);
                         if pkt_cnt <= 0 { break; }
                         let lim = udp_batch_limit(pkt_cnt, 64);
                         for pi in lim {
+                            if stop_requested() { break; }
                             if service < 0 { continue; }
                             key_buf.clear();
                             if !udp_batch_key(batch, pi as! i32, key_buf) || key_buf.len == 0 { continue; }
@@ -274,11 +276,13 @@ thread_fn udp_proxy_worker(args: UdpProxyArgs) {
                 udp_remove_session(sessions, ep, i, balancer, service, true);
             }
         }
-        if ready[0] == 0 { continue; }
+        if ready[0] == 0 || stop_requested() { continue; }
         for _ in 2 {
+            if stop_requested() { break; }
             let pkt_cnt = udp_batch_recv(batch, args.listener_fd);
             if pkt_cnt <= 0 { break; }
             for pi in pkt_cnt {
+                if stop_requested() { break; }
                 if service < 0 { continue; }
                 key_buf.clear();
                 if !udp_batch_key(batch, pi, key_buf) || key_buf.len == 0 { continue; }
@@ -290,6 +294,23 @@ thread_fn udp_proxy_worker(args: UdpProxyArgs) {
                 }
             }
             if pkt_cnt < 32 { break; }
+        }
+    }
+
+    // Never read new client datagrams after shutdown. Existing, connected
+    // upstream sockets may still return replies during a bounded tail.
+    if stop_requested() && sessions.items.len > 0 {
+        let started = clock_ns();
+        handles.clear();
+        for session in sessions.items { handles.push(session.upstream_fd); }
+        ready.resize(handles.len, 0);
+        while drain_udp_tail_open(started, clock_ns()) && drain_relay_open(true, stream_drain_deadline(), clock_ns()) {
+            if socket_poll_read_ready(handles, ready, 10) < 0 { break; }
+            for si in sessions.items.len {
+                if ready[si] != 0 {
+                    let _ = udp_relay_reply_session(batch, args.listener_fd, sessions.items[si], clock_ns() / 1000000);
+                }
+            }
         }
     }
 }

@@ -54,7 +54,7 @@ into a new release image.
 
 Use the versions and checksums in `.github/workflows/recovery.yml` for k3d,
 kubectl, Helm and cosign. The local run also needs Docker, Git, the GitHub CLI
-with release read access, Python 3, jq, shasum and Bash. Use a fresh cluster,
+with release read access, Python 3, jq, shasum, timeout and Bash. Use a fresh cluster,
 not a shared kubeconfig. Run from the repository root with both Git tags present.
 
 ```bash
@@ -69,36 +69,68 @@ k3d cluster create "$cluster" --agents 1 --no-lb --wait \
 trap 'docker unpause "k3d-$cluster-agent-0" 2>/dev/null || true; k3d cluster delete "$cluster"' EXIT
 k3d kubeconfig get "$cluster" > "$KUBECONFIG"
 scripts/drill-pvc.sh "$work/evidence/pvc"
+scripts/drill-witness.sh "$work/evidence/witness"
 scripts/drill-kubernetes.sh "$work/evidence/helm"
 scripts/drill-failures.sh "$work/evidence/failures"
 ```
 
 ### Interpreting the artifacts
 
-The PVC drill verifies the SHA-256 of both musl release archives, builds a local
-non-root test image, and renders two RWO claims from the Helm template. It runs
-the real v1.5.0 and v1.5.2 executables against isolated state. The writer stops
-before the copy Pod mounts the original claim read-only. A staged copy is
-published by rename on the destination only after a matching tree checksum.
-A third Pod mounts only the restored claim. The runner checks the checksum
-again before opening any restored databases or queues.
+The PVC drill verifies both musl archives and renders three RWO claims. A
+writer Pod on the agent stops all test processes before a second Pod mounts
+the source read-only. It sends an age-encrypted archive to a vault Pod on
+the server. The vault pre-binds the empty destination volume. The runner
+holds a one-use recovery identity outside the volumes for this run.
 
-- Compare writer-state.json and reader-state.json for WAL replay, checkpoint
-  handoff in both directions, audit sequence and digest continuity. The test
-  verifies three signed witness receipts and rejects stale, truncated and
-  already claimed archives. The control plane and witness share a failure domain.
-- Check reader-gateway.json for recovered routes, unacknowledged delivery
-  and the final byte offset. A corrupt standalone snapshot falls back to
-  bootstrap configuration. Check reader-epoch.json for retained managed events
-  across five boots. A damaged managed queue must prevent startup.
-- Check the failure drill's initial and restarted container IDs, restart count,
-  exit 137 and drain.log. The SSE tail is withheld until the listener closes.
-  During worker freeze, traffic.json reports failures while Kubernetes detects
-  the outage. The gate requires the surviving endpoint to serve traffic after
-  isolation and both endpoints to work after recovery, with no errors in either
-  post-convergence window. Detection-window failures count against availability.
+The agent stays frozen from before the Kubernetes node controller reports
+Ready=Unknown until both the copy Pod and the reader Pod on the server have
+verified the restored state. Check pvc/cross-node.json for detection and
+restore-plus-verification times. The copy Pod checks the encrypted archive
+and verifies the tree contents and permissions before renaming the staged
+directory on the destination. The reader checks them again after remount.
 
-Keep raw database files, private keys, recovery archives and fixtures inside
-the disposable cluster. Only export the report directories. Local-path storage
-cannot demonstrate recovery after permanent volume loss. The lab does not
-measure production RPO/RTO or replace an external witness or off-site backup.
+- Compare pvc/writer-state.json and pvc/reader-state.json for WAL replay,
+  bidirectional handoff, audit sequence and digest continuity. This backup
+  includes the original fixture witness. It is independent of the next test.
+- The separate witness drill runs a control plane on the agent and a TLS
+  witness on the server with different PVCs. It deletes the witness Pod,
+  checks that a missing receipt blocks handoff, recreates it on its claim,
+  and verifies catch-up, rollback and rejection of a stale checkpoint.
+  Inspect witness/audit.json and witness/receipts.json.
+- Check pvc/reader-gateway.json for restored routes and the final confirmed
+  byte offset. Check pvc/reader-epoch.json for the retained managed events.
+- Review failures/restarted.json for exit 137, and failures/drain.log for the
+  SSE tail sent after the listener closed.
+
+Keep raw test state and private keys inside the disposable environment.
+These nodes share a single Docker host and control plane. The drill verifies
+a pre-existing cold backup while the source is unavailable. It cannot measure
+the production backup interval, regional disaster recovery or independent
+custody of the witness signing key.
+
+## Prefer a gateway on the calling node
+
+Use `--set service.preferSameNode=true` with Kubernetes 1.34 or later and
+a compatible Service proxy supporting
+[PreferSameNode](https://v1-36.docs.kubernetes.io/docs/reference/networking/virtual-ips/#traffic-distribution).
+The option defaults to false. Check EndpointSlice hints on the target cluster.
+Budget capacity on every calling node. Load may be uneven. Without a ready
+local replica, the proxy can fall back to remote endpoints. This setting does
+not shorten the node controller timeout or protect an external load balancer.
+
+The fault drill uses two ClusterIP Services selecting the same gateway Pods.
+A client on the surviving node issues one fresh GET to each Service every
+200 ms with the same two-second timeout and no retries. It keeps sampling
+while other calls are pending. The preferred route must have matching node
+hints. The default route must exercise both endpoints during the outage.
+
+Inspect failures/requests.jsonl and failures/traffic.json. Detection starts
+just before the worker freeze and includes the three-second propagation wait
+after both endpoint lists converge. Loss is the fraction of failed requests
+started in that window. Recovery is measured from the freeze marker to the
+start of the first successful probe following the last loss, with at least
+ten subsequent successful samples including that probe before unfreezing.
+Zero means no interruption was observed at this sampling rate. Isolation
+and restoration timestamps include the harness waits. The gate rejects
+missing pairs, an overloaded probe, loss on the preferred route or any loss
+after isolation. It does not retry application requests or replay writes.

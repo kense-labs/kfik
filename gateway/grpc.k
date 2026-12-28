@@ -652,7 +652,7 @@ fn grpc_relay_upstream(
     var idle_deadline = total_deadline;
     var pending = GrpcResponseQueue { stream_id: flow.stream_id, .. };
 
-    while !stream_ended && !stop_requested() {
+    while !stream_ended && (!stop_requested() || drain_relay_open(true, stream_drain_deadline(), clock_ns())) {
         let drain = stream_drain_deadline();
         let grpc_deadline = if got_initial_hdrs { min(total_deadline, idle_deadline) } else { first_deadline };
         let deadline = if drain > 0 { min(grpc_deadline, drain) } else { grpc_deadline };

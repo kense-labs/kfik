@@ -670,7 +670,7 @@ struct H3Conn {
     active_unis: i64 = 0,
     active_bidis: i64 = 0,
     last_bidi_id: i64 = -4,
-    goaway_sent: bool = false,
+    goaway_queued: bool = false,
     last_active_ms: i64 = 0,
 }
 
@@ -1374,6 +1374,7 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
 
         let generation = cfg.managed_snapshot_generation;
         let poll_rc = h3_wait_io(ws, args.quic_listener, did_work);
+        if stop_requested() { break; }
         did_work = poll_rc > 0;
         if generation != snapshot_generation_get() && check_ticks != 0 {
             check_ticks = 0;
@@ -1386,6 +1387,7 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
 
         // Accept newly established QUIC connections.
         for _ in 32 {
+            if stop_requested() { break; }
             let ch = quic_listener_accept(args.quic_listener);
             if ch == 0 { break; }
             did_work = true;
@@ -1434,6 +1436,7 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
 
             if !drop_conn {
                 for _ in 64 {
+                    if stop_requested() { break; }
                     var is_uni: u8 = 0;
                     var sid: u64 = 0;
                     let sh = quic_conn_accept_stream(ws.conns[ci].handle, is_uni, sid);
@@ -1450,7 +1453,8 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
                         ws.conns[ci].active_unis++;
                         ws.unis.push(H3UniStream { conn_id: ws.conns[ci].id, conn_index: ci, handle: sh, stream_id: sid, .. });
                     } else {
-                        if !h3_active_streams_can_admit(ws.conns[ci].active_bidis, H3_MAX_CONCURRENT_STREAMS) {
+                        // Reserve one representable successor for GOAWAY.
+                        if sid > 4611686018427387899 || !h3_active_streams_can_admit(ws.conns[ci].active_bidis, H3_MAX_CONCURRENT_STREAMS) {
                             let _ = quic_stream_reset(sh, H3_ERR_REQUEST_REJECTED);
                             quic_stream_free(sh);
                             continue;
@@ -1534,43 +1538,60 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
         }
     }
 
-    // RFC 9114 §5.2 graceful shutdown: send GOAWAY(last_bidi + 4) on all live connections
-    // and drain in-flight streams briefly before teardown.
-    for ci in ws.conns.len {
-        if ws.conns[ci].ctrl_out != 0 && !ws.conns[ci].goaway_sent {
-            let next_sid = h3_goaway_next_stream_id(ws.conns[ci].last_bidi_id) as u64;
-            io_scratch.clear();
-            let _ = h3_append_goaway(io_scratch, next_sid);
-            let _ = quic_stream_write(ws.conns[ci].ctrl_out, io_scratch);
-            ws.conns[ci].goaway_sent = true;
-        }
-    }
-    let _ = quic_listener_poll(args.quic_listener, 0);
-    if ws.bidis.len > 0 {
-        for &saved in ws.relays { saved.blocked = false; }
-        let drain_end_ms = clock_ns() / 1000000 + 200;
-        while ws.bidis.len > 0 && (clock_ns() / 1000000) < drain_end_ms {
-            let _ = quic_listener_poll(args.quic_listener, 2);
-            var bi = ws.bidis.len;
-            while bi > 0 {
-                bi--;
-                let ci = h3_find_conn(ws, ws.bidis[bi].conn_id, ws.bidis[bi].conn_index);
-                if ci < 0 { h3_remove_bidi(ws, bi, relay, cfg, balancer, mw_state, spool, stats, up_pool); continue; }
-                ws.bidis[bi].conn_index = ci;
-                var b_done = false;
-                var b_wrote = false;
-                let b_err = h3_drive_bidi_stream(
-                    ws, bi, ci, huff_tree, args.entrypoint,
-                    cfg, balancer, mw_state, pa, spool, stats, up_pool,
-                    req_scratch, resp_scratch, io_scratch, extra_hdr_scratch, hblock_scratch,
-                    fields, relay, b_done, b_wrote,
-                );
-                if b_wrote { let _ = quic_conn_tick(ws.conns[ci].handle); }
-                if b_err != 0 || b_done {
-                    h3_remove_bidi(ws, bi, relay, cfg, balancer, mw_state, spool, stats, up_pool);
+    // RFC 9114 §5.2. Stop accepting streams. Preserve a pending SETTINGS
+    // write across WANT_WRITE and only reuse its storage once it completes.
+    let reload_end_ns = clock_ns() + 200000000;
+    var pending_control = ws.conns.len > 0;
+    while h3_drain_open(pending_control || ws.bidis.len > 0, stop_requested(), stream_drain_deadline(), reload_end_ns, clock_ns()) {
+        let _ = h3_wait_io(ws, args.quic_listener, false);
+        pending_control = false;
+        for &conn in ws.conns {
+            if quic_conn_tick(conn.handle) == 0 || conn.ctrl_out == 0 { continue; }
+            if !conn.goaway_queued && conn.ctrl_tx_off == conn.ctrl_tx.len {
+                io_scratch.clear();
+                let next_sid = h3_goaway_next_stream_id(conn.last_bidi_id) as u64;
+                if !h3_append_goaway(io_scratch, next_sid) { continue; }
+                conn.ctrl_tx.clear();
+                conn.ctrl_tx.append(io_scratch);
+                conn.ctrl_tx_off = 0;
+                conn.goaway_queued = true;
+            }
+            if conn.ctrl_tx_off < conn.ctrl_tx.len {
+                let w = quic_stream_write(conn.ctrl_out, conn.ctrl_tx[conn.ctrl_tx_off..]);
+                if w > 0 { conn.ctrl_tx_off += w; }
+                else if w != -2 { continue; }
+                if !h3_goaway_complete(conn.goaway_queued, conn.ctrl_tx_off, conn.ctrl_tx.len) {
+                    pending_control = true;
                 }
             }
         }
+        var bi = ws.bidis.len;
+        while bi > 0 {
+            bi--;
+            let ci = h3_find_conn(ws, ws.bidis[bi].conn_id, ws.bidis[bi].conn_index);
+            if ci < 0 { h3_remove_bidi(ws, bi, relay, cfg, balancer, mw_state, spool, stats, up_pool); continue; }
+            ws.bidis[bi].conn_index = ci;
+            var b_done = false;
+            var b_wrote = false;
+            let b_err = h3_drive_bidi_stream(
+                ws, bi, ci, huff_tree, args.entrypoint,
+                cfg, balancer, mw_state, pa, spool, stats, up_pool,
+                req_scratch, resp_scratch, io_scratch, extra_hdr_scratch, hblock_scratch,
+                fields, relay, b_done, b_wrote,
+            );
+            if b_wrote { let _ = quic_conn_tick(ws.conns[ci].handle); }
+            if b_err != 0 || b_done {
+                h3_remove_bidi(ws, bi, relay, cfg, balancer, mw_state, spool, stats, up_pool);
+            }
+        }
+        let _ = quic_listener_poll(args.quic_listener, 0);
+    }
+    // A successful stream conclude only queues FIN. Let QUIC deliver its
+    // last flight before rapid close, within the same shutdown budget.
+    let flush_end_ns = clock_ns() + 50000000;
+    while h3_drain_open(ws.conns.len > 0 && clock_ns() < flush_end_ns, stop_requested(), stream_drain_deadline(), reload_end_ns, clock_ns()) {
+        let _ = quic_listener_poll(args.quic_listener, 2);
+        for conn in ws.conns { let _ = quic_conn_tick(conn.handle); }
     }
     while ws.conns.len > 0 {
         h3_close_conn(ws, ws.conns.len - 1, H3_ERR_NO_ERROR, relay, cfg, balancer, mw_state, spool, stats, up_pool);
