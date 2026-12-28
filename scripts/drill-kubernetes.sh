@@ -61,7 +61,9 @@ while True:
 kc wait --for=condition=Ready pod/probe --timeout=180s
 origin=$(kc get pod probe -o jsonpath='{.status.podIP}')
 sed -n '/^config: |/,$p' "$tmp/deploy/helm/kfik/values.yaml" | sed "1d;s/^  //;s/nginx:80/$origin:9000/" > "$tmp/test.acl"
-phase() { kc exec probe -- sh -c 'echo "$1" >/tmp/new && mv /tmp/new /tmp/phase' sh "$1"; }
+phase() {
+    printf '%s\n' "$1" | kc exec -i probe -- sh -c 'cat >/tmp/new && mv /tmp/new /tmp/phase'
+}
 # v1.5.0 Pods cannot gain a preStop hook in place. Before replacing them,
 # route traffic to temporary copies that have no ReplicaSet owner.
 wait_endpoints() {
