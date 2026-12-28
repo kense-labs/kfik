@@ -548,7 +548,8 @@ fn migration_traefik_tcp_labels_gateway_yaml(text: const u8[:], out: u8[>..]&, r
                 report.append("blocking traefik Gateway API TCP mapping: unsupported label namespace\n"); return false;
             }
             if traefik_section_part(key, 2, p2) && bytes_eq(p2, "routers") &&
-                traefik_section_part(key, 3, p3) && traefik_section_part(key, 4, p4) {
+                traefik_section_part(key, 3, p3) && traefik_section_part(key, 4, p4) &&
+                !traefik_section_part(key, 5, p5) {
                 if !valid_identifier(p3) { report.append("blocking traefik Gateway API TCP mapping: unsafe router name\n"); return false; }
                 if router_name.len > 0 && !bytes_eq(router_name, p3) {
                     report.append("blocking traefik Gateway API TCP mapping: multiple routers are unsupported\n"); return false;
@@ -593,4 +594,174 @@ fn migration_traefik_tcp_labels_gateway_yaml(text: const u8[:], out: u8[>..]&, r
     let port, ok = parse_uint(service_port);
     if !ok || port <= 0 || port > 65535 { report.append("blocking traefik Gateway API TCP mapping: port is invalid\n"); return false; }
     return traefik_emit_tcp_gateway_yaml_route(router_name, host, service_name, port as i64, tls, out, report);
+}
+
+fn traefik_grpc_identifier_valid(value: const u8[:]) -> bool
+    requires value.len <= 253
+{
+    if value.len == 0 { return false; }
+    var start: i64 = 0;
+    var end = find_byte(value, '.', start);
+    while true {
+        let stop = if end < 0 { value.len } else { end };
+        if stop <= start { return false; }
+        for i in start..stop {
+            let byte = value[i];
+            let first = i == start;
+            let digit = byte >= '0' && byte <= '9';
+            if (!is_ascii_alnum(byte) && byte != '_') || (first && digit) {
+                return false;
+            }
+        }
+        if end < 0 { break; }
+        start = end + 1;
+        end = find_byte(value, '.', start);
+    }
+    return true;
+}
+
+fn traefik_grpc_path_parts(path: const u8[:], service: u8[>..]&, method: u8[>..]&) -> bool
+    requires path.len <= 2048
+{
+    if path.len < 2 || path[0] != '/' { return false; }
+    let body = path[1..];
+    let slash = find_byte(body, '/', 0);
+    if slash <= 0 { return false; }
+    service.clear(); service.append(body[..slash]);
+    if slash + 1 == body.len {
+        method.clear();
+        return traefik_grpc_identifier_valid(service);
+    }
+    let method_raw = body[slash + 1..];
+    if find_byte(method_raw, '/', 0) >= 0 || !traefik_grpc_identifier_valid(service) ||
+        !traefik_grpc_identifier_valid(method_raw) { return false; }
+    method.clear(); method.append(method_raw);
+    return true;
+}
+
+fn traefik_emit_grpc_gateway_yaml_route(
+    router_name: const u8[:], host: const u8[:], grpc_service: const u8[:], grpc_method: const u8[:],
+    backend_service: const u8[:], port: i64, out: u8[>..]&, report: u8[>..]&,
+) -> bool
+    requires router_name.len <= 63 && host.len <= 253 && grpc_service.len <= 253 && grpc_method.len <= 253 &&
+        backend_service.len <= 63 && port > 0 && port <= 65535
+{
+    if !kube_dns_name(router_name, true) ||
+        (host.len > 0 && !gateway_api_hostname_valid(host)) ||
+        (grpc_service.len > 0 && !traefik_grpc_identifier_valid(grpc_service)) ||
+        (grpc_method.len > 0 && !traefik_grpc_identifier_valid(grpc_method)) ||
+        !valid_identifier(backend_service) {
+        report.append("blocking traefik Gateway API gRPC mapping: unsafe router, host, method, or service\n"); return false;
+    }
+    out.append("apiVersion: gateway.networking.k8s.io/v1\nkind: GRPCRoute\nmetadata:\n  name: traefik-grpc-");
+    out.append(router_name); out.append("\n  namespace: default\nspec:\n  parentRefs:\n    - name: public-gateway\n      sectionName: grpc");
+    if host.len > 0 {
+        out.append("\n  hostnames:\n    - "); write_acl_quoted_str(out, host);
+    }
+    out.append("\n  rules:\n    -");
+    if grpc_service.len > 0 {
+        out.append(" matches:\n        - method:\n            type: Exact\n            service: "); write_acl_quoted_str(out, grpc_service);
+        if grpc_method.len > 0 { out.append("\n            method: "); write_acl_quoted_str(out, grpc_method); }
+    }
+    out.append("\n      backendRefs:\n        - name: "); write_acl_quoted_str(out, backend_service);
+    out.append("\n          port: "); format(out, port); out.append("\n---\n");
+    report.append("mapped traefik Gateway API GRPCRoute "); report.append(router_name); report.push('\n');
+    return true;
+}
+
+fn migration_traefik_grpc_labels_gateway_yaml(text: const u8[:], out: u8[>..]&, report: u8[>..]&) -> bool
+    requires text.len <= 1048576
+{
+    out.clear(); report.clear();
+    var router_name: u8[>..] = []; var router_rule: u8[>..] = []; var router_service: u8[>..] = [];
+    var backend_service: u8[>..] = []; var service_port: u8[>..] = []; var scheme: u8[>..] = [];
+    var protocol: u8[>..] = []; var host: u8[>..] = []; var path: u8[>..] = [];
+    var seen_rule = false; var seen_router_service = false; var seen_port = false; var seen_scheme = false; var seen_protocol = false;
+    var pos: i64 = 0;
+    while pos <= text.len {
+        let end0 = find_byte(text, '\n', pos); let end = if end0 < 0 { text.len } else { end0 };
+        let line = trim_ascii(text[pos..end]);
+        if line.len > 0 {
+            let eq = find_byte(line, '=', 0);
+            if eq <= 0 { report.append("blocking traefik Gateway API gRPC mapping: expected key=value label\n"); return false; }
+            let key = trim_ascii(line[..eq]); let value = trim_ascii(line[eq + 1..]);
+            var p0: u8[>..] = []; var p1: u8[>..] = []; var p2: u8[>..] = [];
+            var p3: u8[>..] = []; var p4: u8[>..] = []; var p5: u8[>..] = [];
+            var p6: u8[>..] = []; var p7: u8[>..] = [];
+            if !traefik_section_part(key, 0, p0) || !bytes_eq(p0, "traefik") ||
+                !traefik_section_part(key, 1, p1) || !bytes_eq(p1, "http") {
+                report.append("blocking traefik Gateway API gRPC mapping: unsupported label namespace\n"); return false;
+            }
+            if traefik_section_part(key, 2, p2) && bytes_eq(p2, "routers") &&
+                traefik_section_part(key, 3, p3) && traefik_section_part(key, 4, p4) {
+                if !valid_identifier(p3) { report.append("blocking traefik Gateway API gRPC mapping: unsafe router name\n"); return false; }
+                if router_name.len > 0 && !bytes_eq(router_name, p3) {
+                    report.append("blocking traefik Gateway API gRPC mapping: multiple routers are unsupported\n"); return false;
+                }
+                if router_name.len == 0 { router_name.append(p3); }
+                if bytes_eq(p4, "rule") {
+                    if seen_rule { report.append("blocking traefik Gateway API gRPC mapping: duplicate router rule\n"); return false; }
+                    router_rule.clear(); router_rule.append(value); seen_rule = true;
+                } else if bytes_eq(p4, "service") {
+                    if seen_router_service { report.append("blocking traefik Gateway API gRPC mapping: duplicate router service\n"); return false; }
+                    router_service.clear(); router_service.append(value); seen_router_service = true;
+                } else {
+                    report.append("blocking traefik Gateway API gRPC mapping: middleware, entrypoint, or TLS router fields are unsupported\n"); return false;
+                }
+            } else if traefik_section_part(key, 2, p2) && bytes_eq(p2, "services") &&
+                traefik_section_part(key, 3, p3) && traefik_section_part(key, 4, p4) {
+                if !valid_identifier(p3) { report.append("blocking traefik Gateway API gRPC mapping: unsafe service name\n"); return false; }
+                if backend_service.len > 0 && !bytes_eq(backend_service, p3) {
+                    report.append("blocking traefik Gateway API gRPC mapping: multiple services are unsupported\n"); return false;
+                }
+                if backend_service.len == 0 { backend_service.append(p3); }
+                if bytes_eq(p4, "protocol") && !traefik_section_part(key, 5, p5) {
+                    if seen_protocol { report.append("blocking traefik Gateway API gRPC mapping: duplicate protocol\n"); return false; }
+                    protocol.clear(); protocol.append(value); seen_protocol = true;
+                } else if bytes_eq(p4, "loadbalancer") && traefik_section_part(key, 5, p5) &&
+                    bytes_eq(p5, "server") && traefik_section_part(key, 6, p6) &&
+                    !traefik_section_part(key, 7, p7) {
+                    if bytes_eq(p6, "port") {
+                        if seen_port { report.append("blocking traefik Gateway API gRPC mapping: duplicate service port\n"); return false; }
+                        service_port.clear(); service_port.append(value); seen_port = true;
+                    } else if bytes_eq(p6, "scheme") {
+                        if seen_scheme { report.append("blocking traefik Gateway API gRPC mapping: duplicate scheme\n"); return false; }
+                        scheme.clear(); scheme.append(value); seen_scheme = true;
+                    } else if bytes_eq(p6, "protocol") {
+                        if seen_protocol { report.append("blocking traefik Gateway API gRPC mapping: duplicate protocol\n"); return false; }
+                        protocol.clear(); protocol.append(value); seen_protocol = true;
+                    } else {
+                        report.append("blocking traefik Gateway API gRPC mapping: unsupported service field\n"); return false;
+                    }
+                } else {
+                    report.append("blocking traefik Gateway API gRPC mapping: unsupported service field\n"); return false;
+                }
+            } else {
+                report.append("blocking traefik Gateway API gRPC mapping: unsupported label\n"); return false;
+            }
+        }
+        if end == text.len { break; }
+        pos = end + 1;
+    }
+    if router_name.len == 0 || router_rule.len == 0 || router_service.len == 0 || backend_service.len == 0 ||
+        service_port.len == 0 || !bytes_eq(router_service, backend_service) {
+        report.append("blocking traefik Gateway API gRPC mapping: router, Host, service, and port are required\n"); return false;
+    }
+    if (scheme.len == 0 && protocol.len == 0) || (scheme.len > 0 && protocol.len > 0) {
+        report.append("blocking traefik Gateway API gRPC mapping: exactly one explicit scheme or protocol is required\n"); return false;
+    }
+    if scheme.len > 0 && !bytes_eq(scheme, "h2c") { report.append("blocking traefik Gateway API gRPC mapping: only h2c scheme is accepted\n"); return false; }
+    if protocol.len > 0 && !bytes_eq(protocol, "grpc") {
+        report.append("blocking traefik Gateway API gRPC mapping: protocol must be grpc\n"); return false;
+    }
+    let port, ok = parse_uint(service_port);
+    if !ok || port <= 0 || port > 65535 { report.append("blocking traefik Gateway API gRPC mapping: port is invalid\n"); return false; }
+    if !traefik_gateway_rule_parts(router_rule, host, path) {
+        report.append("blocking traefik Gateway API gRPC mapping: rule must be Host with optional PathPrefix\n"); return false;
+    }
+    var grpc_service: u8[>..] = []; var grpc_method: u8[>..] = [];
+    if path.len > 1 && !traefik_grpc_path_parts(path, grpc_service, grpc_method) {
+        report.append("blocking traefik Gateway API gRPC mapping: PathPrefix must identify a gRPC service and method\n"); return false;
+    }
+    return traefik_emit_grpc_gateway_yaml_route(router_name, host, grpc_service, grpc_method, backend_service, port as i64, out, report);
 }
