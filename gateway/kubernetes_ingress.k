@@ -325,14 +325,66 @@ fn kube_ingress_list(
     return false;
 }
 
+
+fn kube_gateway_api_page(
+    cfg: GatewayConfig&, client: KubernetesClient&, path: const u8[:], kind: const u8[:],
+    next: u8[>..]&, snapshot: GatewayApiSnapshot&, err: u8[>..]&,
+) -> bool {
+    var response = HttpMessage { .. };
+    if !kube_request(client, "GET", path, "", 10000, response) || response.status_code != 200 ||
+        response.body.len > 8 * 1024 * 1024 { return false; }
+    var doc: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let listing, _ = json::parse(msg_str(response, response.body), doc, strings);
+    let items = json::member(listing, "items");
+    if !items || !platform_array(items) { return false; }
+    var item = items.first;
+    while item {
+        if !gateway_api_route_from_json(item, kind, snapshot, err) { return false; }
+        item .= item.next;
+    }
+    next.append(managed_control_string(json::member(listing, "metadata"), "continue"));
+    return next.len <= 4096;
+}
+
+fn kube_gateway_api_list(
+    cfg: GatewayConfig&, client: KubernetesClient&, kind: const u8[:], plural: const u8[:],
+    snapshot: GatewayApiSnapshot&, err: u8[>..]&,
+) -> bool {
+    let ns = cfg_str(cfg, cfg.kubernetes_namespace);
+    var url: u8[>..] = [];
+    url.append("/apis/gateway.networking.k8s.io/v1");
+    if ns.len > 0 { url.append(str("/namespaces/", ns)); }
+    url.append(str("/", plural, "?limit=128"));
+    var page_token: u8[>..] = [];
+    for _ in 256 {
+        var path: u8[>..] = []; path.append(url);
+        if page_token.len > 0 { path.append("&continue="); kube_query_encode(page_token, path); }
+        var next: u8[>..] = [];
+        if !kube_gateway_api_page(cfg, client, path, kind, next, snapshot, err) { return false; }
+        if next.len == 0 { return true; }
+        if bytes_eq(page_token, next) { return false; }
+        page_token.clear(); page_token.append(next);
+    }
+    return false;
+}
 fn kube_ingress_poll(cfg: GatewayConfig&, client: KubernetesClient&, out: u8[>..]&) -> bool {
     var overlay = KubernetesOverlay { .. };
     if !kube_ingress_list(cfg, client, false, cfg_str(cfg, cfg.kubernetes_label_selector), overlay) { return false; }
     if cfg.kubernetes_ingress_route_crd &&
         (!kube_ingress_list(cfg, client, true, "kgateway.io/type=ingressroute", overlay) ||
          !kube_ingress_list(cfg, client, true, "a3s-gateway.io/type=ingressroute", overlay)) { return false; }
-    for route in overlay.routes {
-        out.append(span_slice(overlay.bytes, route.acl));
+    var gateway_api = GatewayApiSnapshot { .. };
+    var gateway_err: u8[>..] = [];
+    if cfg.kubernetes_gateway_api {
+        if !kube_gateway_api_list(cfg, client, "HTTPRoute", "httproutes", gateway_api, gateway_err) ||
+            !kube_gateway_api_list(cfg, client, "GRPCRoute", "grpcroutes", gateway_api, gateway_err) ||
+            !kube_gateway_api_list(cfg, client, "TCPRoute", "tcproutes", gateway_api, gateway_err) ||
+            !kube_gateway_api_list(cfg, client, "TLSRoute", "tlsroutes", gateway_api, gateway_err) {
+            return false;
+        }
     }
+    for route in overlay.routes { out.append(span_slice(overlay.bytes, route.acl)); }
+    if cfg.kubernetes_gateway_api && !gateway_api_snapshot_render(gateway_api, out) { return false; }
     return true;
 }
