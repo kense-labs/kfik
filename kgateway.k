@@ -74,6 +74,7 @@ import .gateway.docker_provider;
 import .gateway.box_scale;
 import .gateway.kubernetes_scale;
 import .gateway.kubernetes_ingress;
+import .gateway.gateway_api;
 import .gateway.kubernetes_exec;
 import .gateway.kubernetes_gcp;
 import .gateway.kubernetes_gcp_path;
