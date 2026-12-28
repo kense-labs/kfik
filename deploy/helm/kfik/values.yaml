@@ -23,6 +23,12 @@ service:
   preferSameNode: false
   port: 8080
 
+# Gateway API resources are opt-in. Keep this disabled for installations that
+# expose Kfik through an existing Ingress or Gateway controller.
+gatewayApi:
+  enabled: false
+  routes: []
+
 securityContext:
   runAsNonRoot: true
   runAsUser: 10001

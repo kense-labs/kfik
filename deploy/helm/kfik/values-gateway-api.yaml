@@ -1,0 +1,27 @@
+gatewayApi:
+  enabled: true
+  routes:
+    - name: kfik-http
+      kind: HTTPRoute
+      parentRefs:
+        - name: public-gateway
+          sectionName: https
+      hostnames:
+        - api.example.test
+      path: /v1
+      pathType: PathPrefix
+    - name: kfik-grpc
+      kind: GRPCRoute
+      parentRefs:
+        - name: public-gateway
+          sectionName: grpc
+    - name: kfik-tcp
+      kind: TCPRoute
+      parentRefs:
+        - name: public-gateway
+          sectionName: tcp
+    - name: kfik-tls
+      kind: TLSRoute
+      parentRefs:
+        - name: public-gateway
+          sectionName: tls

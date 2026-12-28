@@ -1,0 +1,44 @@
+{{- if .Values.gatewayApi.enabled }}
+{{- range .Values.gatewayApi.routes }}
+{{- $kind := default "HTTPRoute" .kind }}
+{{- if not (has $kind (list "HTTPRoute" "GRPCRoute" "TCPRoute" "TLSRoute")) }}
+{{- fail (printf "gatewayApi.routes[%s].kind is unsupported" (default "unnamed" .name)) }}
+{{- end }}
+{{- $apiVersion := "gateway.networking.k8s.io/v1" }}
+{{- if or (eq $kind "TCPRoute") (eq $kind "TLSRoute") }}{{- $apiVersion = "gateway.networking.k8s.io/v1alpha2" }}{{- end }}
+apiVersion: {{ $apiVersion }}
+kind: {{ $kind }}
+metadata:
+  name: {{ required "gatewayApi.routes[].name is required when gatewayApi.enabled" .name | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+spec:
+  parentRefs:
+{{- range .parentRefs }}
+    - name: {{ required "gatewayApi.routes[].parentRefs[].name is required" .name | quote }}
+{{- with .namespace }}
+      namespace: {{ . | quote }}
+{{- end }}
+{{- with .sectionName }}
+      sectionName: {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- with .hostnames }}
+  hostnames:
+{{- range . }}
+    - {{ . | quote }}
+{{- end }}
+{{- end }}
+  rules:
+    -
+{{- if eq $kind "HTTPRoute" }}
+      matches:
+        - path:
+            type: {{ default "PathPrefix" .pathType | quote }}
+            value: {{ default "/" .path | quote }}
+{{- end }}
+      backendRefs:
+        - name: {{ default $.Release.Name .serviceName | quote }}
+          port: {{ default $.Values.service.port .servicePort }}
+---
+{{- end }}
+{{- end }}
