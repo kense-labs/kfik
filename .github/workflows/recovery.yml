@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: recovery-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/ci/recovery-') }}
 
 jobs:
   drill:
@@ -74,14 +74,17 @@ jobs:
           kubectl wait node --all --for=condition=Ready --timeout=120s
           kubectl get nodes -o wide | tee evidence/nodes.txt
       - name: Cross-version WAL, audit, snapshots, usage and PVC restore
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/drill-pvc.sh evidence/pvc
       - name: Signed Helm rollout and rollback
         if: ${{ !cancelled() && steps.cluster.outcome == 'success' }}
+        timeout-minutes: 8
         run: scripts/drill-kubernetes.sh evidence/helm
       - name: SIGKILL, connection drain and node failure
         if: ${{ !cancelled() && steps.cluster.outcome == 'success' }}
+        timeout-minutes: 8
         run: scripts/drill-failures.sh evidence/failures
       - name: Remove disposable cluster
         if: always()

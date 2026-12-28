@@ -128,18 +128,12 @@ jobs:
           version: v3.17.3
 
       - name: Render and validate Kubernetes manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           /usr/bin/python3 -B tests/helm_upgrade_test.py
-          helm lint deploy/helm/kfik
-          helm template kfik deploy/helm/kfik --namespace kfik |
-            docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7 \
-              -strict -summary -ignore-missing-schemas -
-          helm lint deploy/helm/kfik --values deploy/helm/kfik/values-dev.yaml
-          helm template kfik-dev deploy/helm/kfik --namespace kfik-dev \
-            --values deploy/helm/kfik/values-dev.yaml |
-            docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7 \
-              -strict -summary -ignore-missing-schemas -
+          bash scripts/check-helm.sh
 
   build-and-test:
     name: Build & Test (${{ matrix.platform }})
