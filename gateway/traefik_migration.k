@@ -411,7 +411,8 @@ fn traefik_emit_gateway_yaml_route(
 ) -> bool
     requires router_name.len <= 63 && rule.len <= 4096 && service_name.len <= 253 && service_url.len <= 2048
 {
-    if !kube_dns_name(router_name, true) || !migration_safe_backend_host(service_name) {
+    var backend_name: u8[>..] = []; var backend_namespace: u8[>..] = [];
+    if !kube_dns_name(router_name, true) || !gateway_api_backend_parts(service_name, backend_name, backend_namespace) {
         report.append("blocking traefik Gateway API mapping: unsafe router or service name\n"); return false;
     }
     var host: u8[>..] = []; var path: u8[>..] = [];
@@ -427,7 +428,8 @@ fn traefik_emit_gateway_yaml_route(
     write_acl_quoted_str(out, host);
     out.append("\n  rules:\n    - matches:\n        - path:\n            type: PathPrefix\n            value: ");
     write_acl_quoted_str(out, path);
-    out.append("\n      backendRefs:\n        - name: "); write_acl_quoted_str(out, service_name);
+    out.append("\n      backendRefs:\n        - name: "); write_acl_quoted_str(out, backend_name);
+    if backend_namespace.len > 0 { out.append("\n          namespace: "); write_acl_quoted_str(out, backend_namespace); }
     out.append("\n          port: "); format(out, port); out.append("\n---\n");
     report.append("mapped traefik Gateway API HTTPRoute "); report.append(router_name); report.push('\n');
     return true;
@@ -517,7 +519,12 @@ fn traefik_emit_tcp_gateway_yaml_route(
     if !bytes_eq(host, "*") {
         out.append("\n  hostnames:\n    - "); write_acl_quoted_str(out, host);
     }
-    out.append("\n  rules:\n    - backendRefs:\n        - name: "); write_acl_quoted_str(out, service_name);
+    var backend_name: u8[>..] = []; var backend_namespace: u8[>..] = [];
+    if !gateway_api_backend_parts(service_name, backend_name, backend_namespace) {
+        report.append("blocking traefik Gateway API TCP mapping: backend must be a Service name or <service>.<namespace>.svc.cluster.local\n"); return false;
+    }
+    out.append("\n  rules:\n    - backendRefs:\n        - name: "); write_acl_quoted_str(out, backend_name);
+    if backend_namespace.len > 0 { out.append("\n          namespace: "); write_acl_quoted_str(out, backend_namespace); }
     out.append("\n          port: "); format(out, port); out.append("\n---\n");
     report.append("mapped traefik Gateway API "); report.append(kind); report.append(" ");
     report.append(router_name); report.push('\n');
@@ -644,13 +651,13 @@ fn traefik_emit_grpc_gateway_yaml_route(
     backend_service: const u8[:], port: i64, out: u8[>..]&, report: u8[>..]&,
 ) -> bool
     requires router_name.len <= 63 && host.len <= 253 && grpc_service.len <= 253 && grpc_method.len <= 253 &&
-        backend_service.len <= 63 && port > 0 && port <= 65535
+        backend_service.len <= 253 && port > 0 && port <= 65535
 {
     if !kube_dns_name(router_name, true) ||
         (host.len > 0 && !gateway_api_hostname_valid(host)) ||
         (grpc_service.len > 0 && !traefik_grpc_identifier_valid(grpc_service)) ||
         (grpc_method.len > 0 && !traefik_grpc_identifier_valid(grpc_method)) ||
-        !valid_identifier(backend_service) {
+        !migration_safe_backend_host(backend_service) {
         report.append("blocking traefik Gateway API gRPC mapping: unsafe router, host, method, or service\n"); return false;
     }
     out.append("apiVersion: gateway.networking.k8s.io/v1\nkind: GRPCRoute\nmetadata:\n  name: traefik-grpc-");
@@ -663,7 +670,12 @@ fn traefik_emit_grpc_gateway_yaml_route(
         out.append(" matches:\n        - method:\n            type: Exact\n            service: "); write_acl_quoted_str(out, grpc_service);
         if grpc_method.len > 0 { out.append("\n            method: "); write_acl_quoted_str(out, grpc_method); }
     }
-    out.append("\n      backendRefs:\n        - name: "); write_acl_quoted_str(out, backend_service);
+    var backend_name: u8[>..] = []; var backend_namespace: u8[>..] = [];
+    if !gateway_api_backend_parts(backend_service, backend_name, backend_namespace) {
+        report.append("blocking traefik Gateway API gRPC mapping: backend must be a Service name or <service>.<namespace>.svc.cluster.local\n"); return false;
+    }
+    out.append("\n      backendRefs:\n        - name: "); write_acl_quoted_str(out, backend_name);
+    if backend_namespace.len > 0 { out.append("\n          namespace: "); write_acl_quoted_str(out, backend_namespace); }
     out.append("\n          port: "); format(out, port); out.append("\n---\n");
     report.append("mapped traefik Gateway API GRPCRoute "); report.append(router_name); report.push('\n');
     return true;

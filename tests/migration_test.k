@@ -61,7 +61,13 @@ fn main() {
     var dotted_report: u8[>..] = [];
     let dotted = "http {\n server {\n  server_name dotted.example;\n  location / {\n   proxy_pass http://backend.default.svc.cluster.local:8080;\n  }\n }\n}\n";
     assert(kgateway::migration_nginx_import_gateway_yaml(dotted, dotted_yaml, dotted_report));
-    assert(kgateway::find_bytes(dotted_yaml, "name: \"backend.default.svc.cluster.local\"") >= 0);
+    assert(kgateway::find_bytes(dotted_yaml, "name: \"backend\"") >= 0);
+    assert(kgateway::find_bytes(dotted_yaml, "namespace: \"default\"") >= 0);
+    assert(kgateway::find_bytes(dotted_yaml, "backend.default.svc.cluster.local") < 0);
+    var bad_fqdn_yaml: u8[>..] = [];
+    var bad_fqdn_report: u8[>..] = [];
+    let bad_fqdn = "http { server { server_name bad.example; location / { proxy_pass http://backend.other.example:8080; } } }\n";
+    assert(!kgateway::migration_nginx_import_gateway_yaml(bad_fqdn, bad_fqdn_yaml, bad_fqdn_report));
     var bad_yaml: u8[>..] = [];
     var bad_yaml_report: u8[>..] = [];
     assert(!kgateway::migration_nginx_import_gateway_yaml("http { server { server_name x.example; location / { proxy_pass $backend; } } }\n", bad_yaml, bad_yaml_report));

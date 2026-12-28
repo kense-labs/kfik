@@ -43,7 +43,9 @@ fn main() {
     var fqdn_report: u8[>..] = [];
     let fqdn_acl = "services \"backend.default.svc.cluster.local\" { load_balancer { servers = [\"http://backend.default.svc.cluster.local:8080\"] } }\nrouters \"api\" { rule = \"Host(`api.example.test`)\" service = \"backend.default.svc.cluster.local\" }\n";
     assert(kgateway::migration_traefik_acl_to_gateway_yaml(fqdn_acl, fqdn_yaml, fqdn_report));
-    assert(kgateway::find_bytes(fqdn_yaml, "backend.default.svc.cluster.local") >= 0);
+    assert(kgateway::find_bytes(fqdn_yaml, "name: \"backend\"") >= 0);
+    assert(kgateway::find_bytes(fqdn_yaml, "namespace: \"default\"") >= 0);
+    assert(kgateway::find_bytes(fqdn_yaml, "backend.default.svc.cluster.local") < 0);
     var dynamic_yaml: u8[>..] = [];
     var dynamic_report: u8[>..] = [];
     let dynamic_acl = "services \"api\" { load_balancer { servers = [\"http://api:8080\"] } }\nrouters \"api\" { rule = \"Host(`api.example.test`) && Method(`GET`)\" service = \"api\" }\n";

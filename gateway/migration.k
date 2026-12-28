@@ -399,6 +399,26 @@ fn migration_parse_backend_url(url: const u8[:], host: u8[>..]&, port: i64&) -> 
     return true;
 }
 
+// Convert only Kubernetes Service FQDNs to Gateway API cross-namespace refs.
+// Other dotted names are rejected because backendRefs.name is a DNS label.
+fn gateway_api_backend_parts(value: const u8[:], name: u8[>..]&, namespace_name: u8[>..]&) -> bool
+    requires value.len <= 253
+{
+    name.clear(); namespace_name.clear();
+    let suffix = ".svc.cluster.local";
+    if ends_with(value, suffix) {
+        let stem = value[..value.len - suffix.len];
+        let dot = find_byte(stem, '.');
+        if dot <= 0 || dot + 1 >= stem.len || find_byte(stem[dot + 1..], '.') >= 0 { return false; }
+        let service = stem[..dot]; let ns = stem[dot + 1..];
+        if !migration_safe_backend_host(service) || !migration_safe_backend_host(ns) ||
+            find_byte(service, '.') >= 0 || find_byte(ns, '.') >= 0 { return false; }
+        name.append(service); namespace_name.append(ns); return true;
+    }
+    if !migration_safe_backend_host(value) || find_byte(value, '.') >= 0 { return false; }
+    name.append(value); return true;
+}
+
 fn migration_safe_backend_host(value: const u8[:]) -> bool
     requires value.len <= 255
 {
@@ -432,7 +452,13 @@ fn migration_emit_gateway_yaml_route(
     out.append("apiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nmetadata:\n  name: nginx-"); out.append(host); out.append("-"); format(out, route_index);
     out.append("\n  namespace: default\nspec:\n  parentRefs:\n    - name: public-gateway\n  hostnames:\n    - "); write_acl_quoted_str(out, host);
     out.append("\n  rules:\n    - matches:\n        - path:\n            type: PathPrefix\n            value: "); write_acl_quoted_str(out, path);
-    out.append("\n      backendRefs:\n        - name: "); write_acl_quoted_str(out, backend); out.append("\n          port: "); format(out, port); out.append("\n---\n");
+    var backend_name: u8[>..] = []; var backend_namespace: u8[>..] = [];
+    if !gateway_api_backend_parts(backend, backend_name, backend_namespace) {
+        report.append("blocking nginx Gateway API mapping: backend must be a Service name or <service>.<namespace>.svc.cluster.local\n"); return false;
+    }
+    out.append("\n      backendRefs:\n        - name: "); write_acl_quoted_str(out, backend_name);
+    if backend_namespace.len > 0 { out.append("\n          namespace: "); write_acl_quoted_str(out, backend_namespace); }
+    out.append("\n          port: "); format(out, port); out.append("\n---\n");
     report.append("mapped nginx Gateway API HTTPRoute "); report.append(host); report.append(" "); report.append(path); report.push('\n');
     return true;
 }
@@ -581,7 +607,12 @@ fn migration_emit_stream_gateway_yaml_route(
     if tls_passthrough && server_host.len > 0 {
         out.append("\n  hostnames:\n    - "); write_acl_quoted_str(out, server_host);
     }
-    out.append("\n  rules:\n    - backendRefs:\n        - name: "); write_acl_quoted_str(out, backend);
+    var backend_name: u8[>..] = []; var backend_namespace: u8[>..] = [];
+    if !gateway_api_backend_parts(backend, backend_name, backend_namespace) {
+        report.append("blocking nginx stream Gateway API mapping: backend must be a Service name or <service>.<namespace>.svc.cluster.local\n"); return false;
+    }
+    out.append("\n  rules:\n    - backendRefs:\n        - name: "); write_acl_quoted_str(out, backend_name);
+    if backend_namespace.len > 0 { out.append("\n          namespace: "); write_acl_quoted_str(out, backend_namespace); }
     out.append("\n          port: "); format(out, backend_port); out.append("\n---\n");
     report.append("mapped nginx stream Gateway API "); report.append(kind); report.append(" listen="); format(report, listen_port); report.push('\n');
     return true;
@@ -757,7 +788,13 @@ fn migration_emit_grpc_gateway_yaml_route(
         if method.len > 0 { out.append("\n            method: "); write_acl_quoted_str(out, method); }
         out.append("\n      ");
     }
-    out.append("backendRefs:\n        - name: "); write_acl_quoted_str(out, backend); out.append("\n          port: "); format(out, port); out.append("\n---\n");
+    var backend_name: u8[>..] = []; var backend_namespace: u8[>..] = [];
+    if !gateway_api_backend_parts(backend, backend_name, backend_namespace) {
+        report.append("blocking nginx gRPC Gateway API mapping: backend must be a Service name or <service>.<namespace>.svc.cluster.local\n"); return false;
+    }
+    out.append("backendRefs:\n        - name: "); write_acl_quoted_str(out, backend_name);
+    if backend_namespace.len > 0 { out.append("\n          namespace: "); write_acl_quoted_str(out, backend_namespace); }
+    out.append("\n          port: "); format(out, port); out.append("\n---\n");
     report.append("mapped nginx gRPC Gateway API GRPCRoute "); report.append(host); report.append(" "); report.append(path); report.push('\n');
     return true;
 }
