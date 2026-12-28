@@ -531,6 +531,7 @@ fn migration_traefik_tcp_labels_gateway_yaml(text: const u8[:], out: u8[>..]&, r
     var router_name: u8[>..] = []; var router_rule: u8[>..] = [];
     var router_service: u8[>..] = []; var service_name: u8[>..] = [];
     var service_port: u8[>..] = []; var host: u8[>..] = [];
+    var seen_rule = false; var seen_router_service = false; var seen_tls = false; var seen_service_port = false;
     var tls = false; var pos: i64 = 0;
     while pos <= text.len {
         let end0 = find_byte(text, '\n', pos); let end = if end0 < 0 { text.len } else { end0 };
@@ -553,11 +554,18 @@ fn migration_traefik_tcp_labels_gateway_yaml(text: const u8[:], out: u8[>..]&, r
                     report.append("blocking traefik Gateway API TCP mapping: multiple routers are unsupported\n"); return false;
                 }
                 if router_name.len == 0 { router_name.append(p3); }
-                if bytes_eq(p4, "rule") { router_rule.clear(); router_rule.append(value); }
-                else if bytes_eq(p4, "service") { router_service.clear(); router_service.append(value); }
+                if bytes_eq(p4, "rule") {
+                    if seen_rule { report.append("blocking traefik Gateway API TCP mapping: duplicate router rule\n"); return false; }
+                    router_rule.clear(); router_rule.append(value); seen_rule = true;
+                }
+                else if bytes_eq(p4, "service") {
+                    if seen_router_service { report.append("blocking traefik Gateway API TCP mapping: duplicate router service\n"); return false; }
+                    router_service.clear(); router_service.append(value); seen_router_service = true;
+                }
                 else if bytes_eq(p4, "tls") {
+                    if seen_tls { report.append("blocking traefik Gateway API TCP mapping: duplicate tls setting\n"); return false; }
                     if !bytes_eq(value, "true") && !bytes_eq(value, "false") { report.append("blocking traefik Gateway API TCP mapping: tls must be boolean\n"); return false; }
-                    tls = bytes_eq(value, "true");
+                    tls = bytes_eq(value, "true"); seen_tls = true;
                 } else { report.append("blocking traefik Gateway API TCP mapping: unsupported router label\n"); return false; }
             } else if traefik_section_part(key, 2, p2) && bytes_eq(p2, "services") &&
                 traefik_section_part(key, 3, p3) && traefik_section_part(key, 4, p4) &&
@@ -568,7 +576,9 @@ fn migration_traefik_tcp_labels_gateway_yaml(text: const u8[:], out: u8[>..]&, r
                     report.append("blocking traefik Gateway API TCP mapping: multiple services are unsupported\n"); return false;
                 }
                 if service_name.len == 0 { service_name.append(p3); }
+                if seen_service_port { report.append("blocking traefik Gateway API TCP mapping: duplicate service port\n"); return false; }
                 service_port.clear(); service_port.append(value);
+                seen_service_port = true;
             } else {
                 report.append("blocking traefik Gateway API TCP mapping: unsupported label\n"); return false;
             }
