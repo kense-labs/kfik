@@ -715,6 +715,29 @@ fn migration_parse_grpc_backend_url(url: const u8[:], host: u8[>..]&, port: i64&
     return true;
 }
 
+fn migration_grpc_listen_options_valid(line: const u8[:], tls_termination: bool&, http2: bool&) -> bool
+    requires line.len <= 4096
+{
+    var name: u8[>..] = []; var endpoint: u8[>..] = []; var option: u8[>..] = [];
+    let p1, ok1 = migration_next_token(line, 0, name);
+    let p2, ok2 = migration_next_token(line, p1, endpoint);
+    if !ok1 || !ok2 || !bytes_eq(name, "listen") { return false; }
+    var pos = p2;
+    while true {
+        let next, has_option = migration_next_token(line, pos, option);
+        if !has_option { return true; }
+        if bytes_eq(option, "ssl") {
+            if tls_termination { return false; }
+            tls_termination = true;
+        } else if bytes_eq(option, "http2") {
+            if http2 { return false; }
+            http2 = true;
+        } else { return false; }
+        pos = next;
+    }
+    return false;
+}
+
 fn migration_emit_grpc_gateway_yaml_route(
     host: const u8[:], path: const u8[:], backend_url: const u8[:], route_index: i64,
     out: u8[>..]&, report: u8[>..]&,
@@ -745,7 +768,7 @@ fn migration_nginx_import_grpc_gateway_yaml(text: const u8[:], out: u8[>..]&, re
     out.clear(); report.clear();
     var in_http = false; var in_server = false; var in_location = false; var outer_blocks: i64 = 0;
     var server_host: u8[>..] = []; var location_path: u8[>..] = []; var grpc_backend: u8[>..] = [];
-    var listen_port: i64 = 0; var listen_tls = false; var route_index: i64 = 0; var pos: i64 = 0;
+    var listen_port: i64 = 0; var listen_tls = false; var listen_http2 = false; var route_index: i64 = 0; var pos: i64 = 0;
     while pos <= text.len {
         var end = find_byte(text, '\n', pos); if end < 0 { end = text.len; }
         let line = trim_ascii(text[pos..end]);
@@ -754,7 +777,7 @@ fn migration_nginx_import_grpc_gateway_yaml(text: const u8[:], out: u8[>..]&, re
             else if starts_with(line, "stream {") { report.append("blocking nginx gRPC Gateway API mapping: stream is not an HTTP/2 gRPC route\n"); return false; }
             else if starts_with(line, "server {") {
                 if !in_http || in_server { report.append("blocking nginx gRPC Gateway API mapping: server must be inside http\n"); return false; }
-                in_server = true; listen_port = 0; listen_tls = false; server_host.clear();
+                in_server = true; listen_port = 0; listen_tls = false; listen_http2 = false; server_host.clear();
             } else if starts_with(line, "location ") {
                 if !in_server || in_location { report.append("blocking nginx gRPC Gateway API mapping: invalid location nesting\n"); return false; }
                 var name: u8[>..] = []; var value: u8[>..] = [];
@@ -762,7 +785,7 @@ fn migration_nginx_import_grpc_gateway_yaml(text: const u8[:], out: u8[>..]&, re
                 location_path.clear(); location_path.append(value); grpc_backend.clear(); in_location = true;
             } else if line[0] == '}' {
                 if in_location {
-                    if listen_port == 0 || grpc_backend.len == 0 { report.append("blocking nginx gRPC Gateway API mapping: gRPC server requires listen and grpc_pass\n"); return false; }
+                    if listen_port == 0 || !listen_http2 || grpc_backend.len == 0 { report.append("blocking nginx gRPC Gateway API mapping: gRPC server requires listen http2 and grpc_pass\n"); return false; }
                     route_index++; if !migration_emit_grpc_gateway_yaml_route(server_host, location_path, grpc_backend, route_index, out, report) { return false; }
                     in_location = false; location_path.clear(); grpc_backend.clear();
                 } else if in_server { in_server = false; server_host.clear(); }
@@ -777,7 +800,7 @@ fn migration_nginx_import_grpc_gateway_yaml(text: const u8[:], out: u8[>..]&, re
                     if server_host.len > 0 { report.append("blocking nginx gRPC Gateway API mapping: duplicate server_name\n"); return false; }
                     server_host.append(value);
                 } else if bytes_eq(name, "listen") && !in_location {
-                    if listen_port != 0 || !migration_parse_stream_listen(value, listen_port, listen_tls) || !migration_stream_listen_options_valid(line, listen_tls) { report.append("blocking nginx gRPC Gateway API mapping: invalid or unsupported listen\n"); return false; }
+                    if listen_port != 0 || !migration_parse_stream_listen(value, listen_port, listen_tls) || !migration_grpc_listen_options_valid(line, listen_tls, listen_http2) { report.append("blocking nginx gRPC Gateway API mapping: invalid or unsupported listen\n"); return false; }
                     if listen_tls { report.append("blocking nginx gRPC Gateway API mapping: TLS termination is not expressed by GRPCRoute\n"); return false; }
                 } else if bytes_eq(name, "ssl_certificate") || bytes_eq(name, "ssl_certificate_key") {
                     report.append("blocking nginx gRPC Gateway API mapping: TLS termination is not expressed by GRPCRoute\n"); return false;

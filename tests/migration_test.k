@@ -94,7 +94,7 @@ fn main() {
     assert(kgateway::find_bytes(stream_bad_report, "unsupported listen option") >= 0);
     var grpc_yaml: u8[>..] = [];
     var grpc_report: u8[>..] = [];
-    let grpc_source = "http {\n server {\n  listen 8080;\n  server_name grpc.example.test;\n  location /acme.Echo/Echo {\n   grpc_pass grpc://grpc-backend:50051;\n  }\n }\n}\n";
+    let grpc_source = "http {\n server {\n  listen 8080 http2;\n  server_name grpc.example.test;\n  location /acme.Echo/Echo {\n   grpc_pass grpc://grpc-backend:50051;\n  }\n }\n}\n";
     assert(kgateway::migration_nginx_import_grpc_gateway_yaml(grpc_source, grpc_yaml, grpc_report));
     assert(kgateway::find_bytes(grpc_yaml, "kind: GRPCRoute") >= 0);
     assert(kgateway::find_bytes(grpc_yaml, "grpc.example.test") >= 0);
@@ -103,17 +103,19 @@ fn main() {
     assert(kgateway::find_bytes(grpc_yaml, "port: 50051") >= 0);
     var h2c_yaml: u8[>..] = [];
     var h2c_report: u8[>..] = [];
-    let h2c_source = "http {\n server {\n  listen 8080;\n  server_name h2c.example.test;\n  location / {\n   grpc_pass h2c://grpc-backend:50052;\n  }\n }\n}\n";
+    let h2c_source = "http {\n server {\n  listen 8080 http2;\n  server_name h2c.example.test;\n  location / {\n   grpc_pass h2c://grpc-backend:50052;\n  }\n }\n}\n";
     assert(kgateway::migration_nginx_import_grpc_gateway_yaml(h2c_source, h2c_yaml, h2c_report));
     assert(kgateway::find_bytes(h2c_yaml, "kind: GRPCRoute") >= 0);
     assert(kgateway::find_bytes(h2c_yaml, "port: 50052") >= 0);
     var grpc_bad_yaml: u8[>..] = [];
     var grpc_bad_report: u8[>..] = [];
-    assert(!kgateway::migration_nginx_import_grpc_gateway_yaml("http {\n server {\n  listen 8080;\n  server_name grpc.example.test;\n  location / {\n   proxy_pass http://grpc-backend:50051;\n  }\n }\n}\n", grpc_bad_yaml, grpc_bad_report));
+    assert(!kgateway::migration_nginx_import_grpc_gateway_yaml("http {\n server {\n  listen 8080;\n  server_name grpc.example.test;\n  location / {\n   grpc_pass grpc://grpc-backend:50051;\n  }\n }\n}\n", grpc_bad_yaml, grpc_bad_report));
+    assert(kgateway::find_bytes(grpc_bad_report, "listen http2") >= 0);
+    assert(!kgateway::migration_nginx_import_grpc_gateway_yaml("http {\n server {\n  listen 8080 http2;\n  server_name grpc.example.test;\n  location / {\n   proxy_pass http://grpc-backend:50051;\n  }\n }\n}\n", grpc_bad_yaml, grpc_bad_report));
     assert(kgateway::find_bytes(grpc_bad_report, "proxy_pass") >= 0);
-    assert(!kgateway::migration_nginx_import_grpc_gateway_yaml("http {\n server {\n  listen 443 ssl;\n  server_name grpc.example.test;\n  location / {\n   grpc_pass grpc://grpc-backend:50051;\n  }\n }\n}\n", grpc_bad_yaml, grpc_bad_report));
+    assert(!kgateway::migration_nginx_import_grpc_gateway_yaml("http {\n server {\n  listen 443 ssl http2;\n  server_name grpc.example.test;\n  location / {\n   grpc_pass grpc://grpc-backend:50051;\n  }\n }\n}\n", grpc_bad_yaml, grpc_bad_report));
     assert(kgateway::find_bytes(grpc_bad_report, "TLS termination") >= 0);
-    assert(!kgateway::migration_nginx_import_grpc_gateway_yaml("http {\n server {\n  listen 8080;\n  server_name grpc.example.test;\n  location / {\n   grpc_pass $backend;\n  }\n }\n}\n", grpc_bad_yaml, grpc_bad_report));
+    assert(!kgateway::migration_nginx_import_grpc_gateway_yaml("http {\n server {\n  listen 8080 http2;\n  server_name grpc.example.test;\n  location / {\n   grpc_pass $backend;\n  }\n }\n}\n", grpc_bad_yaml, grpc_bad_report));
     assert(kgateway::find_bytes(grpc_bad_report, "grpc:// or h2c://") >= 0);
     write_stdout("migration_test: ALL PASSED\n");
 }
