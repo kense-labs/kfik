@@ -27,3 +27,4 @@ check_chart() {
 check_chart kfik
 check_chart kfik-dev --values deploy/helm/kfik/values-dev.yaml
 check_chart kfik --set legacySelector=true,persistence.enabled=true
+check_chart kfik --kube-version 1.36.0 --set service.preferSameNode=true

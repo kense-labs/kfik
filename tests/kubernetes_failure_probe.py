@@ -1,4 +1,5 @@
 """HTTP origin and live clients for the isolated Kubernetes failure drill."""
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import http.server
 import json
@@ -78,23 +79,43 @@ def drain(host):
     print(json.dumps({"victim": host, "seconds_until_refusal": elapsed, "sse_complete": True}))
 
 
-def monitor(host):
-    while not Path("/tmp/stop").exists():
-        phase = "detecting"
-        for name in ("restored", "isolated"):
-            if Path("/tmp", name).exists():
-                phase = name
-                break
-        start = time.monotonic()
-        try:
-            request(host)
-            result = "ok"
-        except (OSError, http.client.HTTPException) as error:
-            result = type(error).__name__
-        print(json.dumps({
-            "phase": phase, "time": time.time(), "result": result, "latency": time.monotonic() - start,
-        }), flush=True)
-        time.sleep(.2)
+def sample(host, route, seq, phase, sent):
+    start = time.monotonic()
+    try:
+        request(host)
+        result = "ok"
+    except (OSError, http.client.HTTPException) as error:
+        result = type(error).__name__
+    return dict(seq=seq, route=route, phase=phase, sent=sent, delay=start - sent,
+                latency=time.monotonic() - start, result=result)
+
+
+def monitor(baseline, preferred):
+    # One fresh request per route every 200 ms, even when previous calls time out.
+    # All times, including phase markers, are on the probe Pod's monotonic clock.
+    with ThreadPoolExecutor(max_workers=32) as pool:
+        due = time.monotonic()
+        seq = 0
+        pending = []
+        while not Path("/tmp/stop").exists():
+            phase = Path("/tmp/phase").read_text().strip()
+            sent = time.monotonic()
+            for route, host in (("baseline", baseline), ("preferred", preferred)):
+                pending.append(pool.submit(sample, host, route, seq, phase, sent))
+            while pending and pending[0].done():
+                print(json.dumps(pending.pop(0).result()), flush=True)
+            seq += 1
+            due += .2
+            time.sleep(max(0, due - time.monotonic()))
+        for job in pending:
+            print(json.dumps(job.result()), flush=True)
+
+
+def mark(phase):
+    marker = Path("/tmp/phase.new")
+    marker.write_text(phase)
+    marker.replace("/tmp/phase")
+    print(json.dumps({"event": phase, "at": time.monotonic()}))
 
 
 if __name__ == "__main__":
@@ -108,6 +129,8 @@ if __name__ == "__main__":
     elif mode == "drain":
         drain(sys.argv[2])
     elif mode == "monitor":
-        monitor(sys.argv[2])
+        monitor(*sys.argv[2:])
+    elif mode == "mark":
+        mark(sys.argv[2])
     else:
         raise ValueError(mode)

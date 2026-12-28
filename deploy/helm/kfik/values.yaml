@@ -18,6 +18,9 @@ serviceAccount:
 
 service:
   type: ClusterIP
+  # Opt in only where clients and gateways share nodes with spare capacity.
+  # Kubernetes 1.34+ with PreferSameTrafficDistribution and compatible proxy.
+  preferSameNode: false
   port: 8080
 
 securityContext:

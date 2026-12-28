@@ -43,14 +43,19 @@ routers "origin" { rule = "PathPrefix(\`/\`)" service = "origin" }
 services "origin" { load_balancer { servers = [{ url = "http://$origin:9000" }] } }
 EOF
 helm --kubeconfig "$cfg" --kube-context "$ctx" -n "$ns" install kfik deploy/helm/kfik \
-    --set-string image.digest="$digest" --set-file config="$out/gateway.acl" --wait --timeout 3m
+    --set service.preferSameNode=true --set-string image.digest="$digest" --set-file config="$out/gateway.acl" --wait --timeout 3m
 service=$(kc get svc kfik -o jsonpath='{.spec.clusterIP}')
+# Only trafficDistribution differs. Both Services target the same Deployment.
+kc get svc kfik -o json | jq -e '.spec.trafficDistribution == "PreferSameNode"'
+kc get svc kfik -o json | jq '{apiVersion:"v1",kind:"Service",metadata:{name:"baseline"},
+    spec:(.spec | {ports,selector,type})}' | kc create -f -
+baseline=$(kc get svc baseline -o jsonpath='{.spec.clusterIP}')
 wait_endpoints() {
-    local file=$1 expected
+    local file=$1 expected name=${SERVICE_NAME:-kfik}
     shift
     expected=$(printf '%s\n' "$@" | jq -R . | jq -sc 'sort')
     for _ in {1..30}; do
-        kc get endpointslices -l kubernetes.io/service-name=kfik -o json |
+        kc get endpointslices -l kubernetes.io/service-name="$name" -o json |
             jq -c '[.items[].endpoints[] | select(.conditions.ready) | .addresses[]] | sort' > "$out/$file"
         if [[ $(cat "$out/$file") == "$expected" ]]; then return; fi
         sleep 1
@@ -103,36 +108,43 @@ kc wait --for=delete "pod/$victim" --timeout=60s
 snapshot drained
 jq -se '.[0][0].uid != .[1][0].uid and .[0][1].uid == .[1][1].uid' "$out/restarted.json" "$out/drained.json"
 
-# A frozen worker stops heartbeats and traffic. Record failures until the node controller
-# removes it. Do not require lossless failover during Kubernetes failure detection.
-client monitor "$service" > "$out/requests.jsonl" &
+# Check that the intended routing hints exist before fault injection.
+SERVICE_NAME=baseline wait_endpoints baseline.json "$target" "$survivor"
+kc get endpointslices -l kubernetes.io/service-name=kfik -o json |
+    jq '[.items[].endpoints[] | select(.conditions.ready) | {nodeName,addresses,hints}]' > "$out/hints.json"
+jq -e 'length==2 and all(.nodeName as $node | any(.hints.forNodes[]?; .name == $node))' "$out/hints.json"
+client check "$baseline" "$service"
+mark() { client mark "$1" >> "$out/timeline.jsonl"; }
+mark warmup
+client monitor "$baseline" "$service" > "$out/requests.jsonl" &
 traffic=$!
-for _ in {1..30}; do
-    [[ -s "$out/requests.jsonl" ]] && break
+for _ in {1..50}; do
+    if [[ $(wc -l < "$out/requests.jsonl") -ge 10 ]]; then break; fi
+    kill -0 "$traffic"
     sleep .2
 done
-jq -e '.result == "ok"' "$out/requests.jsonl"
+[[ $(wc -l < "$out/requests.jsonl") -ge 10 ]]
+mark detecting
 paused=yes
 docker pause "$agent"
 kc wait "node/$agent" --for=condition=Ready=Unknown --timeout=120s
 kc get nodes -o wide > "$out/unavailable.txt"
 wait_endpoints available.json "$survivor"
+SERVICE_NAME=baseline wait_endpoints baseline-available.json "$survivor"
+# Keep measuring both routes during kube-proxy convergence.
 sleep 3
-kc exec probe -- touch /tmp/isolated
-client check "$survivor" "$service"
-sleep 1
+mark isolated
+client check "$survivor" "$service" "$baseline"
+sleep 3
 docker unpause "$agent"
 paused=no
 kc wait "node/$agent" --for=condition=Ready --timeout=120s
 kc wait --for=condition=Ready pod -l app.kubernetes.io/instance=kfik --timeout=120s
 snapshot restored
-kc exec probe -- touch /tmp/restored
-sleep 1
+SERVICE_NAME=baseline wait_endpoints baseline-restored.json "$target" "$survivor"
+mark restored
+sleep 3
 kc exec probe -- touch /tmp/stop
 wait "$traffic"
-jq -s 'group_by(.phase) | map({key:.[0].phase, value:{
-    requests:length, failed:map(select(.result != "ok"))|length,
-    maximum_seconds:map(.latency)|max}}) | from_entries' "$out/requests.jsonl" | tee "$out/traffic.json"
-jq -e '.detecting.requests > .detecting.failed and .isolated.requests > 0 and .isolated.failed == 0 and
-    .restored.requests > 0 and .restored.failed == 0' "$out/traffic.json"
-echo 'PASS SIGKILL restart, SSE drain and worker outage recovery'
+python3 -B tests/failure_metrics.py "$out"
+echo 'PASS SIGKILL restart, SSE drain and paired node failure recovery'

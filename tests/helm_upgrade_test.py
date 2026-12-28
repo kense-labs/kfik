@@ -54,6 +54,15 @@ class ChartUpgradeTest(unittest.TestCase):
             self.assertGreater(pod["terminationGracePeriodSeconds"], 5)
             self.assertEqual(objects["Service"]["spec"]["ports"][0]["name"], "http")
 
+    def test_node_preference(self):
+        args = ("--set", "service.preferSameNode=true", "--kube-version")
+        self.assertNotIn("trafficDistribution", render()["Service"]["spec"])
+        spec = render(*args, "1.36.0")["Service"]["spec"]
+        self.assertEqual(spec["trafficDistribution"], "PreferSameNode")
+        self.assertNotIn("internalTrafficPolicy", spec)
+        with self.assertRaises(subprocess.CalledProcessError):
+            render(*args, "1.33.0")
+
     def test_config_only_rollout(self):
         def checksum(*args):
             pod = render(*args)["Deployment"]["spec"]["template"]["metadata"]
