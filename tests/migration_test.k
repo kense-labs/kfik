@@ -90,5 +90,7 @@ fn main() {
     assert(kgateway::find_bytes(stream_bad_report, "TLS termination") >= 0);
     assert(!kgateway::migration_nginx_import_stream_gateway_yaml("stream {\n server {\n  listen 9000;\n  proxy_pass $backend;\n }\n}\n", stream_bad_yaml, stream_bad_report));
     assert(kgateway::find_bytes(stream_bad_report, "direct tcp/http") >= 0);
+    assert(!kgateway::migration_nginx_import_stream_gateway_yaml("stream {\n server {\n  listen 9000 reuseport;\n  proxy_pass tcp://backend:9001;\n }\n}\n", stream_bad_yaml, stream_bad_report));
+    assert(kgateway::find_bytes(stream_bad_report, "unsupported listen option") >= 0);
     write_stdout("migration_test: ALL PASSED\n");
 }

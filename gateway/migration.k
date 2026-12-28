@@ -512,6 +512,21 @@ fn migration_parse_stream_listen(value: const u8[:], port: i64&, tls_termination
     return true;
 }
 
+fn migration_stream_listen_options_valid(line: const u8[:], tls_termination: bool&) -> bool
+    requires line.len <= 4096
+{
+    var name: u8[>..] = []; var endpoint: u8[>..] = []; var option: u8[>..] = []; var extra: u8[>..] = [];
+    let p1, ok1 = migration_next_token(line, 0, name);
+    let p2, ok2 = migration_next_token(line, p1, endpoint);
+    if !ok1 || !ok2 || !bytes_eq(name, "listen") { return false; }
+    let p3, has_option = migration_next_token(line, p2, option);
+    if !has_option { return true; }
+    if !bytes_eq(option, "ssl") { return false; }
+    tls_termination = true;
+    let _, has_extra = migration_next_token(line, p3, extra);
+    return !has_extra;
+}
+
 fn migration_parse_stream_backend(url: const u8[:], host: u8[>..]&, port: i64&) -> bool
     requires url.len <= 2048
 {
@@ -529,18 +544,19 @@ fn migration_parse_stream_backend(url: const u8[:], host: u8[>..]&, port: i64&) 
     var host_end = if colon >= 0 { colon } else { rest.len };
     if host_end <= 0 { return false; }
     var host_value: u8[>..] = [];
-    host_value.append(rest[..host_end]);
+    for i in host_end { host_value.push(rest[i]); }
     if !migration_safe_backend_host(host_value) { return false; }
-    host.clear(); host.append(host_value);
     if colon < 0 {
         if !has_http_scheme { return false; }
         port = 80;
+        host.clear(); host.append(host_value);
         return true;
     }
     if colon + 1 >= rest.len { return false; }
     let parsed, parsed_ok = parse_uint(rest[colon + 1..]);
     if !parsed_ok || parsed <= 0 || parsed > 65535 { return false; }
     port = parsed as i64;
+    host.clear(); host.append(host_value);
     return true;
 }
 
@@ -608,7 +624,9 @@ fn migration_nginx_import_stream_gateway_yaml(text: const u8[:], out: u8[>..]&, 
                 if !migration_directive(line, name, value) { report.append("blocking nginx stream Gateway API mapping: malformed directive\n"); return false; }
                 if bytes_eq(name, "listen") {
                     if listen_port != 0 || !migration_parse_stream_listen(value, listen_port, listen_tls_termination) { report.append("blocking nginx stream Gateway API mapping: invalid listen\n"); return false; }
-                    listen_tls_termination = listen_tls_termination || migration_contains_word(line, "ssl");
+                    if !migration_stream_listen_options_valid(line, listen_tls_termination) {
+                        report.append("blocking nginx stream Gateway API mapping: unsupported listen option\n"); return false;
+                    }
                 } else if bytes_eq(name, "proxy_pass") {
                     if upstream.len > 0 { report.append("blocking nginx stream Gateway API mapping: duplicate proxy_pass\n"); return false; }
                     upstream.append(value);
