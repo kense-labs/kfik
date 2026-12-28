@@ -76,6 +76,7 @@ import .gateway.kubernetes_scale;
 import .gateway.kubernetes_ingress;
 import .gateway.gateway_api;
 import .gateway.migration;
+import .gateway.traefik_migration;
 import .gateway.kubernetes_exec;
 import .gateway.kubernetes_gcp;
 import .gateway.kubernetes_gcp_path;
