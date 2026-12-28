@@ -78,6 +78,35 @@ fn migration_contains_word(line: const u8[:], word: const u8[:]) -> bool
     return false;
 }
 
+fn migration_parse_rewrite(
+    line: const u8[:], strip_prefix: u8[>..]&, add_prefix: u8[>..]&, report: u8[>..]&,
+) -> bool
+    requires line.len <= 4096
+{
+    var name: u8[>..] = [];
+    var pattern: u8[>..] = [];
+    var replacement: u8[>..] = [];
+    var flag: u8[>..] = [];
+    var pos: i64 = 0;
+    let p1, ok1 = migration_next_token(line, pos, name); if !ok1 || !bytes_eq(name, "rewrite") { return false; }
+    let p2, ok2 = migration_next_token(line, p1, pattern);
+    let p3, ok3 = migration_next_token(line, p2, replacement);
+    let _, ok4 = migration_next_token(line, p3, flag);
+    if !ok2 || !ok3 || !ok4 || (!bytes_eq(flag, "last") && !bytes_eq(flag, "break")) ||
+        !starts_with(pattern, "^/") || !ends_with(pattern, "(.*)$") || !starts_with(replacement, "/") ||
+        !ends_with(replacement, "$1") {
+        report.append("blocking nginx mapping: rewrite requires a prefix-only last/break rule\n"); return false;
+    }
+    let old_prefix = pattern[1..pattern.len - 5];
+    let new_prefix = replacement[..replacement.len - 2];
+    if old_prefix.len == 0 || new_prefix.len == 0 || find_byte(old_prefix, '$') >= 0 || find_byte(new_prefix, '$') >= 0 {
+        report.append("blocking nginx mapping: rewrite prefix is unsafe\n"); return false;
+    }
+    strip_prefix.clear(); strip_prefix.append(old_prefix);
+    add_prefix.clear(); add_prefix.append(new_prefix);
+    return true;
+}
+
 fn migration_append_upstream_server(value: const u8[:], servers: u8[>..]&, report: u8[>..]&) -> bool
     requires true
 {
@@ -113,6 +142,7 @@ fn migration_emit_nginx_route(
     host: const u8[:], path: const u8[:], upstream: const u8[:], upstream_name: const u8[:],
     upstream_servers: const u8[:], timeout: const u8[:], listen_port: const u8[:],
     tls_enabled: bool, cert_file: const u8[:], key_file: const u8[:],
+    rewrite_strip: const u8[:], rewrite_add: const u8[:],
     out: u8[>..]&, report: u8[>..]&,
 ) -> bool {
     var resolved_servers: u8[>..] = [];
@@ -158,6 +188,10 @@ fn migration_emit_nginx_route(
     out.append(" { rule = Host("); write_acl_quoted_str(out, host);
     out.append(") && PathPrefix("); write_acl_quoted_str(out, path);
     out.append(") service = "); write_acl_quoted_str(out, service);
+    if rewrite_strip.len > 0 {
+        let strip_name = str(service, "-strip"); let add_name = str(service, "-add");
+        out.append(" middlewares = ["); write_acl_quoted_str(out, strip_name); out.append(", "); write_acl_quoted_str(out, add_name); out.append("]");
+    }
     if listen_port.len > 0 { out.append(" entrypoints = ["); write_acl_quoted_str(out, entrypoint); out.append("]"); }
     if tls_enabled { out.append(" tls = true"); }
     out.append(" }\n");
@@ -179,6 +213,8 @@ fn migration_nginx_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) ->
     var cert_file: u8[>..] = [];
     var key_file: u8[>..] = [];
     var tls_enabled = false;
+    var rewrite_strip: u8[>..] = [];
+    var rewrite_add: u8[>..] = [];
     var in_server = false;
     var in_location = false;
     var in_upstream = false;
@@ -205,6 +241,7 @@ fn migration_nginx_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) ->
                 if in_server || in_upstream { report.append("blocking nginx mapping: nested server block\n"); return false; }
                 in_server = true; host.clear(); path.clear(); upstream.clear(); timeout.clear(); listen_port.clear();
                 cert_file.clear(); key_file.clear(); tls_enabled = false;
+                rewrite_strip.clear(); rewrite_add.clear();
             } else if starts_with(line, "location ") {
                 if !in_server || in_location { report.append("blocking nginx mapping: nested or out-of-server location\n"); return false; }
                 var name: u8[>..] = []; var value: u8[>..] = [];
@@ -217,7 +254,12 @@ fn migration_nginx_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) ->
                     }
                     in_upstream = false;
                 } else if in_location {
-                    if !migration_emit_nginx_route(host, path, upstream, upstream_name, upstream_servers, timeout, listen_port, tls_enabled, cert_file, key_file, out, report) { return false; }
+                    if rewrite_strip.len > 0 {
+                        let service = str("nginx-", host); let strip_name = str(service, "-strip"); let add_name = str(service, "-add");
+                        out.append("middlewares "); write_acl_quoted_str(out, strip_name); out.append(" { kind = \"strip_prefix\" prefix = "); write_acl_quoted_str(out, rewrite_strip); out.append(" }\n");
+                        out.append("middlewares "); write_acl_quoted_str(out, add_name); out.append(" { kind = \"add_prefix\" prefix = "); write_acl_quoted_str(out, rewrite_add); out.append(" }\n");
+                    }
+                    if !migration_emit_nginx_route(host, path, upstream, upstream_name, upstream_servers, timeout, listen_port, tls_enabled, cert_file, key_file, rewrite_strip, rewrite_add, out, report) { return false; }
                     in_location = false; path.clear(); upstream.clear(); timeout.clear();
                 } else if in_server { in_server = false; host.clear(); }
                 else if outer_blocks > 0 { outer_blocks--; }
@@ -236,6 +278,9 @@ fn migration_nginx_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) ->
                 }
                 else if bytes_eq(name, "ssl_certificate") && in_server && !in_location { cert_file.clear(); cert_file.append(value); }
                 else if bytes_eq(name, "ssl_certificate_key") && in_server && !in_location { key_file.clear(); key_file.append(value); }
+                else if bytes_eq(name, "rewrite") && in_location {
+                    if !migration_parse_rewrite(line, rewrite_strip, rewrite_add, report) { return false; }
+                }
                 else if bytes_eq(name, "include") || bytes_eq(name, "default_type") ||
                     bytes_eq(name, "sendfile") || bytes_eq(name, "keepalive_timeout") || bytes_eq(name, "access_log") ||
                     bytes_eq(name, "error_log") || bytes_eq(name, "worker_processes") { }

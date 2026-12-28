@@ -30,5 +30,15 @@ fn main() {
     var tls_acl: u8[>..] = [];
     var tls_report: u8[>..] = [];
     assert(!kgateway::migration_nginx_import("http {\n server {\n listen 443 ssl;\n ssl_certificate /etc/kfik/tls.crt;\n server_name x.example;\n location / {\n proxy_pass http://backend:8080;\n }\n }\n}\n", tls_acl, tls_report));
+    var rewrite_acl: u8[>..] = [];
+    var rewrite_report: u8[>..] = [];
+    let rewrite = "http {\n server {\n server_name rewrite.example;\n location /v1/ {\n rewrite ^/v1/(.*)$ /api/$1 last;\n proxy_pass http://backend:8080;\n }\n }\n}\n";
+    assert(kgateway::migration_nginx_import(rewrite, rewrite_acl, rewrite_report));
+    assert(kgateway::find_bytes(rewrite_acl, "strip_prefix") >= 0);
+    assert(kgateway::find_bytes(rewrite_acl, "add_prefix") >= 0);
+    var bad_rewrite_acl: u8[>..] = [];
+    var bad_rewrite_report: u8[>..] = [];
+    assert(!kgateway::migration_nginx_import("http {\n server {\n server_name rewrite.example;\n location / {\n rewrite ^/a/(.*)$ /b/$1 permanent;\n proxy_pass http://backend:8080;\n }\n }\n}\n", bad_rewrite_acl, bad_rewrite_report));
+    assert(kgateway::find_bytes(bad_rewrite_report, "rewrite") >= 0);
     write_stdout("migration_test: ALL PASSED\n");
 }
