@@ -14,5 +14,16 @@ fn main() {
     var bad_report: u8[>..] = [];
     assert(!kgateway::migration_nginx_import("http {\n server {\n server_name x.example;\n location / {\n proxy_cache foo;\n }\n }\n}\n", bad_acl, bad_report));
     assert(kgateway::find_bytes(bad_report, "unsupported directive") >= 0);
+    var multi_acl: u8[>..] = [];
+    var multi_report: u8[>..] = [];
+    let multi = "http {\n  upstream inference_pool {\n    server 10.0.0.11:8080;\n    server 10.0.0.12:8080;\n  }\n  server {\n    server_name ai.example.test;\n    location /v1/ {\n      proxy_pass http://inference_pool;\n    }\n  }\n}\n";
+    assert(kgateway::migration_nginx_import(multi, multi_acl, multi_report));
+    assert(kgateway::find_bytes(multi_acl, "http://10.0.0.11:8080") >= 0);
+    assert(kgateway::find_bytes(multi_acl, "http://10.0.0.12:8080") >= 0);
+    assert(kgateway::find_bytes(multi_report, "http://inference_pool") >= 0);
+    var unresolved_acl: u8[>..] = [];
+    var unresolved_report: u8[>..] = [];
+    assert(!kgateway::migration_nginx_import("http {\n server {\n server_name x.example;\n location / {\n proxy_pass missing_pool;\n }\n }\n}\n", unresolved_acl, unresolved_report));
+    assert(kgateway::find_bytes(unresolved_report, "resolve") >= 0);
     write_stdout("migration_test: ALL PASSED\n");
 }
