@@ -1,6 +1,6 @@
 # Full-Protocol L4/L7 Data Plane
 
-`kfik` terminates, inspects, and proxies every modern edge protocol from one native executable — leading Traefik 3.7.19 on **12/12 benchmark profiles** across both throughput and P99 tail latency.
+`kfik` terminates, inspects, and proxies every modern edge protocol from one native executable — leading Traefik 3.7.19 on **13/13 benchmark profiles for median throughput** and winning both throughput and P99 tail latency on **12/13 profiles**.
 
 ## 1. HTTP/1.1 & TLS 1.3 (`gateway/http1_input.k`, `gateway/http1_upstream.k`)
 
