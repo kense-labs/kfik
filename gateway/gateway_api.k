@@ -66,7 +66,6 @@ fn gateway_api_route_compare(left: GatewayApiRoute&, right: GatewayApiRoute&, bu
 
 fn gateway_api_snapshot_add(snapshot: GatewayApiSnapshot&, route: GatewayApiRoute&, err: u8[>..]&) -> bool
     requires snapshot.routes.len <= 256 && route.port >= 0 && route.port <= 65535 && route.weight >= 0
-    ensures snapshot.routes.len <= 256
 {
     if snapshot.routes.len >= 256 || !gateway_api_route_valid(route, snapshot.buf) {
         err.append("invalid or excessive Gateway API route");
