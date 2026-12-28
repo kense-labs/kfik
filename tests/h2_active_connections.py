@@ -90,6 +90,7 @@ def verify(binary, use_tls):
         acl = directory / "gateway.acl"
         def write_acl(listen_port):
             acl.write_text(f'''
+shutdown_timeout_secs {{ shutdown_timeout_secs = 2 }}
 entrypoints "web" {{ address = "127.0.0.1:{listen_port}" {tls_config} }}
 routers "streams" {{ rule = "PathPrefix(`/stream/`)" service = "origin" }}
 services "origin" {{ load_balancer {{ servers = [{{ url = "http://127.0.0.1:{origin.server_port}" }}] }} }}
@@ -147,9 +148,14 @@ services "origin" {{ load_balancer {{ servers = [{{ url = "http://127.0.0.1:{ori
             print(f"PASS {label} listener retirement cancels parked transfers")
 
             start_stream("/stream/shutdown")
+            # The upstream never releases this SSE response. It must be
+            # cancelled at the shutdown deadline, not at signal delivery.
+            started = time.monotonic()
             gateway.terminate()
-            assert gateway.wait(timeout=5) == 0
-            assert origin.closed_streams.get(timeout=2) == "/stream/shutdown"
+            assert origin.closed_streams.get(timeout=5) == "/stream/shutdown"
+            elapsed = time.monotonic() - started
+            assert 1.8 <= elapsed < 5, elapsed
+            assert gateway.wait(timeout=5 - elapsed) == 0
             print(f"PASS {label} shutdown reaps parked HTTP/2 transfers")
         except Exception:
             print(log.read_text(errors="replace"))
