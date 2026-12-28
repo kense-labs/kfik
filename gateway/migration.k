@@ -647,3 +647,153 @@ fn migration_nginx_import_stream_gateway_yaml(text: const u8[:], out: u8[>..]&, 
     if in_stream || in_server || !stream_closed || route_index == 0 { report.append("blocking nginx stream Gateway API mapping: no complete stream route was produced\n"); return false; }
     return true;
 }
+
+fn migration_safe_grpc_name(value: const u8[:], allow_dot: bool) -> bool
+    requires value.len <= 256
+{
+    if value.len == 0 || value.len > 256 { return false; }
+    for i in value.len {
+        let byte = value[i];
+        if !is_ascii_alnum(byte) && byte != '_' && (!allow_dot || byte != '.') { return false; }
+        if i == 0 && (byte == '.' || byte == '_') { return false; }
+        if i + 1 == value.len && (byte == '.' || byte == '_') { return false; }
+    }
+    return true;
+}
+
+fn migration_parse_grpc_location(path: const u8[:], service: u8[>..]&, method: u8[>..]&) -> bool
+    requires path.len <= 2048
+{
+    if path.len == 0 || path[0] != '/' || find_byte(path, '?', 0) >= 0 || find_byte(path, '#', 0) >= 0 {
+        return false;
+    }
+    var service_value: u8[>..] = []; var method_value: u8[>..] = [];
+    if path.len > 1 {
+        let rest = path[1..];
+        let slash = find_byte(rest, '/', 0);
+        if slash < 0 {
+            for byte in rest { service_value.push(byte); }
+        } else {
+            if slash == 0 || slash + 1 < rest.len && find_byte(rest[slash + 1..], '/', 0) >= 0 { return false; }
+            for byte in rest[..slash] { service_value.push(byte); }
+            if slash + 1 < rest.len { for byte in rest[slash + 1..] { method_value.push(byte); } }
+        }
+    }
+    if service_value.len > 0 && !migration_safe_grpc_name(service_value, true) { return false; }
+    if method_value.len > 0 && !migration_safe_grpc_name(method_value, false) { return false; }
+    service.clear(); service.append(service_value);
+    method.clear(); method.append(method_value);
+    return true;
+}
+
+fn migration_parse_grpc_backend_url(url: const u8[:], host: u8[>..]&, port: i64&) -> bool
+    requires url.len <= 2048
+{
+    let value = trim_ascii(url);
+    if value.len == 0 || find_byte(value, '$', 0) >= 0 { return false; }
+    var rest = value; var grpc_scheme = false;
+    if starts_with(value, "grpc://") { rest = value[7..]; grpc_scheme = true; }
+    else if starts_with(value, "h2c://") { rest = value[6..]; grpc_scheme = true; }
+    else { return false; }
+    if !grpc_scheme || rest.len == 0 || find_byte(rest, '/', 0) >= 0 || find_byte(rest, '?', 0) >= 0 || find_byte(rest, '#', 0) >= 0 {
+        return false;
+    }
+    let colon = find_byte(rest, ':', 0);
+    var host_end = if colon >= 0 { colon } else { rest.len };
+    if host_end <= 0 { return false; }
+    var host_value: u8[>..] = [];
+    for i in host_end { host_value.push(rest[i]); }
+    if !migration_safe_backend_host(host_value) { return false; }
+    var resolved_port: i64 = 80;
+    if colon >= 0 {
+        if colon + 1 >= rest.len { return false; }
+        let parsed, parsed_ok = parse_uint(rest[colon + 1..]);
+        if !parsed_ok || parsed <= 0 || parsed > 65535 { return false; }
+        resolved_port = parsed as i64;
+    }
+    host.clear(); host.append(host_value); port = resolved_port;
+    return true;
+}
+
+fn migration_emit_grpc_gateway_yaml_route(
+    host: const u8[:], path: const u8[:], backend_url: const u8[:], route_index: i64,
+    out: u8[>..]&, report: u8[>..]&,
+) -> bool
+    requires host.len <= 253 && path.len <= 2048 && backend_url.len <= 2048 && route_index > 0 && route_index <= 256
+{
+    if !gateway_api_hostname_valid(host) { report.append("blocking nginx gRPC Gateway API mapping: invalid server_name\n"); return false; }
+    var service: u8[>..] = []; var method: u8[>..] = [];
+    if !migration_parse_grpc_location(path, service, method) { report.append("blocking nginx gRPC Gateway API mapping: location must be / or a gRPC service/method path\n"); return false; }
+    var backend: u8[>..] = []; var port: i64 = 0;
+    if !migration_parse_grpc_backend_url(backend_url, backend, port) { report.append("blocking nginx gRPC Gateway API mapping: grpc_pass must use grpc:// or h2c:// direct backend\n"); return false; }
+    out.append("apiVersion: gateway.networking.k8s.io/v1\nkind: GRPCRoute\nmetadata:\n  name: nginx-grpc-"); format(out, route_index);
+    out.append("\n  namespace: default\nspec:\n  parentRefs:\n    - name: public-gateway\n  hostnames:\n    - "); write_acl_quoted_str(out, host);
+    out.append("\n  rules:\n    - ");
+    if service.len > 0 {
+        out.append("matches:\n        - method:\n            service: "); write_acl_quoted_str(out, service);
+        if method.len > 0 { out.append("\n            method: "); write_acl_quoted_str(out, method); }
+        out.append("\n      ");
+    }
+    out.append("backendRefs:\n        - name: "); write_acl_quoted_str(out, backend); out.append("\n          port: "); format(out, port); out.append("\n---\n");
+    report.append("mapped nginx gRPC Gateway API GRPCRoute "); report.append(host); report.append(" "); report.append(path); report.push('\n');
+    return true;
+}
+
+fn migration_nginx_import_grpc_gateway_yaml(text: const u8[:], out: u8[>..]&, report: u8[>..]&) -> bool
+    requires text.len <= 1048576
+{
+    out.clear(); report.clear();
+    var in_http = false; var in_server = false; var in_location = false; var outer_blocks: i64 = 0;
+    var server_host: u8[>..] = []; var location_path: u8[>..] = []; var grpc_backend: u8[>..] = [];
+    var listen_port: i64 = 0; var listen_tls = false; var route_index: i64 = 0; var pos: i64 = 0;
+    while pos <= text.len {
+        var end = find_byte(text, '\n', pos); if end < 0 { end = text.len; }
+        let line = trim_ascii(text[pos..end]);
+        if line.len > 0 && line[0] != '#' {
+            if starts_with(line, "http {") { if in_http { report.append("blocking nginx gRPC Gateway API mapping: nested http block\n"); return false; } in_http = true; outer_blocks++; }
+            else if starts_with(line, "stream {") { report.append("blocking nginx gRPC Gateway API mapping: stream is not an HTTP/2 gRPC route\n"); return false; }
+            else if starts_with(line, "server {") {
+                if !in_http || in_server { report.append("blocking nginx gRPC Gateway API mapping: server must be inside http\n"); return false; }
+                in_server = true; listen_port = 0; listen_tls = false; server_host.clear();
+            } else if starts_with(line, "location ") {
+                if !in_server || in_location { report.append("blocking nginx gRPC Gateway API mapping: invalid location nesting\n"); return false; }
+                var name: u8[>..] = []; var value: u8[>..] = [];
+                if !migration_directive(line, name, value) || !bytes_eq(name, "location") { report.append("blocking nginx gRPC Gateway API mapping: malformed location\n"); return false; }
+                location_path.clear(); location_path.append(value); grpc_backend.clear(); in_location = true;
+            } else if line[0] == '}' {
+                if in_location {
+                    if listen_port == 0 || grpc_backend.len == 0 { report.append("blocking nginx gRPC Gateway API mapping: gRPC server requires listen and grpc_pass\n"); return false; }
+                    route_index++; if !migration_emit_grpc_gateway_yaml_route(server_host, location_path, grpc_backend, route_index, out, report) { return false; }
+                    in_location = false; location_path.clear(); grpc_backend.clear();
+                } else if in_server { in_server = false; server_host.clear(); }
+                else if outer_blocks > 0 { outer_blocks--; in_http = false; }
+                else { report.append("blocking nginx gRPC Gateway API mapping: unmatched closing brace\n"); return false; }
+            } else if !in_server {
+                report.append("blocking nginx gRPC Gateway API mapping: unsupported directive outside server\n"); return false;
+            } else {
+                var name: u8[>..] = []; var value: u8[>..] = [];
+                if !migration_directive(line, name, value) { report.append("blocking nginx gRPC Gateway API mapping: malformed directive\n"); return false; }
+                if bytes_eq(name, "server_name") && !in_location {
+                    if server_host.len > 0 { report.append("blocking nginx gRPC Gateway API mapping: duplicate server_name\n"); return false; }
+                    server_host.append(value);
+                } else if bytes_eq(name, "listen") && !in_location {
+                    if listen_port != 0 || !migration_parse_stream_listen(value, listen_port, listen_tls) || !migration_stream_listen_options_valid(line, listen_tls) { report.append("blocking nginx gRPC Gateway API mapping: invalid or unsupported listen\n"); return false; }
+                    if listen_tls { report.append("blocking nginx gRPC Gateway API mapping: TLS termination is not expressed by GRPCRoute\n"); return false; }
+                } else if bytes_eq(name, "ssl_certificate") || bytes_eq(name, "ssl_certificate_key") {
+                    report.append("blocking nginx gRPC Gateway API mapping: TLS termination is not expressed by GRPCRoute\n"); return false;
+                } else if bytes_eq(name, "grpc_pass") && in_location {
+                    if grpc_backend.len > 0 { report.append("blocking nginx gRPC Gateway API mapping: duplicate grpc_pass\n"); return false; }
+                    grpc_backend.append(value);
+                } else if bytes_eq(name, "proxy_pass") && in_location {
+                    report.append("blocking nginx gRPC Gateway API mapping: proxy_pass cannot become GRPCRoute\n"); return false;
+                } else {
+                    report.append("blocking nginx gRPC Gateway API mapping: unsupported directive "); report.append(name); report.push('\n'); return false;
+                }
+            }
+        }
+        if end == text.len { break; }
+        pos = end + 1;
+    }
+    if in_http || in_server || in_location || outer_blocks != 0 || route_index == 0 { report.append("blocking nginx gRPC Gateway API mapping: no complete GRPCRoute was produced\n"); return false; }
+    return true;
+}
