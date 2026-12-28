@@ -175,7 +175,8 @@ fn migration_traefik_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) 
                 if body[0] == '-' {
                     let item = trim_ascii(body[1..]);
                     if starts_with(item, "url:") { traefik_trim_value(item[4..], url); }
-                    else if mode == 1 && starts_with(item, "- ") { traefik_trim_value(item[2..], middleware); }
+                    else if mode == 1 { traefik_trim_value(item, middleware); }
+                    else if mode == 3 && bytes_eq(middleware_kind, "basic_auth") { traefik_trim_value(item, middleware_value); }
                     else if item.len > 0 { report.append("blocking traefik mapping: unsupported list item\n"); return false; }
                 } else if !traefik_assignment(body, key, value) {
                     report.append("blocking traefik mapping: malformed directive\n"); return false;
@@ -197,7 +198,8 @@ fn migration_traefik_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) 
                     else if bytes_eq(key, "basicAuth") { middleware_kind.clear(); middleware_kind.append("basic_auth"); }
                     else { middleware_kind.clear(); middleware_kind.append("headers"); }
                 } else if mode == 3 && value.len == 0 && valid_identifier(key) &&
-                    !bytes_eq(key, "stripPrefix") && !bytes_eq(key, "basicAuth") && !bytes_eq(key, "headers") {
+                    !bytes_eq(key, "stripPrefix") && !bytes_eq(key, "basicAuth") && !bytes_eq(key, "headers") &&
+                    !bytes_eq(key, "customRequestHeaders") && !bytes_eq(key, "customResponseHeaders") {
                     if !traefik_flush_current(mode, current_name, rule, service, middleware, tls, priority, url, middleware_kind, middleware_value, out, report) { return false; }
                     current_name.clear(); current_name.append(key); middleware_kind.clear(); middleware_value.clear();
                 } else if mode == 1 && bytes_eq(key, "rule") { rule.clear(); rule.append(value); }
