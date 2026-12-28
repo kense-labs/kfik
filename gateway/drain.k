@@ -18,8 +18,7 @@ nowrap total fn drain_visit_connection(active: bool, expired: bool, notify_h2: b
 
 // Subtract monotonic samples instead of adding the tail to the clock.
 nowrap total fn drain_udp_tail_open(start_ns: i64, now_ns: i64) -> bool
-    requires start_ns >= 0 && now_ns >= 0
-    ensures exact: result == (now_ns >= start_ns && now_ns - start_ns < 500000000)
+    ensures exact: result == (start_ns >= 0 && now_ns >= start_ns && now_ns - start_ns < 500000000)
 {
-    return now_ns >= start_ns && now_ns - start_ns < 500000000;
+    return start_ns >= 0 && now_ns >= start_ns && now_ns - start_ns < 500000000;
 }
