@@ -41,27 +41,31 @@ fn acme_domain_valid(domain: const u8[:]) -> bool {
     return label > 0 && last != '-';
 }
 
-fn acme_rule_host(rule: const u8[:]) -> const u8[:] {
-    var pos = 0;
-    while pos < rule.len {
-        let c = rule[pos];
-        if c == '`' || c == '"' || c == '\'' {
-            let _, after, ok = read_rule_quoted(rule, pos);
-            if !ok { return ""; }
-            pos = after;
-        } else if is_ascii_alnum(c) || c == '_' {
-            let start = pos;
-            while pos < rule.len && (is_ascii_alnum(rule[pos]) || rule[pos] == '_') { pos++; }
-            if bytes_eq(rule[start..pos], "Host") {
-                let open = skip_rule_ws(rule, pos);
-                if open < rule.len && rule[open] == '(' {
-                    let name, _, ok = read_rule_quoted(rule, skip_rule_ws(rule, open + 1));
-                    return if ok { name } else { "" };
-                }
-            }
-        } else { pos++; }
+// Walk the router's postfix expression backwards. Negation applies to a
+// complete subexpression, not just the first Host inside its parentheses.
+fn acme_rule_hosts(rule: const u8[:], hosts: Span[>..]&) {
+    var ops: RouterRuleOp[>..] = [];
+    var pos: i64 = 0;
+    if !compile_rule_or(rule, 0, pos, ops) || skip_rule_ws(rule, pos) != rule.len { return; }
+    var positive: bool[>..] = [true];
+    var i = ops.len;
+    while i > 0 && positive.len > 0 {
+        i--;
+        let op = ops[i];
+        let sign = positive[positive.len - 1];
+        if op.kind == ROUTER_OP_NOT { positive[positive.len - 1] = !sign; }
+        else if op.kind == ROUTER_OP_OR || op.kind == ROUTER_OP_AND { positive.push(sign); }
+        else {
+            if sign && op.kind == ROUTER_OP_HOST { hosts.push(op.arg1); }
+            positive.pop();
+        }
     }
-    return "";
+}
+
+fn acme_rule_host(rule: const u8[:]) -> const u8[:] {
+    var hosts: Span[>..] = [];
+    acme_rule_hosts(rule, hosts);
+    return if hosts.len > 0 { span_slice(rule, hosts[hosts.len - 1]) } else { "" };
 }
 
 fn acme_name_less(left: const u8[:], right: const u8[:]) -> bool {
@@ -84,8 +88,13 @@ fn acme_domains_from_routes(cfg: GatewayConfig&, out: u8[>..]&) -> bool {
         }
         if next < 0 { break; }
         previous = next;
-        let domain = trim_ascii(acme_rule_host(cfg_str(cfg, cfg.routers[next].rule)));
-        if domain.len > 0 {
+        let rule = cfg_str(cfg, cfg.routers[next].rule);
+        var hosts: Span[>..] = [];
+        acme_rule_hosts(rule, hosts);
+        var cursor = hosts.len;
+        while cursor > 0 {
+            cursor--;
+            let domain = trim_ascii(span_slice(rule, hosts[cursor]));
             if !acme_domain_valid(domain) { return false; }
             var pos = 0;
             var exists = false;
@@ -125,6 +134,7 @@ fn acme_load_plan(cfg: GatewayConfig&, plan: AcmePlan&, err: u8[>..]&) -> bool {
     plan.directory.clear();
     plan.ca_file.clear();
     plan.fingerprint.clear();
+    var staging = false;
     for ep in cfg.entrypoints {
         if ep.acme {
             let email = trim_ascii(cfg_str(cfg, ep.acme_email));
@@ -139,6 +149,7 @@ fn acme_load_plan(cfg: GatewayConfig&, plan: AcmePlan&, err: u8[>..]&) -> bool {
                 return false;
             }
             if plan.email.len == 0 {
+                staging = ep.acme_staging;
                 plan.email.append(email);
                 plan.storage.append(if storage.len > 0 { storage } else { "/etc/gateway/acme" });
                 plan.domains.append(cfg_str(cfg, ep.acme_domains));
@@ -157,6 +168,14 @@ fn acme_load_plan(cfg: GatewayConfig&, plan: AcmePlan&, err: u8[>..]&) -> bool {
                     return false;
                 }
                 let _ = env("KGATEWAY_ACME_CA_FILE", plan.ca_file);
+            } else {
+                var domains: u8[>..] = [];
+                domains.append(cfg_str(cfg, ep.acme_domains));
+                if domains.len == 0 && !acme_domains_from_routes(cfg, domains) { return false; }
+                if !bytes_eq(plan.email, email) || !bytes_eq(plan.domains, domains) || staging != ep.acme_staging ||
+                    !bytes_eq(plan.storage, if storage.len > 0 { storage } else { "/etc/gateway/acme" }) {
+                    err.append("ACME entrypoints must share email, domain set, directory and storage"); return false;
+                }
             }
         }
     }

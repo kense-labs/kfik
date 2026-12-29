@@ -1,7 +1,12 @@
 import kgateway from "..";
 import std;
+import os;
 
 fn main() {
+    var yaml_dir: u8[>..] = [];
+    let own_dir = !env("KFI_MIGRATION_OUTPUT", yaml_dir) || yaml_dir.len == 0;
+    if own_dir { assert(os::create_temp_dir("kfik-migration-", yaml_dir)); }
+    defer if own_dir { assert(os::remove_dir_all(yaml_dir)); };
     var acl: u8[>..] = [];
     var report: u8[>..] = [];
     let yaml = "http:\n  routers:\n    api:\n      rule: Host(`api.example.test`) && PathPrefix(`/v1`)\n      service: api_service\n      middlewares: auth\n      tls: true\n  services:\n    api_service:\n      loadBalancer:\n        servers:\n          - url: http://backend:8080\n  middlewares:\n    auth:\n      basicAuth:\n        users: admin:secret\n";
@@ -54,6 +59,13 @@ fn main() {
     assert(kgateway::find_bytes(docker_acl, "strip_prefix") >= 0);
     assert(kgateway::find_bytes(docker_acl, "entrypoints") >= 0);
     assert(kgateway::find_bytes(docker_acl, ":80") >= 0);
+    var pool_out: u8[>..] = []; var pool_report: u8[>..] = [];
+    assert(!kgateway::migration_traefik_import("http:\n  services:\n    api:\n      loadBalancer:\n        servers:\n          - url: http://a:80\n          - url: http://b:80\n", pool_out, pool_report));
+    assert(kgateway::find_bytes(pool_report, "multiple service URLs") >= 0);
+    let unbound = "traefik.http.routers.api.rule=Host(`api.test`)\ntraefik.http.routers.api.service=api\ntraefik.http.services.api.loadbalancer.server.port=8080\ntraefik.http.middlewares.strip.stripprefix.prefixes=/v1\n";
+    assert(kgateway::migration_traefik_docker_labels(unbound, pool_out, pool_report));
+    assert(kgateway::find_bytes(pool_out, "strip") < 0);
+    assert(!kgateway::migration_traefik_docker_labels(str(unbound, "traefik.http.routers.api.middlewares=other\n"), pool_out, pool_report));
     var bad_docker_acl: u8[>..] = [];
     var bad_docker_report: u8[>..] = [];
     assert(!kgateway::migration_traefik_docker_labels("traefik.http.routers.api.unknown=x\n", bad_docker_acl, bad_docker_report));
@@ -66,7 +78,7 @@ fn main() {
     assert(kgateway::find_bytes(gateway_yaml, "api.example.test") >= 0);
     assert(kgateway::find_bytes(gateway_yaml, "name: \"api\"") >= 0);
     assert(kgateway::find_bytes(gateway_yaml, "value: \"/v1\"") >= 0);
-    assert(write_file_atomic("/tmp/kfik-traefik-http.yaml", gateway_yaml));
+    assert(write_file_atomic(str(yaml_dir, "/kfik-traefik-http.yaml"), gateway_yaml));
     var fqdn_yaml: u8[>..] = [];
     var fqdn_report: u8[>..] = [];
     let fqdn_acl = "services \"backend.default.svc.cluster.local\" { load_balancer { servers = [\"http://backend.default.svc.cluster.local:8080\"] } }\nrouters \"api\" { rule = \"Host(`api.example.test`)\" service = \"backend.default.svc.cluster.local\" }\n";
@@ -90,13 +102,13 @@ fn main() {
     assert(kgateway::find_bytes(tls_yaml, "kind: TLSRoute") >= 0);
     assert(kgateway::find_bytes(tls_yaml, "db.example.test") >= 0);
     assert(kgateway::find_bytes(tls_yaml, "port: 5432") >= 0);
-    assert(write_file_atomic("/tmp/kfik-traefik-tls.yaml", tls_yaml));
+    assert(write_file_atomic(str(yaml_dir, "/kfik-traefik-tls.yaml"), tls_yaml));
     var tcp_yaml: u8[>..] = [];
     var tcp_report: u8[>..] = [];
     let tcp_labels = "traefik.tcp.routers.cache.rule=HostSNI(`*`)\ntraefik.tcp.routers.cache.service=cache\ntraefik.tcp.services.cache.loadbalancer.server.port=6379\n";
     assert(kgateway::migration_traefik_tcp_labels_gateway_yaml(tcp_labels, tcp_yaml, tcp_report));
     assert(kgateway::find_bytes(tcp_yaml, "kind: TCPRoute") >= 0);
-    assert(write_file_atomic("/tmp/kfik-traefik-tcp.yaml", tcp_yaml));
+    assert(write_file_atomic(str(yaml_dir, "/kfik-traefik-tcp.yaml"), tcp_yaml));
     var bad_tcp_yaml: u8[>..] = [];
     var bad_tcp_report: u8[>..] = [];
     let bad_tcp_labels = "traefik.tcp.routers.db.rule=HostSNI(`db.example.test`)\ntraefik.tcp.routers.db.service=db\ntraefik.tcp.services.db.loadbalancer.server.port=5432\n";
@@ -114,7 +126,7 @@ fn main() {
     assert(kgateway::find_bytes(grpc_yaml, "kind: GRPCRoute") >= 0);
     assert(kgateway::find_bytes(grpc_yaml, "service: \"helloworld.Greeter\"") >= 0);
     assert(kgateway::find_bytes(grpc_yaml, "name: \"grpc\"") >= 0);
-    assert(write_file_atomic("/tmp/kfik-traefik-grpc.yaml", grpc_yaml));
+    assert(write_file_atomic(str(yaml_dir, "/kfik-traefik-grpc.yaml"), grpc_yaml));
     var grpc_protocol_yaml: u8[>..] = [];
     var grpc_protocol_report: u8[>..] = [];
     let grpc_protocol_labels = "traefik.http.routers.grpc.rule=Host(`grpc.example.test`) && PathPrefix(`/helloworld.Greeter/SayHello`)\ntraefik.http.routers.grpc.service=grpc\ntraefik.http.services.grpc.loadbalancer.server.port=50051\ntraefik.http.services.grpc.protocol=grpc\n";

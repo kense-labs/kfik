@@ -19,16 +19,18 @@ fn kube_annotation(annotations: json::Node?, name: const u8[:]) -> json::Node? {
     return if named { named } else { json::member(annotations, str("a3s-gateway.io/", name)) };
 }
 
-fn kube_overlay_put(overlay: KubernetesOverlay&, name: const u8[:], body: const u8[:]) {
+fn kube_overlay_put(overlay: KubernetesOverlay&, name: const u8[:], body: const u8[:]) -> bool {
     for i in overlay.routes.len {
         if bytes_eq(span_slice(overlay.bytes, overlay.routes[i].name), name) {
-            overlay.routes[i].acl = arena_push(overlay.bytes, body);
-            return;
+            // Duplicate list entries are harmless. Conflicting resources must
+            // reject the candidate instead of silently replacing a live route.
+            return bytes_eq(span_slice(overlay.bytes, overlay.routes[i].acl), body);
         }
     }
     let name_span = arena_push(overlay.bytes, name);
     let body_span = arena_push(overlay.bytes, body);
     overlay.routes.push(KubernetesRouteBlock { name: name_span, acl: body_span });
+    return true;
 }
 
 fn kube_acl_list(items: json::Node?, objects: bool, out: u8[>..]&) -> bool {
@@ -100,15 +102,24 @@ fn kube_render_http_route(
     out.append(" }\n");
 }
 
-fn kube_ingress_rule(host: const u8[:], path: const u8[:], exact: bool, out: u8[>..]&) -> bool {
+// Both HTTPRoute PathPrefix and Ingress Prefix match whole path elements.
+// A trailing slash on the configured prefix does not require one on requests.
+fn kube_path_prefix(path: const u8[:], out: u8[>..]&) {
+    if path.len <= 1 { out.append("PathPrefix(`/`)"); return; }
+    let base = if ends_with(path, "/") { path[..path.len - 1] } else { path };
+    out.append(str("(Path(`", base, "`) || PathPrefix(`", base, "/`))"));
+}
+
+fn kube_ingress_rule(host: const u8[:], path: const u8[:], exact: bool, out: u8[>..]&, prefix: bool = false) -> bool {
     if find_byte(host, '`') >= 0 || find_byte(path, '`') >= 0 { return false; }
     if host.len > 0 {
         out.append(str("Host(`", host, "`)"));
     }
-    if path.len > 0 && !bytes_eq(path, "/") {
+    if path.len > 0 && (exact || !bytes_eq(path, "/")) {
         if !starts_with(path, "/") { return false; }
         if out.len > 0 { out.append(" && "); }
-        out.append(str(if exact { "Path(`" } else { "PathPrefix(`" }, path, "`)"));
+        if prefix { kube_path_prefix(path, out); }
+        else { out.append(str(if exact { "Path(`" } else { "PathPrefix(`" }, path, "`)")); }
     }
     if out.len == 0 { out.append("PathPrefix(`/`)"); }
     return true;
@@ -116,7 +127,7 @@ fn kube_ingress_rule(host: const u8[:], path: const u8[:], exact: bool, out: u8[
 
 fn kube_ingress_path(
     cfg: GatewayConfig&, ns: const u8[:], ingress: const u8[:], host: const u8[:], annotations: json::Node?,
-    path: json::Node?, overlay: KubernetesOverlay&,
+    path: json::Node?, overlay: KubernetesOverlay&, index: i64,
 ) -> bool {
     let backend = json::member(json::member(path, "backend"), "service");
     let service = managed_control_string(backend, "name");
@@ -124,7 +135,11 @@ fn kube_ingress_path(
     if !numbered { return false; }
     let protocol, specified = json::as_string(kube_annotation(annotations, "protocol"));
     if specified && !bytes_eq(protocol, "http") && !bytes_eq(protocol, "tcp") && !bytes_eq(protocol, "udp") { return false; }
-    let name = if bytes_eq(ingress, service) { str(ns, "-", ingress) } else { str(ns, "-", ingress, "-", service) };
+    var name: u8[>..] = [];
+    name.append(if bytes_eq(ingress, service) { str(ns, "-", ingress) } else { str(ns, "-", ingress, "-", service) });
+    // Underscores cannot occur in Kubernetes DNS names. Preserve the first
+    // service name for existing static overrides and isolate generated IDs.
+    if index > 0 { name.append("_path_"); format(name, index); }
     var servers: u8[>..] = [];
     if !kube_backend(ns, service, port, 1, servers) { return false; }
     var strategy: u8[>..] = [];
@@ -147,7 +162,12 @@ fn kube_ingress_path(
         if !docker_parse_priority(requested, priority_set, priority, error) { return false; }
         let kind = managed_control_string(path, "pathType");
         var rule: u8[>..] = [];
-        if !kube_ingress_rule(host, managed_control_string(path, "path"), bytes_eq(kind, "Exact"), rule) { return false; }
+        let exact = bytes_eq(kind, "Exact");
+        let prefix = bytes_eq(kind, "Prefix");
+        let value = managed_control_string(path, "path");
+        if (exact || prefix) && value.len == 0 { return false; }
+        if !kube_ingress_rule(host, value, exact, rule, prefix) { return false; }
+        if exact && !priority_set { priority++; }
         var entrypoints: u8[>..] = [];
         var middlewares: u8[>..] = [];
         let eps, _ = json::as_string(kube_annotation(annotations, "entrypoints"));
@@ -156,8 +176,7 @@ fn kube_ingress_path(
         docker_emit_csv_acl_list(mws, middlewares);
         kube_render_http_route(name, rule, priority, entrypoints, middlewares, body);
     }
-    kube_overlay_put(overlay, name, body);
-    return true;
+    return kube_overlay_put(overlay, name, body);
 }
 
 fn kube_ingress(
@@ -172,6 +191,7 @@ fn kube_ingress(
     if !kube_dns_name(ns, false) || !kube_dns_name(name, true) { return false; }
     if !rules { return true; }
     if !platform_array(rules) { return false; }
+    var index: i64 = 0;
     var rule = rules.first;
     while rule {
         let host = managed_control_string(rule, "host");
@@ -180,7 +200,8 @@ fn kube_ingress(
             if !platform_array(paths) { return false; }
             var path = paths.first;
             while path {
-                if !kube_ingress_path(cfg, ns, name, host, annotations, path, overlay) { return false; }
+                if !kube_ingress_path(cfg, ns, name, host, annotations, path, overlay, index) { return false; }
+                index++;
                 path .= path.next;
             }
         }
@@ -212,8 +233,8 @@ fn kube_ingress_route(
         let first_name = managed_control_string(service, "name");
         var service_name: u8[>..] = [];
         service_name.append(str(ns, "-", name, "-"));
-        if service && !service.next { service_name.append(first_name); }
-        else { service_name.append("route-"); format(service_name, index); }
+        if service && !service.next && index == 0 { service_name.append(first_name); }
+        else { service_name.append("_route_"); format(service_name, index); }
         let strategy_value, strat = json::as_string(json::member(service, "strategy"));
         var strategy: u8[>..] = [];
         var problem: u8[>..] = [];
@@ -239,7 +260,7 @@ fn kube_ingress_route(
         if find_router_index(cfg, service_name) < 0 {
             kube_render_http_route(service_name, rule, priority, entrypoints, middlewares, body);
         }
-        kube_overlay_put(overlay, service_name, body);
+        if !kube_overlay_put(overlay, service_name, body) { return false; }
         route .= route.next;
         index++;
     }
@@ -328,10 +349,12 @@ fn kube_ingress_list(
 
 fn kube_gateway_api_page(
     cfg: GatewayConfig&, client: KubernetesClient&, path: const u8[:], kind: const u8[:],
-    next: u8[>..]&, snapshot: GatewayApiSnapshot&, err: u8[>..]&,
+    next: u8[>..]&, snapshot: GatewayApiSnapshot&, err: u8[>..]&, initial: bool,
 ) -> bool {
     var response = HttpMessage { .. };
-    if !kube_request(client, "GET", path, "", 10000, response) || response.status_code != 200 ||
+    if !kube_request(client, "GET", path, "", 10000, response) { return false; }
+    if initial && response.status_code == 404 && !bytes_eq(kind, "HTTPRoute") { return true; }
+    if response.status_code != 200 ||
         response.body.len > 8 * 1024 * 1024 { return false; }
     var doc: json::Node[>..] = [];
     var strings: u8[>..] = [];
@@ -359,7 +382,10 @@ fn kube_gateway_api_list(
 ) -> bool {
     let ns = cfg_str(cfg, cfg.kubernetes_namespace);
     var url: u8[>..] = [];
+    // A resource version only orders pages within this resource kind.
+    snapshot.resource_version = Span { .. };
     url.append("/apis/gateway.networking.k8s.io/v1");
+    if bytes_eq(kind, "TCPRoute") || bytes_eq(kind, "TLSRoute") { url.append("alpha2"); }
     if ns.len > 0 { url.append(str("/namespaces/", ns)); }
     url.append(str("/", plural, "?limit=128"));
     var page_token: u8[>..] = [];
@@ -367,7 +393,7 @@ fn kube_gateway_api_list(
         var path: u8[>..] = []; path.append(url);
         if page_token.len > 0 { path.append("&continue="); kube_query_encode(page_token, path); }
         var next: u8[>..] = [];
-        if !kube_gateway_api_page(cfg, client, path, kind, next, snapshot, err) { return false; }
+        if !kube_gateway_api_page(cfg, client, path, kind, next, snapshot, err, page_token.len == 0) { return false; }
         if next.len == 0 { return true; }
         if bytes_eq(page_token, next) { return false; }
         page_token.clear(); page_token.append(next);

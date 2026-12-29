@@ -214,7 +214,10 @@ fn migration_traefik_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) 
                 var key: u8[>..] = []; var value: u8[>..] = [];
                 if body[0] == '-' {
                     let item = trim_ascii(body[1..]);
-                    if starts_with(item, "url:") { traefik_trim_value(item[4..], url); }
+                    if starts_with(item, "url:") {
+                        if url.len > 0 { report.append("blocking traefik mapping: multiple service URLs are unsupported\n"); return false; }
+                        traefik_trim_value(item[4..], url);
+                    }
                     else if mode == 1 { traefik_trim_value(item, middleware); }
                     else if mode == 3 && bytes_eq(middleware_kind, "basic_auth") { traefik_trim_value(item, middleware_value); }
                     else if item.len > 0 { report.append("blocking traefik mapping: unsupported list item\n"); return false; }
@@ -256,7 +259,10 @@ fn migration_traefik_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) 
                 else if mode == 1 && bytes_eq(key, "service") { service.clear(); service.append(value); }
                 else if mode == 1 && bytes_eq(key, "middlewares") { middleware.clear(); middleware.append(value); }
                 else if mode == 1 && bytes_eq(key, "priority") { priority.clear(); priority.append(value); }
-                else if mode == 2 && bytes_eq(key, "url") { url.clear(); url.append(value); }
+                else if mode == 2 && bytes_eq(key, "url") {
+                        if url.len > 0 { report.append("blocking traefik mapping: multiple service URLs are unsupported\n"); return false; }
+                        url.append(value);
+                    }
                 else if mode == 3 && bytes_eq(key, "stripPrefix") { middleware_kind.clear(); middleware_kind.append("strip_prefix"); }
                 else if mode == 3 && bytes_eq(key, "prefixes") { middleware_value.clear(); middleware_value.append(value); }
                 else if mode == 3 && bytes_eq(key, "basicAuth") { middleware_kind.clear(); middleware_kind.append("basic_auth"); }
@@ -364,7 +370,10 @@ fn migration_traefik_docker_labels(text: const u8[:], out: u8[>..]&, report: u8[
     if !bytes_eq(router_service, service_name) || !port_ok || parsed_port <= 0 || parsed_port > 65535 {
         report.append("blocking traefik docker mapping: router service or port is invalid\n"); return false;
     }
-    if middleware_name.len > 0 {
+    if router_middleware.len > 0 && !bytes_eq(router_middleware, middleware_name) {
+        report.append("blocking traefik mapping: unresolved middleware reference\n"); return false;
+    }
+    if router_middleware.len > 0 {
         out.append("middlewares "); write_acl_quoted_str(out, middleware_name); out.append(" { kind = \"strip_prefix\" prefix = ");
         write_acl_quoted_str(out, strip_prefix); out.append(" }\n");
     }
@@ -382,7 +391,7 @@ fn migration_traefik_docker_labels(text: const u8[:], out: u8[>..]&, report: u8[
     }
     let service_url = str("http://", service_name, ":", service_port);
     if !traefik_emit_service(service_name, service_url, out, report) { return false; }
-    if !traefik_emit_docker_router(router_name, router_rule, router_service, middleware_name, router_entrypoint, out, report) { return false; }
+    if !traefik_emit_docker_router(router_name, router_rule, router_service, router_middleware, router_entrypoint, out, report) { return false; }
     report.append("mapped traefik docker labels\n");
     return true;
 }

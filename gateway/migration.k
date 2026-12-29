@@ -165,11 +165,11 @@ fn migration_append_upstream_server(value: const u8[:], servers: u8[>..]&, repor
         return false;
     }
     if servers.len > 0 { servers.push('\n'); }
-    servers.append("http://"); servers.append(value);
+    servers.append(value);
     return true;
 }
 
-fn migration_emit_upstream_servers(servers: const u8[:], out: u8[>..]&) -> bool
+fn migration_emit_upstream_servers(servers: const u8[:], https: bool, out: u8[>..]&) -> bool
     requires true
 {
     var pos: i64 = 0;
@@ -180,7 +180,9 @@ fn migration_emit_upstream_servers(servers: const u8[:], out: u8[>..]&) -> bool
         let value = trim_ascii(servers[pos..end]);
         if value.len == 0 { return false; }
         if count > 0 { out.append(", "); }
-        out.append("{ url = "); write_acl_quoted_str(out, value); out.append(" }");
+        let url = if starts_with(value, "http://") || starts_with(value, "https://") { str(value) }
+            else { str(if https { "https://" } else { "http://" }, value) };
+        out.append("{ url = "); write_acl_quoted_str(out, url); out.append(" }");
         count++;
         if end == servers.len { break; }
         pos = end + 1;
@@ -192,7 +194,7 @@ fn migration_emit_nginx_route(
     host: const u8[:], path: const u8[:], upstream: const u8[:], upstream_name: const u8[:],
     upstream_servers: const u8[:], timeout: const u8[:], listen_port: const u8[:],
     tls_enabled: bool, cert_file: const u8[:], key_file: const u8[:],
-    rewrite_strip: const u8[:], rewrite_add: const u8[:],
+    rewrite_strip: const u8[:], rewrite_add: const u8[:], service: const u8[:], first: bool,
     out: u8[>..]&, report: u8[>..]&,
 ) -> bool {
     var resolved_servers: u8[>..] = [];
@@ -215,9 +217,8 @@ fn migration_emit_nginx_route(
         report.append("blocking nginx mapping: server_name, location, and proxy_pass are required\n");
         return false;
     }
-    let service = str("nginx-", host);
     let entrypoint = str("nginx-", host, "-entry");
-    if listen_port.len > 0 {
+    if first && listen_port.len > 0 {
         out.append("entrypoints "); write_acl_quoted_str(out, entrypoint); out.append(" { address = ");
         var address: u8[>..] = [':']; address.append(listen_port); write_acl_quoted_str(out, address);
         if tls_enabled {
@@ -228,16 +229,16 @@ fn migration_emit_nginx_route(
     }
     out.append("services "); write_acl_quoted_str(out, service);
     out.append(" { load_balancer { servers = [");
-    if !migration_emit_upstream_servers(resolved_servers, out) {
+    if !migration_emit_upstream_servers(resolved_servers, starts_with(upstream, "https://"), out) {
         report.append("blocking nginx mapping: upstream has no servers\n");
         return false;
     }
     if timeout.len > 0 { out.append("] request_timeout = "); write_acl_quoted_str(out, timeout); }
     else { out.append("]"); }
     out.append(" } }\nrouters "); write_acl_quoted_str(out, service);
-    out.append(" { rule = Host("); write_acl_quoted_str(out, host);
-    out.append(") && PathPrefix("); write_acl_quoted_str(out, path);
-    out.append(") service = "); write_acl_quoted_str(out, service);
+    if find_byte(path, '`') >= 0 { report.append("unsupported location delimiter"); return false; }
+    out.append(" { rule = "); write_acl_quoted_str(out, str("Host(`", host, "`) && PathPrefix(`", path, "`)"));
+    out.append(" service = "); write_acl_quoted_str(out, service);
     if rewrite_strip.len > 0 {
         let strip_name = str(service, "-strip"); let add_name = str(service, "-add");
         out.append(" middlewares = ["); write_acl_quoted_str(out, strip_name); out.append(", "); write_acl_quoted_str(out, add_name); out.append("]");
@@ -269,6 +270,7 @@ fn migration_nginx_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) ->
     var map_target: u8[>..] = [];
     var map_entries: u8[>..] = [];
     var map_default: u8[>..] = [];
+    var location_index: i64 = 0;
     var in_server = false;
     var in_location = false;
     var in_upstream = false;
@@ -301,6 +303,7 @@ fn migration_nginx_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) ->
                 map_entries.clear(); map_default.clear(); in_upstream = true;
             } else if starts_with(line, "server {") {
                 if in_server || in_upstream { report.append("blocking nginx mapping: nested server block\n"); return false; }
+                location_index = 0;
                 in_server = true; host.clear(); path.clear(); upstream.clear(); timeout.clear(); listen_port.clear();
                 cert_file.clear(); key_file.clear(); tls_enabled = false;
                 rewrite_strip.clear(); rewrite_add.clear();
@@ -326,12 +329,14 @@ fn migration_nginx_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) ->
                             report.append("blocking nginx mapping: proxy_pass map variable has no safe exact match\n"); return false;
                         }
                     }
+                    var service: u8[>..] = []; service.append(str("nginx-", host, "-")); format(service, location_index);
                     if rewrite_strip.len > 0 {
-                        let service = str("nginx-", host); let strip_name = str(service, "-strip"); let add_name = str(service, "-add");
+                        let strip_name = str(service, "-strip"); let add_name = str(service, "-add");
                         out.append("middlewares "); write_acl_quoted_str(out, strip_name); out.append(" { kind = \"strip_prefix\" prefix = "); write_acl_quoted_str(out, rewrite_strip); out.append(" }\n");
                         out.append("middlewares "); write_acl_quoted_str(out, add_name); out.append(" { kind = \"add_prefix\" prefix = "); write_acl_quoted_str(out, rewrite_add); out.append(" }\n");
                     }
-                    if !migration_emit_nginx_route(host, path, upstream, upstream_name, upstream_servers, timeout, listen_port, tls_enabled, cert_file, key_file, rewrite_strip, rewrite_add, out, report) { return false; }
+                    if !migration_emit_nginx_route(host, path, upstream, upstream_name, upstream_servers, timeout, listen_port, tls_enabled, cert_file, key_file, rewrite_strip, rewrite_add, service, location_index == 0, out, report) { return false; }
+                    location_index++;
                     in_location = false; path.clear(); upstream.clear(); timeout.clear(); rewrite_strip.clear(); rewrite_add.clear();
                 } else if in_server { in_server = false; host.clear(); }
                 else if outer_blocks > 0 { outer_blocks--; }
@@ -380,19 +385,17 @@ fn migration_nginx_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) ->
 fn migration_parse_backend_url(url: const u8[:], host: u8[>..]&, port: i64&) -> bool
     requires url.len <= 2048
 {
-    let rest = if starts_with(url, "http://") { url[7..] } else if starts_with(url, "https://") { url[8..] } else { return false; };
-    if rest.len == 0 { return false; }
-    var host_end = rest.len;
+    // A Service backendRef alone cannot express TLS origination or a base path.
+    if !starts_with(url, "http://") { return false; }
+    let rest = url[7..];
+    if rest.len == 0 || find_byte(rest, '/') >= 0 { return false; }
     let colon = find_byte(rest, ':', 0);
-    let slash = find_byte(rest, '/', 0);
-    if colon >= 0 && colon < host_end { host_end = colon; }
-    if slash >= 0 && slash < host_end { host_end = slash; }
+    let host_end = if colon >= 0 { colon } else { rest.len };
     let backend_host = rest[..host_end];
     if !migration_safe_backend_host(backend_host) { return false; }
     host.clear(); host.append(rest[..host_end]); port = 80;
     if colon >= 0 {
-        let port_end = if slash > colon { slash } else { rest.len };
-        let parsed, ok = parse_uint(rest[colon + 1..port_end]);
+        let parsed, ok = parse_uint(rest[colon + 1..]);
         if !ok || parsed <= 0 || parsed > 65535 { return false; }
         port = parsed as i64;
     }

@@ -9,7 +9,8 @@ cd "$ROOT_DIR"
 
 K_BIN="${K:-k}"
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"; rm -f /tmp/kfik-migration-http.yaml /tmp/kfik-migration-tcp.yaml /tmp/kfik-migration-tls.yaml /tmp/kfik-migration-grpc.yaml /tmp/kfik-traefik-http.yaml /tmp/kfik-traefik-tcp.yaml /tmp/kfik-traefik-tls.yaml /tmp/kfik-traefik-grpc.yaml' EXIT
+trap 'rm -rf "$TMP_DIR"' EXIT
+export KFI_MIGRATION_OUTPUT="$TMP_DIR"
 
 build_if_needed() {
     local source="$1" output="$2"
@@ -28,8 +29,6 @@ else
     build_if_needed tests/migration_test.k "$migration_test_bin"
     build_if_needed tests/traefik_migration_test.k "$traefik_migration_test_bin"
 fi
-rm -f /tmp/kfik-migration-http.yaml /tmp/kfik-migration-tcp.yaml /tmp/kfik-migration-tls.yaml /tmp/kfik-migration-grpc.yaml \
-    /tmp/kfik-traefik-http.yaml /tmp/kfik-traefik-tcp.yaml /tmp/kfik-traefik-tls.yaml /tmp/kfik-traefik-grpc.yaml
 "$migration_test_bin"
 "$traefik_migration_test_bin"
 
@@ -93,8 +92,8 @@ fi
 "$kubeconform_bin" -v
 
 for fixture in \
-    /tmp/kfik-migration-http.yaml /tmp/kfik-migration-tcp.yaml /tmp/kfik-migration-tls.yaml /tmp/kfik-migration-grpc.yaml \
-    /tmp/kfik-traefik-http.yaml /tmp/kfik-traefik-tcp.yaml /tmp/kfik-traefik-tls.yaml /tmp/kfik-traefik-grpc.yaml; do
+    "$TMP_DIR"/kfik-migration-http.yaml "$TMP_DIR"/kfik-migration-tcp.yaml "$TMP_DIR"/kfik-migration-tls.yaml "$TMP_DIR"/kfik-migration-grpc.yaml \
+    "$TMP_DIR"/kfik-traefik-http.yaml "$TMP_DIR"/kfik-traefik-tcp.yaml "$TMP_DIR"/kfik-traefik-tls.yaml "$TMP_DIR"/kfik-traefik-grpc.yaml; do
     [[ -s "$fixture" ]]
     "$kubeconform_bin" -strict -summary \
         -schema-location "$schemas/{{.ResourceKind}}.json" \

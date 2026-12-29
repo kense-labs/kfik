@@ -1,7 +1,12 @@
 import kgateway from "..";
 import std;
+import os;
 
 fn main() {
+    var yaml_dir: u8[>..] = [];
+    let own_dir = !env("KFI_MIGRATION_OUTPUT", yaml_dir) || yaml_dir.len == 0;
+    if own_dir { assert(os::create_temp_dir("kfik-migration-", yaml_dir)); }
+    defer if own_dir { assert(os::remove_dir_all(yaml_dir)); };
     var acl: u8[>..] = [];
     var report: u8[>..] = [];
     let nginx = "http {\n  server {\n    listen 443 ssl;\n    ssl_certificate /etc/kfik/tls.crt;\n    ssl_certificate_key /etc/kfik/tls.key;\n    server_name api.example.test;\n    location /v1/ {\n      proxy_pass http://backend:8080;\n      proxy_read_timeout 30s;\n    }\n  }\n}\n";
@@ -12,6 +17,20 @@ fn main() {
     assert(kgateway::find_bytes(acl, "entrypoints") >= 0);
     assert(kgateway::find_bytes(acl, "tls.crt") >= 0);
     assert(kgateway::find_bytes(report, "mapped nginx server") >= 0);
+    let two_locations = "http {\n upstream pool {\n server a:443;\n server b:8443;\n }\n server {\n listen 80;\n server_name app.test;\n location /a {\n proxy_pass https://pool;\n }\n location /b {\n proxy_pass http://b:8081;\n }\n }\n}\n";
+    assert(kgateway::migration_nginx_import(two_locations, acl, report));
+    assert(kgateway::find_bytes(acl, "https://a:443") >= 0 && kgateway::find_bytes(acl, "https://b:8443") >= 0);
+    var cfg = kgateway::GatewayConfig { .. };
+    var err: u8[>..] = [];
+    assert(kgateway::parse_and_validate_gateway_config(acl, cfg, err));
+    assert(cfg.entrypoints.len == 1 && cfg.services.len == 2);
+    let left = kgateway::match_router_ex(cfg, "app.test", "GET", "/a", "", "", "nginx-app.test-entry", [], [], "");
+    let right = kgateway::match_router_ex(cfg, "app.test", "GET", "/b", "", "", "nginx-app.test-entry", [], [], "");
+    assert(left >= 0 && right >= 0 && left != right);
+    var backend: u8[>..] = [];
+    var port: i64 = 0;
+    assert(!kgateway::migration_parse_backend_url("https://svc", backend, port));
+    assert(!kgateway::migration_parse_backend_url("http://svc/base", backend, port));
     var bad_acl: u8[>..] = [];
     var bad_report: u8[>..] = [];
     assert(!kgateway::migration_nginx_import("http {\n server {\n server_name x.example;\n location / {\n proxy_cache foo;\n }\n }\n}\n", bad_acl, bad_report));
@@ -57,7 +76,7 @@ fn main() {
     assert(kgateway::find_bytes(route_yaml, "name: public-gateway") >= 0);
     assert(kgateway::find_bytes(route_yaml, "name: \"backend\"") >= 0);
     assert(kgateway::find_bytes(route_yaml, "value: \"/v1/\"") >= 0);
-    assert(write_file_atomic("/tmp/kfik-migration-http.yaml", route_yaml));
+    assert(write_file_atomic(str(yaml_dir, "/kfik-migration-http.yaml"), route_yaml));
     var dotted_yaml: u8[>..] = [];
     var dotted_report: u8[>..] = [];
     let dotted = "http {\n server {\n  server_name dotted.example;\n  location / {\n   proxy_pass http://backend.default.svc.cluster.local:8080;\n  }\n }\n}\n";
@@ -85,14 +104,14 @@ fn main() {
     assert(kgateway::find_bytes(stream_tcp_yaml, "source-listen-port: 9000") >= 0);
     assert(kgateway::find_bytes(stream_tcp_yaml, "name: \"backend\"") >= 0);
     assert(kgateway::find_bytes(stream_tcp_yaml, "port: 9001") >= 0);
-    assert(write_file_atomic("/tmp/kfik-migration-tcp.yaml", stream_tcp_yaml));
+    assert(write_file_atomic(str(yaml_dir, "/kfik-migration-tcp.yaml"), stream_tcp_yaml));
     var stream_tls_yaml: u8[>..] = [];
     var stream_tls_report: u8[>..] = [];
     let stream_tls = "stream {\n server {\n  listen 443;\n  server_name tls.example.test;\n  ssl_preread on;\n  proxy_pass tcp://tls-backend:9443;\n }\n}\n";
     assert(kgateway::migration_nginx_import_stream_gateway_yaml(stream_tls, stream_tls_yaml, stream_tls_report));
     assert(kgateway::find_bytes(stream_tls_yaml, "kind: TLSRoute") >= 0);
     assert(kgateway::find_bytes(stream_tls_yaml, "tls.example.test") >= 0);
-    assert(write_file_atomic("/tmp/kfik-migration-tls.yaml", stream_tls_yaml));
+    assert(write_file_atomic(str(yaml_dir, "/kfik-migration-tls.yaml"), stream_tls_yaml));
     var stream_bad_yaml: u8[>..] = [];
     var stream_bad_report: u8[>..] = [];
     assert(!kgateway::migration_nginx_import_stream_gateway_yaml("stream {\n server {\n  listen 443 ssl;\n  proxy_pass tcp://backend:443;\n }\n}\n", stream_bad_yaml, stream_bad_report));
@@ -110,7 +129,7 @@ fn main() {
     assert(kgateway::find_bytes(grpc_yaml, "service: \"acme.Echo\"") >= 0);
     assert(kgateway::find_bytes(grpc_yaml, "method: \"Echo\"") >= 0);
     assert(kgateway::find_bytes(grpc_yaml, "port: 50051") >= 0);
-    assert(write_file_atomic("/tmp/kfik-migration-grpc.yaml", grpc_yaml));
+    assert(write_file_atomic(str(yaml_dir, "/kfik-migration-grpc.yaml"), grpc_yaml));
     var h2c_yaml: u8[>..] = [];
     var h2c_report: u8[>..] = [];
     let h2c_source = "http {\n server {\n  listen 8080 http2;\n  server_name h2c.example.test;\n  location / {\n   grpc_pass h2c://grpc-backend:50052;\n  }\n }\n}\n";

@@ -83,7 +83,7 @@ struct RouterCfg {
     name: Span,
     rule: Span,
     service: Span,
-    entrypoints: Span[..8],
+    entrypoints: Span[..16],
     entrypoint_count: i64 = 0,
     middlewares: Span[..8],
     middleware_count: i64 = 0,
@@ -151,7 +151,7 @@ fn parse_service_timeout(key: const u8[:], raw: const u8[:], svc: ServiceCfg&) -
 struct ServiceCfg {
     name: Span,
     strategy: Span,
-    strategy_kind: u8 = 0, // 0=round_robin, 1=weighted, 2=least_conn
+    strategy_kind: u8 = 0, // 0=round_robin, 1=weighted, 2=least_conn, 3=random
     all_plain_http: bool = false,
     connect_timeout_ms: i64 = 10000,
     request_timeout_ms: i64 = 30000,
@@ -197,6 +197,7 @@ struct ServiceCfg {
     scale_executor_timeout_secs: i64 = 10,
     box_static_server_count: i64 = 0,
     box_endpoints: Span = Span { .. },
+    box_storage_allocated: bool = false,
     sched_enabled: bool = false,
     sched_target_id: Span = Span { .. },
     sched_phase: Span = Span { .. },
@@ -506,7 +507,9 @@ fn find_matching_brace(text: const u8[:], open_pos: i64) -> i64 {
             if c == '"' { in_str = false; }
             p++;
         } else {
-            if c == '"' { in_str = true; p++; }
+            if c == '#' || (c == '/' && p + 1 < text.len && text[p + 1] == '/') {
+                p = skip_ws_and_comments(text, p);
+            } else if c == '"' { in_str = true; p++; }
             else if c == '{' { depth++; p++; }
             else if c == '}' {
                 depth--;
@@ -532,7 +535,7 @@ fn parse_acl_value_str(text: const u8[:], pos: i64, tmp: u8[>..]&) -> const u8[:
     return tok, next_p, tok.len > 0;
 }
 
-fn parse_acl_str_list(text: const u8[:], pos: i64, cfg: GatewayConfig&, out_arr: Span[..8]&, out_count: i64&) -> i64, bool {
+fn parse_acl_str_list(text: const u8[:], pos: i64, cfg: GatewayConfig&, out_arr: Span[:], out_count: i64&) -> i64, bool {
     var p = skip_ws_and_comments(text, pos);
     if p >= text.len || text[p] != '[' { return p, false; }
     p++;
@@ -544,7 +547,7 @@ fn parse_acl_str_list(text: const u8[:], pos: i64, cfg: GatewayConfig&, out_arr:
         var tmp: u8[>..] = [];
         let val, next_p, ok = parse_acl_value_str(text, p, tmp);
         if !ok { return next_p, false; }
-        if out_count >= 8 || val.len == 0 { return next_p, false; }
+        if out_count >= out_arr.len || val.len == 0 { return next_p, false; }
         out_arr[out_count] = arena_push(cfg.buf, val);
         out_count++;
         p = next_p;
@@ -573,7 +576,9 @@ fn skip_acl_value(text: const u8[:], pos: i64) -> i64, bool {
                 if c == '"' { in_str = false; }
                 p++;
             } else {
-                if c == '"' { in_str = true; p++; }
+                if c == '#' || (c == '/' && p + 1 < text.len && text[p + 1] == '/') {
+                    p = skip_ws_and_comments(text, p);
+                } else if c == '"' { in_str = true; p++; }
                 else if c == '[' { depth++; p++; }
                 else if c == ']' {
                     depth--;
@@ -776,7 +781,7 @@ fn parse_router_block(text: const u8[:], name: const u8[:], start: i64, end: i64
         name: arena_push(cfg.buf, name),
         rule: Span { .. },
         service: Span { .. },
-        entrypoints: [Span { .. }; 8],
+        entrypoints: [Span { .. }; 16],
         entrypoint_count: 0,
         middlewares: [Span { .. }; 8],
         middleware_count: 0,
@@ -875,10 +880,9 @@ fn parse_service_lb_server(text: const u8[:], start: i64, end: i64, cfg: Gateway
             sp = vnp;
         }
     }
-    if srv.url.len > 0 && svc.server_count < 16 {
-        svc.servers[svc.server_count] = srv;
-        svc.server_count++;
-    }
+    if svc.server_count >= 16 || srv.url.len == 0 { return false; }
+    svc.servers[svc.server_count] = srv;
+    svc.server_count++;
     return true;
 }
 
@@ -899,10 +903,9 @@ fn parse_service_lb_servers(text: const u8[:], start: i64, end: i64, cfg: Gatewa
             var tmp: u8[>..] = [];
             let v, vnp, vok = parse_acl_value_str(text, p, tmp);
             if !vok { return false; }
-            if svc.server_count < 16 {
-                svc.servers[svc.server_count] = ServerCfg { url: arena_push(cfg.buf, v), weight: 1 };
-                svc.server_count++;
-            }
+            if svc.server_count >= 16 || v.len == 0 { return false; }
+            svc.servers[svc.server_count] = ServerCfg { url: arena_push(cfg.buf, v), weight: 1 };
+            svc.server_count++;
             p = vnp;
         }
     }
@@ -939,10 +942,9 @@ fn parse_service_revisions(text: const u8[:], start: i64, end: i64, cfg: Gateway
             }
             rp = vnp;
         }
-        if rv.name.len > 0 && rv.service.len > 0 && svc.revision_count < 8 {
-            svc.revisions[svc.revision_count] = rv;
-            svc.revision_count++;
-        }
+        if svc.revision_count >= 8 || rv.name.len == 0 || rv.service.len == 0 { return false; }
+        svc.revisions[svc.revision_count] = rv;
+        svc.revision_count++;
         p = b_end + 1;
     }
 }
@@ -1051,11 +1053,9 @@ fn parse_service_block(text: const u8[:], name: const u8[:], start: i64, end: i6
                             if text[sp] == ']' { sp++; break; }
                             var tmp: u8[>..] = [];
                             let mv, mnp, mok = parse_acl_value_str(text, sp, tmp);
-                            if !mok { return false; }
-                            if svc.allowed_model_count < 16 {
-                                svc.allowed_models[svc.allowed_model_count] = arena_push(cfg.buf, mv);
-                                svc.allowed_model_count++;
-                            }
+                            if !mok || mv.len == 0 || svc.allowed_model_count >= 16 { return false; }
+                            svc.allowed_models[svc.allowed_model_count] = arena_push(cfg.buf, mv);
+                            svc.allowed_model_count++;
                             sp = mnp;
                         }
                     } else {
@@ -1135,11 +1135,9 @@ fn parse_service_block(text: const u8[:], name: const u8[:], start: i64, end: i6
                         if text[p] == ']' { p++; break; }
                         var tmp: u8[>..] = [];
                         let mv, mnp, mok = parse_acl_value_str(text, p, tmp);
-                        if !mok { return false; }
-                        if svc.allowed_model_count < 16 {
-                            svc.allowed_models[svc.allowed_model_count] = arena_push(cfg.buf, mv);
-                            svc.allowed_model_count++;
-                        }
+                        if !mok || mv.len == 0 || svc.allowed_model_count >= 16 { return false; }
+                        svc.allowed_models[svc.allowed_model_count] = arena_push(cfg.buf, mv);
+                        svc.allowed_model_count++;
                         p = mnp;
                     }
                 } else if bytes_eq(key, "revisions") {
@@ -1931,8 +1929,18 @@ fn cache_pressure_bp(entries: i64, capacity: i64) -> i64 {
     if capacity <= 0 {
         return if entries == 0 { 0 } else { 10000 };
     }
-    let p = (entries * 10000) / capacity;
-    return if p > 10000 { 10000 } else { p };
+    if entries <= 0 { return 0; }
+    if entries >= capacity { return 10000; }
+    // Inputs are bounded to 2^53-1. Four decimal digits keep each
+    // intermediate below ten times capacity, even for near-full caches.
+    var remainder = entries;
+    var pressure: i64 = 0;
+    for _ in 4 {
+        remainder *= 10;
+        pressure = pressure * 10 + remainder / capacity;
+        remainder = remainder % capacity;
+    }
+    return pressure;
 }
 
 fn valid_env_var_name(s: const u8[:]) -> bool {
@@ -2329,7 +2337,7 @@ fn udp_json_positive_option(node: json::Node?, value: u64&) -> bool {
 }
 
 // A dropped name can broaden a route or skip a required middleware.
-fn parse_router_names(node: json::Node?, cfg: GatewayConfig&, names: Span[..8]&, count: i64&) -> bool {
+fn parse_router_names(node: json::Node?, cfg: GatewayConfig&, names: Span[:], count: i64&) -> bool {
     if !node { return true; }
     match node.val {
         Arr => {},
@@ -2338,7 +2346,7 @@ fn parse_router_names(node: json::Node?, cfg: GatewayConfig&, names: Span[..8]&,
     var item = node.first;
     while item {
         let name, valid = json::as_string(item);
-        if !valid || name.len == 0 || count >= 8 { return false; }
+        if !valid || name.len == 0 || count >= names.len { return false; }
         names[count] = arena_push(cfg.buf, name);
         count++;
         item .= item.next;
@@ -2571,6 +2579,22 @@ fn parse_gateway_json(text: const u8[:], cfg: GatewayConfig&, err: u8[>..]&) -> 
             if declared_balancer { lb .= declared_balancer; }
             let st, stok = json::as_string(json::member(lb, "strategy"));
             if stok { svc.strategy = arena_push(cfg.buf, st); }
+            for field in ["health_path", "health_check_path"] {
+                let value = json::member(lb, field);
+                if value {
+                    let path, ok = json::as_string(value);
+                    if !ok { err.append("invalid service health path"); return false; }
+                    svc.health_path = arena_push(cfg.buf, path);
+                }
+            }
+            for field in ["health_interval_ms", "health_check_interval_ms"] {
+                let value = json::member(lb, field);
+                if value {
+                    let interval, ok = json::as_i64(value);
+                    if !ok || interval <= 0 { err.append("invalid service health interval"); return false; }
+                    svc.health_interval_ms = interval;
+                }
+            }
             for field in ["connect_timeout", "request_timeout", "stream_idle_timeout", "stream_total_timeout"] {
                 let requested_timeout = json::member(lb, field);
                 if requested_timeout {
@@ -2618,13 +2642,14 @@ fn parse_gateway_json(text: const u8[:], cfg: GatewayConfig&, err: u8[>..]&) -> 
             if pemok && pem > 0 { svc.passive_eject_ms = pem; }
             let ams = json::member(c, "allowed_models");
             if ams {
+                if !platform_array(ams) { err.append("expected service member array"); return false; }
                 var amc = ams.first;
-                while amc && svc.allowed_model_count < 16 {
+                while amc {
+                    if svc.allowed_model_count >= 16 { err.append("excessive service allowed_model_count"); return false; }
                     let ms, mok = json::as_string(amc);
-                    if mok && ms.len > 0 {
-                        svc.allowed_models[svc.allowed_model_count] = arena_push(cfg.buf, ms);
-                        svc.allowed_model_count++;
-                    }
+                    if !mok || ms.len == 0 { err.append("invalid service model name"); return false; }
+                    svc.allowed_models[svc.allowed_model_count] = arena_push(cfg.buf, ms);
+                    svc.allowed_model_count++;
                     amc .= amc.next;
                 }
             }
@@ -2686,10 +2711,13 @@ fn parse_gateway_json(text: const u8[:], cfg: GatewayConfig&, err: u8[>..]&) -> 
             }
             let srvs = json::member(lb, "servers");
             if srvs {
+                if !platform_array(srvs) { err.append("expected service member array"); return false; }
                 var sc = srvs.first;
-                while sc && svc.server_count < 16 {
+                while sc {
+                    if svc.server_count >= 16 { err.append("excessive service server_count"); return false; }
                     let u, uok = json::as_string(json::member(sc, "url"));
-                    if uok {
+                    if !uok || u.len == 0 { err.append("invalid service server URL"); return false; }
+                    block {
                         let w, wok = json::as_i64(json::member(sc, "weight"));
                         var srv = ServerCfg {
                             url: arena_push(cfg.buf, u),
@@ -2713,19 +2741,22 @@ fn parse_gateway_json(text: const u8[:], cfg: GatewayConfig&, err: u8[>..]&) -> 
             }
             let revs = json::member(c, "revisions");
             if revs {
+                if !platform_array(revs) { err.append("expected service member array"); return false; }
                 var rc_n = revs.first;
-                while rc_n && svc.revision_count < 8 {
+                while rc_n {
+                    if svc.revision_count >= 8 { err.append("excessive service revision_count"); return false; }
                     let rn, rnok = json::as_string(json::member(rc_n, "name"));
                     let rs, rsok = json::as_string(json::member(rc_n, "service"));
                     let rp, rpok = json::as_i64(json::member(rc_n, "traffic_percent"));
-                    if rnok && rsok && rn.len > 0 && rs.len > 0 {
-                        svc.revisions[svc.revision_count] = RevisionCfg {
-                            name: arena_push(cfg.buf, rn),
-                            service: arena_push(cfg.buf, rs),
-                            traffic_percent: if rpok { rp } else { 0 },
-                        };
-                        svc.revision_count++;
+                    if !rnok || !rsok || rn.len == 0 || rs.len == 0 {
+                        err.append("invalid service revision"); return false;
                     }
+                    svc.revisions[svc.revision_count] = RevisionCfg {
+                        name: arena_push(cfg.buf, rn),
+                        service: arena_push(cfg.buf, rs),
+                        traffic_percent: if rpok { rp } else { 0 },
+                    };
+                    svc.revision_count++;
                     rc_n .= rc_n.next;
                 }
             }
@@ -2750,7 +2781,7 @@ fn parse_gateway_json(text: const u8[:], cfg: GatewayConfig&, err: u8[>..]&) -> 
                 name: arena_push(cfg.buf, c.key),
                 rule: arena_push(cfg.buf, if rok { rule } else { "" }),
                 service: arena_push(cfg.buf, if sok { service } else { "" }),
-                entrypoints: [Span { .. }; 8],
+                entrypoints: [Span { .. }; 16],
                 entrypoint_count: 0,
                 middlewares: [Span { .. }; 8],
                 middleware_count: 0,
@@ -2928,10 +2959,19 @@ fn validate_gateway_config(cfg: GatewayConfig&, err: u8[>..]&) -> bool {
             }
         }
     }
+    var external_count: i64 = 0;
     for i in cfg.services.len {
+        if i >= 64 && cfg.services[i].health_path.len > 0 {
+            err.append("active health checks require a service in the first 64 slots"); return false;
+        }
         let has_dist = cfg.services[i].dist_prefill_url.len > 0 && cfg.services[i].dist_decode_url.len > 0;
         let has_revs = cfg.services[i].revision_count > 0;
         let box_executor = bytes_eq(cfg_str(cfg, cfg.services[i].scale_executor), "box");
+        if box_executor || (bytes_eq(cfg_str(cfg, cfg.services[i].scale_executor), "k8s") &&
+            cfg.services[i].container_concurrency > 0) {
+            external_count++;
+            if external_count > 16 { err.append("at most 16 external scaling services are supported"); return false; }
+        }
         let box_discovery = box_executor && cfg.services[i].container_concurrency > 0;
         if box_executor { cfg.services[i].box_static_server_count = cfg.services[i].server_count; }
         if cfg.services[i].server_count == 0 && cfg.services[i].static_root.len == 0 && !has_dist && !has_revs && !box_discovery {
@@ -2942,6 +2982,12 @@ fn validate_gateway_config(cfg: GatewayConfig&, err: u8[>..]&) -> bool {
             var rev_sum: i64 = 0;
             for ri in cfg.services[i].revision_count {
                 let rsvc = cfg_str(cfg, cfg.services[i].revisions[ri].service);
+                let name = cfg_str(cfg, cfg.services[i].revisions[ri].name);
+                for prev in ri {
+                    if bytes_eq(name, cfg_str(cfg, cfg.services[i].revisions[prev].name)) {
+                        err.append("duplicate service revision name"); return false;
+                    }
+                }
                 if find_service_index(cfg, rsvc) < 0 {
                     err.append("service revision references unknown target service");
                     return false;
@@ -3258,12 +3304,18 @@ fn parse_and_validate_gateway_config(text: const u8[:], cfg: GatewayConfig&, err
         let end = find_matching_brace(trimmed, 0);
         if end < 0 { err.append("unterminated JSON configuration"); return false; }
         let overlay = trim_ascii(trimmed[end + 1..]);
-        if overlay.len > 0 && !starts_with(overlay, disc_begin_mark()) {
-            err.append("unexpected data after gateway JSON configuration");
-            return false;
+        if !parse_gateway_json(trimmed[..end + 1], cfg, err) { return false; }
+        var rest = overlay;
+        while rest.len > 0 {
+            let discovery = starts_with(rest, disc_begin_mark()) && (cfg.discovery_enabled || cfg.kubernetes_enabled);
+            let docker = starts_with(rest, docker_begin_mark()) && cfg.docker_enabled;
+            if !discovery && !docker { err.append("unexpected or disabled provider after gateway JSON"); return false; }
+            let close = if discovery { disc_end_mark() } else { docker_end_mark() };
+            let stop = find_bytes(rest, close);
+            if stop < 0 { err.append("unterminated gateway overlay"); return false; }
+            rest = trim_ascii(rest[stop + close.len..]);
         }
-        parse_gateway_json(trimmed[..end + 1], cfg, err) &&
-            (overlay.len == 0 || (cfg.kubernetes_enabled && parse_acl_config(overlay, cfg, err)))
+        overlay.len == 0 || parse_acl_config(overlay, cfg, err)
     } else {
         parse_acl_config(trimmed, cfg, err)
     };

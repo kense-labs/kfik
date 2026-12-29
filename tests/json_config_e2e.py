@@ -113,13 +113,13 @@ def run(binary, temp, stack):
                 raise
         assert child.returncode == 0, child.returncode
 
-    for field, name in (("entrypoints", "web"), ("middlewares", "strip")):
-        for invalid in (None, name, {}, [True], [""], [name] * 9):
+    for field, name, limit in (("entrypoints", "web", 16), ("middlewares", "strip", 8)):
+        for invalid in (None, name, {}, [True], [""], [name] * (limit + 1)):
             data = deepcopy(base)
             data["routers"]["probe"][field] = invalid
             write(data)
             cli("validate", error=f"invalid router {field} list")
-        data["routers"]["probe"][field] = [name] * 8
+        data["routers"]["probe"][field] = [name] * limit
         write(data)
         cli("validate")
     for field, value, error in (
@@ -154,8 +154,8 @@ def run(binary, temp, stack):
            'routers "probe" { rule = "PathPrefix(`/`)" service = "echo" ')
     write(acl + 'entrypoints = ["web"] }')
     assert "entrypoints=web" in cli("config", "routes")
-    for field, name in (("entrypoints", "web"), ("middlewares", "strip")):
-        for value in (name, [name] * 9, [""]):
+    for field, name, limit in (("entrypoints", "web", 16), ("middlewares", "strip", 8)):
+        for value in (name, [name] * (limit + 1), [""]):
             write(acl + field + " = " + json.dumps(value) + " }")
             cli("validate", error="invalid routers block")
         write(acl + field + ' = ["missing"] }')

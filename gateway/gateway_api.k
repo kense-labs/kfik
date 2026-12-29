@@ -27,6 +27,9 @@ struct GatewayApiRoute {
     parent: Span,
     host: Span,
     path: Span,
+    exact: bool = false,
+    match_index: i64 = 0,
+    section: Span = Span { .. },
     method: Span = Span { .. },
     service: Span,
     port: i64 = 80,
@@ -89,7 +92,9 @@ fn gateway_api_route_compare(left: GatewayApiRoute&, right: GatewayApiRoute&, bu
     if c != 0 { return c; }
     c = compare_bytes_lex(span_slice(buf, left.kind), span_slice(buf, right.kind));
     if c != 0 { return c; }
-    return compare_bytes_lex(span_slice(buf, left.name), span_slice(buf, right.name));
+    c = compare_bytes_lex(span_slice(buf, left.name), span_slice(buf, right.name));
+    if c != 0 { return c; }
+    return left.match_index - right.match_index;
 }
 
 fn gateway_api_snapshot_add(snapshot: GatewayApiSnapshot&, route: GatewayApiRoute&, err: u8[>..]&) -> bool
@@ -277,28 +282,96 @@ fn gateway_api_route_from_json(resource: json::Node?, kind: const u8[:], snapsho
         err.append("Gateway API item has invalid metadata, spec, or parentRefs");
         return false;
     }
+    let ref = parents.first;
+    if !ref || ref.next || json::member(parents.first, "port") {
+        err.append("Gateway API requires a single parent without port selection"); return false;
+    }
     let parent = managed_control_string(parents.first, "name");
+    let section = managed_control_string(parents.first, "sectionName");
+    let parent_kind = managed_control_string(parents.first, "kind");
+    let parent_group = managed_control_string(parents.first, "group");
+    let parent_ns = managed_control_string(parents.first, "namespace");
+    if (parent_ns.len > 0 && !bytes_eq(parent_ns, ns)) || (section.len > 0 && !valid_identifier(section)) ||
+        (parent_kind.len > 0 && !bytes_eq(parent_kind, "Gateway")) ||
+        (parent_group.len > 0 && !bytes_eq(parent_group, "gateway.networking.k8s.io")) {
+        err.append("unsupported Gateway API parent"); return false;
+    }
     let hostnames = json::member(spec, "hostnames");
-    var host: u8[>..] = [];
-    if hostnames {
-        if !platform_array(hostnames) { err.append("Gateway API hostnames must be an array"); return false; }
-        if hostnames.first { let h, ok = json::as_string(hostnames.first); if !ok { return false; } host.append(h); }
+    if hostnames && (!platform_array(hostnames) || !hostnames.first || bytes_eq(kind, "TCPRoute")) {
+        err.append("invalid Gateway API hostnames"); return false;
     }
     let rules = json::member(spec, "rules");
     if !rules || !platform_array(rules) || !rules.first { err.append("Gateway API route requires rules"); return false; }
-    let rule = rules.first;
-    let matches = json::member(rule, "matches");
+    var rule = rules.first;
+    var index: i64 = 0;
+    while rule {
+        let matches = json::member(rule, "matches");
+        if json::member(rule, "filters") || (matches && (!platform_array(matches) || !matches.first ||
+            bytes_eq(kind, "TLSRoute") || bytes_eq(kind, "TCPRoute"))) {
+            err.append("unsupported Gateway API rule or match type"); return false;
+        }
+        var route_match = if matches { matches.first } else { matches };
+        while true {
+            var hostname = if hostnames { hostnames.first } else { hostnames };
+            while true {
+                var host: u8[>..] = [];
+                if hostname {
+                    let h, ok = json::as_string(hostname);
+                    if !ok || h.len == 0 { err.append("invalid Gateway API hostname"); return false; }
+                    host.append(h);
+                }
+                if !gateway_api_add_match(rule, route_match, kind, ns, name, parent, section, host, generation, index, snapshot, err) {
+                    err.append(" invalid or unsupported Gateway API match or backend"); return false;
+                }
+                index++;
+                if !hostname || !hostname.next { break; }
+                hostname .= hostname.next;
+            }
+            if !route_match || !route_match.next { break; }
+            route_match .= route_match.next;
+        }
+        rule .= rule.next;
+    }
+    return true;
+}
+
+fn gateway_api_add_match(
+    rule: json::Node?, route_match: json::Node?, kind: const u8[:], ns: const u8[:], name: const u8[:],
+    parent: const u8[:], section: const u8[:], host: const u8[:], generation: i64, index: i64,
+    snapshot: GatewayApiSnapshot&, err: u8[>..]&,
+) -> bool {
     var path: u8[>..] = ['/'];
     var method: u8[>..] = [];
-    if matches {
-        if !platform_array(matches) || !matches.first { return false; }
-        let route_match = matches.first;
-        let path_obj = json::member(route_match, "path");
-        let path_value, path_ok = json::as_string(json::member(path_obj, "value"));
-        if path_obj && (!path_ok || path_value.len == 0) { return false; }
-        if path_ok { path.clear(); path.append(path_value); }
-        let method_value, method_ok = json::as_string(json::member(route_match, "method"));
-        if method_ok { method.append(method_value); }
+    var exact = false;
+    if route_match && (!platform_object(route_match) || json::member(route_match, "headers") ||
+        json::member(route_match, "queryParams")) { return false; }
+    let path_obj = json::member(route_match, "path");
+    let verb = json::member(route_match, "method");
+    if bytes_eq(kind, "GRPCRoute") {
+        if path_obj { return false; }
+        method.append("POST");
+        if verb {
+            let mode = managed_control_string(verb, "type");
+            let svc = managed_control_string(verb, "service");
+            let rpc = managed_control_string(verb, "method");
+            if (mode.len > 0 && !bytes_eq(mode, "Exact")) || !migration_safe_grpc_name(svc, true) ||
+                (rpc.len > 0 && !migration_safe_grpc_name(rpc, false)) { return false; }
+            path.append(svc); path.push('/'); path.append(rpc); exact = rpc.len > 0;
+        }
+    } else {
+        if path_obj {
+            let mode = managed_control_string(path_obj, "type");
+            exact = bytes_eq(mode, "Exact");
+            let value = managed_control_string(path_obj, "value");
+            if (!exact && mode.len > 0 && !bytes_eq(mode, "PathPrefix")) || !gateway_api_path_valid(value) ||
+                find_byte(value, '`') >= 0 { return false; }
+            path.clear(); path.append(value);
+        }
+        if verb {
+            let value, ok = json::as_string(verb);
+            if !ok || !valid_identifier(value) { return false; }
+            method.append(value);
+        }
     }
     let backends = json::member(rule, "backendRefs");
     if !backends || !platform_array(backends) || !backends.first { err.append("Gateway API route requires backendRefs"); return false; }
@@ -306,10 +379,12 @@ fn gateway_api_route_from_json(resource: json::Node?, kind: const u8[:], snapsho
         namespace_name: arena_push(snapshot.buf, ns), name: arena_push(snapshot.buf, name),
         kind: arena_push(snapshot.buf, kind), parent: arena_push(snapshot.buf, parent),
         host: arena_push(snapshot.buf, host), path: arena_push(snapshot.buf, path),
+        exact: exact, match_index: index, section: arena_push(snapshot.buf, section),
         method: arena_push(snapshot.buf, method), service: Span { .. }, generation: generation,
     };
     var backend = backends.first;
     while backend {
+        if json::member(backend, "filters") { return false; }
         if route.backend_count >= 16 { err.append("Gateway API route exceeds 16 backendRefs"); return false; }
         let service = managed_control_string(backend, "name");
         let backend_namespace_raw = managed_control_string(backend, "namespace");
@@ -338,14 +413,16 @@ fn gateway_api_snapshot_render(snapshot: GatewayApiSnapshot&, out: u8[>..]&) -> 
     for route in snapshot.routes {
         let kind = span_slice(snapshot.buf, route.kind);
         let tcp = bytes_eq(kind, "TCPRoute") || bytes_eq(kind, "TLSRoute");
-        let service_name = str("gateway-api-", span_slice(snapshot.buf, route.namespace_name), "-", span_slice(snapshot.buf, route.name));
+        var service_name: u8[>..] = [];
+        service_name.append(str("gateway-api-", span_slice(snapshot.buf, route.namespace_name), "-", span_slice(snapshot.buf, route.name), "-", kind));
+        if route.match_index > 0 { service_name.push('-'); format(service_name, route.match_index); }
         out.append("services "); write_acl_quoted_str(out, service_name);
         out.append(" { load_balancer { strategy = "); write_acl_quoted_str(out, "weighted"); out.append(" servers = [");
         for i in route.backend_count {
             let backend = route.backends[i];
             if i > 0 { out.append(", "); }
             var url: u8[>..] = [];
-            url.append(if tcp { "tcp://" } else { "http://" });
+            url.append(if tcp { "tcp://" } else if bytes_eq(kind, "GRPCRoute") { "h2c://" } else { "http://" });
             url.append(span_slice(snapshot.buf, backend.service)); url.append(".");
             url.append(span_slice(snapshot.buf, backend.namespace_name)); url.append(".svc.cluster.local:");
             format(url, backend.port);
@@ -354,21 +431,24 @@ fn gateway_api_snapshot_render(snapshot: GatewayApiSnapshot&, out: u8[>..]&) -> 
         }
         out.append("] } }\nrouters "); write_acl_quoted_str(out, service_name);
         out.append(" { rule = ");
+        var rule: u8[>..] = [];
+        let host = span_slice(snapshot.buf, route.host);
         if tcp {
-            out.append("HostSNI("); write_acl_quoted_str(out, if span_slice(snapshot.buf, route.host).len > 0 {
-                span_slice(snapshot.buf, route.host)
-            } else { "*" }); out.append(")");
+            rule.append(str("HostSNI(`", if host.len > 0 { host } else { "*" }, "`)"));
         } else {
-            if span_slice(snapshot.buf, route.host).len > 0 {
-                out.append("Host("); write_acl_quoted_str(out, span_slice(snapshot.buf, route.host)); out.append(") && ");
-            }
-            if span_slice(snapshot.buf, route.method).len > 0 {
-                out.append("Method("); write_acl_quoted_str(out, span_slice(snapshot.buf, route.method)); out.append(") && ");
-            }
-            out.append("PathPrefix("); write_acl_quoted_str(out, span_slice(snapshot.buf, route.path)); out.append(")");
+            if host.len > 0 { rule.append(str("Host(`", host, "`) && ")); }
+            if route.method.len > 0 { rule.append(str("Method(`", span_slice(snapshot.buf, route.method), "`) && ")); }
+            let path = span_slice(snapshot.buf, route.path);
+            if route.exact { rule.append(str("Path(`", path, "`)")); }
+            else if bytes_eq(kind, "GRPCRoute") { rule.append(str("PathPrefix(`", path, "`)")); }
+            else { kube_path_prefix(path, rule); }
+        }
+        write_acl_quoted_str(out, rule);
+        if route.section.len > 0 {
+            out.append(" entrypoints = ["); write_acl_quoted_str(out, span_slice(snapshot.buf, route.section)); out.append("]");
         }
         out.append(" service = "); write_acl_quoted_str(out, service_name);
-        out.append(" priority = "); format(out, route.priority); out.append(" }\n");
+        out.append(" priority = "); format(out, if route.exact { route.priority + 1 } else { route.priority }); out.append(" }\n");
     }
     return true;
 }
