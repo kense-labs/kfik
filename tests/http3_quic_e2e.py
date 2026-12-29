@@ -4,6 +4,7 @@
 Exercises real curl --http3-only (OpenSSL 3.5+ / nghttp3) against live kfik instances:
   1. Dual-stack HTTPS (HTTP/2 + Alt-Svc) & HTTP/3 on the same port
   2. GET, query params, custom headers, HEAD, 404, and 64 KiB POST SHA-256 integrity
+  2b. Chunked gRPC-style response trailers (`grpc-status` and `grpc-message`)
   3. 8x concurrent multiplexed HTTP/3 streams on a single QUIC connection
   4. OpenAI MaaS JSON & SSE streaming, allowed_models 403, and max_tpm 429 over HTTP/3
   5. Multi-cert SNI selection over QUIC TLS 1.3
@@ -90,6 +91,15 @@ class MockBackendHandler(BaseHTTPRequestHandler):
         self._send(200, payload)
 
     def do_GET(self):
+        if self.path == "/grpc/status":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/grpc")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("Trailer", "grpc-status, grpc-message")
+            self.end_headers()
+            self.wfile.write(b"5\r\nhello\r\n0\r\ngrpc-status: 0\r\ngrpc-message: ok\r\n\r\n")
+            self.wfile.flush()
+            return
         if self.path.startswith("/echo"):
             payload = json.dumps({
                 "tag": self.tag,
@@ -512,7 +522,7 @@ services "llm_svc" {{
 {extra_svc}
 
 routers "echo" {{
-  rule = "PathPrefix(`/echo`) || PathPrefix(`/stream/`)"
+  rule = "PathPrefix(`/echo`) || PathPrefix(`/stream/`) || PathPrefix(`/grpc/`)"
   service = "be1"
   entrypoints = ["web"]
 }}
@@ -567,6 +577,15 @@ routers "llm" {{
             assert post_meta.strip() == "200 3", f"expected '200 3', got {post_meta!r}"
             pdata = json.loads(post_body)
             assert pdata["len"] == len(big_payload) and pdata["sha256"] == expected_sha, pdata
+
+            # 2b. HTTP/3 must preserve gRPC-style response trailers after DATA.
+            r_grpc = run_curl([
+                "--http3-only", "-D", "-",
+                f"https://127.0.0.1:{dual_port}/grpc/status",
+            ])
+            assert r_grpc.returncode == 0, f"H3 gRPC trailer request failed: {r_grpc.stderr.decode()}"
+            grpc_wire = r_grpc.stdout.decode("utf-8", errors="replace").lower()
+            assert "hello" in grpc_wire and "grpc-status: 0" in grpc_wire and "grpc-message: ok" in grpc_wire, grpc_wire
 
             # 2c. HTTP/3 HEAD and 404
             r_head = run_curl(["--http3-only", "-I", f"https://127.0.0.1:{dual_port}/echo"])
@@ -746,7 +765,7 @@ routers "all" {{
         be1.shutdown()
         be2.shutdown()
 
-    print("http3_quic_e2e passed (dual-stack Alt-Svc, GET/POST 64KiB SHA-256/HEAD/404, 8x mux, gated SSE and OpenAI, parallel headers, STOP_SENDING, RESET_STREAM, 4 MiB, OpenAI JSON+SSE+403+429, SNI, SIGHUP reload, Prometheus /metrics, GOAWAY shutdown, standalone UDP-only, fail-closed CLI)")
+    print("http3_quic_e2e passed (dual-stack Alt-Svc, GET/POST 64KiB SHA-256/HEAD/404, gRPC-style response trailers, 8x mux, gated SSE and OpenAI, parallel headers, STOP_SENDING, RESET_STREAM, 4 MiB, OpenAI JSON+SSE+403+429, SNI, SIGHUP reload, Prometheus /metrics, GOAWAY shutdown, standalone UDP-only, fail-closed CLI)")
 
 
 if __name__ == "__main__":

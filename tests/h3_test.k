@@ -172,6 +172,12 @@ fn test_qpack_response_encode() {
     out.clear();
     kgateway::h3_qpack_encode_decimal(out, 9223372036854775807);
     assert(out.len == 20 && out[0] == 19 && kgateway::bytes_eq(out[1..], "9223372036854775807"));
+
+    var trailers: u8[>..] = [];
+    kgateway::h3_qpack_encode_trailers("grpc-status: 0\r\ngrpc-message: ok\r\n", trailers);
+    assert(trailers.len > 2 && trailers[0] == 0x00 && trailers[1] == 0x00);
+    assert(kgateway::find_bytes(trailers, "grpc-status", 0) >= 0);
+    assert(kgateway::find_bytes(trailers, "grpc-message", 0) >= 0);
 }
 
 fn test_h3_config_validation() {
@@ -241,11 +247,12 @@ fn test_streamed_origin_splits() {
         wire.append(chunks[..cut]);
         var decoder = kgateway::StreamBodyDecoder { offset: head.len, chunked: true, remaining: 0, .. };
         var output: u8[>..] = [];
+        var trailers: u8[>..] = [];
         var finished = false;
         var resumed = false;
         for _ in 8 {
             var data = kgateway::Span { .. };
-            let step = kgateway::stream_body_next(decoder, wire, resumed, data);
+            let step = kgateway::stream_body_next_capture(decoder, wire, resumed, data, trailers);
             if step == kgateway::STREAM_BODY_END {
                 finished = true;
                 break;
@@ -263,6 +270,7 @@ fn test_streamed_origin_splits() {
         }
         assert(finished && decoder.offset == wire.len);
         assert(kgateway::bytes_eq(output, "hello world"));
+        assert(kgateway::bytes_eq(trailers, "X-Note: end\r\n"));
         kgateway::stream_body_compact(decoder, wire);
         assert(decoder.offset == 0 && wire.len == 0);
     }
