@@ -18,3 +18,12 @@ Promotion to `enterprise-ga` is fail-closed: all gates below must be `Landed` wi
 | Dedicated-hardware published long soak (`published-long-soak`) | Open | Requires >=24h dedicated-hardware soak envelope with RSS/FD drift bounds; local lab soak does not close this gate |
 | Independent security review (`independent-security-review`) | Open | Requires signed external security audit (`review_status=signed`) |
 | Production adoption (`production-adoption`) | Open | Requires verified production deployment case study (`adoption_status=complete`) |
+
+## External attestation schema
+
+When an external gate changes to `Landed`, `release.json` must add an
+`external_attestations` object for that gate. Each entry contains a non-empty
+`evidence` list of repository paths, a non-empty `signer`, and a status that
+matches the gate. The long-soak entry also requires `dedicated_hardware=true`
+and `duration_hours` of at least 24. The status verifier checks these fields and
+the referenced files before accepting a closed external gate.
