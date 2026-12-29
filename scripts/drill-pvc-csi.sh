@@ -42,9 +42,13 @@ timeout_seconds=${KFI_CSI_TIMEOUT_SECONDS:-300}
     echo 'KFI_CSI_TIMEOUT_SECONDS must be a positive integer' >&2
     exit 1
 }
-fixture_image=${KFI_CSI_FIXTURE_IMAGE:-busybox:1.36.1}
+fixture_image=${KFI_CSI_FIXTURE_IMAGE:-busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662}
 if [[ "$fixture_image" == *$'\n'* || "$fixture_image" == *$'\r'* ]]; then
     echo 'KFI_CSI_FIXTURE_IMAGE must be a single line' >&2
+    exit 1
+fi
+if [[ ! "$fixture_image" =~ @sha256:[0-9a-fA-F]{64}$ ]]; then
+    echo 'KFI_CSI_FIXTURE_IMAGE must use an immutable @sha256 digest' >&2
     exit 1
 fi
 mkdir -p "$out"
