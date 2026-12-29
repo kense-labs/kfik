@@ -522,7 +522,7 @@ services "llm_svc" {{
 {extra_svc}
 
 routers "echo" {{
-  rule = "PathPrefix(`/echo`) || PathPrefix(`/stream/`)"
+  rule = "PathPrefix(`/echo`) || PathPrefix(`/stream/`) || PathPrefix(`/grpc/`)"
   service = "be1"
   entrypoints = ["web"]
 }}
