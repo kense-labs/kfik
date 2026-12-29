@@ -171,6 +171,16 @@ class EnterpriseGaStatusTests(unittest.TestCase):
             errs = MOD.verify_repo(root)
             self.assertTrue(any("duration_hours must be at least 24" in e for e in errs), errs)
 
+    def test_refuses_external_evidence_path_outside_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = make_landed_fixture(Path(td))
+            release_path = root / "release.json"
+            release = json.loads(release_path.read_text(encoding="utf-8"))
+            release["external_attestations"]["production-adoption"]["evidence"] = ["../outside.json"]
+            release_path.write_text(json.dumps(release, indent=2), encoding="utf-8")
+            errs = MOD.verify_repo(root)
+            self.assertTrue(any("must stay inside the repository" in e for e in errs), errs)
+
 
 if __name__ == "__main__":
     unittest.main()

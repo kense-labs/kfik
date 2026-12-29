@@ -89,7 +89,22 @@ def verify_external_attestations(
             errors.append(f"external_attestations.{gate}.evidence must be a non-empty list of paths")
         else:
             for rel in evidence:
-                if not (root / rel).is_file():
+                relative = Path(rel)
+                if (
+                    not rel
+                    or relative.is_absolute()
+                    or rel.startswith(("/", "\\"))
+                    or ".." in relative.parts
+                ):
+                    errors.append(f"external attestation evidence path must stay inside the repository for {gate}: {rel}")
+                    continue
+                candidate = (root / relative).resolve()
+                try:
+                    candidate.relative_to(root.resolve())
+                except ValueError:
+                    errors.append(f"external attestation evidence path must stay inside the repository for {gate}: {rel}")
+                    continue
+                if not candidate.is_file():
                     errors.append(f"missing external attestation evidence for {gate}: {rel}")
 
         signer = entry.get("signer")
