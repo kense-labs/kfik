@@ -114,14 +114,14 @@ def diagram_layered(zh):
                 stroke=INK)
 
     body += box(512, 218, 452, 146,
-                "control_plane/ · Integrated SQLite WAL Plane" if not zh else "control_plane/ · 集成 SQLite WAL 控制面",
+                "control_plane/ · Integrated SQLite Plane" if not zh else "control_plane/ · 集成 SQLite 控制面",
                 ("Argon2id Kense Key admission · fail-closed revoke",
-                 "3-tier Org/Team/Key TPM & USD budget ledgers",
+                 "Tenant/project/env request-unit budgets",
                  "Monotonic delegation narrowing & policy sync",
                  "Ed25519 hash-chained audit & independent witness",
                  "OpenAPI/ACL/SDK registry & X25519 age_v1 recovery") if not zh else (
                  "Argon2id Kense Key 准入 · Fail-Closed 吊销时效",
-                 "组织 / 团队 / 密钥三层 TPM 与费用预算账本",
+                 "租户 / 项目 / 环境三层请求单位预算",
                  "子令牌单调权限收窄与策略快照同步",
                  "Ed25519 哈希链审计日志与独立 witness 见证",
                  "OpenAPI/ACL/SDK 注册编译与 X25519 age_v1 灾备"),
@@ -150,7 +150,7 @@ def diagram_layered(zh):
                  "SQLite 3 · zlib · libyaml"),
                 stroke=BORDER)
 
-    foot = "232/232 三引擎形式化验证 + CBMC 244/244 · 35/35 端到端测试 · 13/13 协议（含 HTTP/3）全面领先 Traefik 3.7.19" if zh else "232/232 triple-engine formal proofs + CBMC 244/244 · 35/35 live E2E suites · 13/13 protocols (incl. HTTP/3) lead Traefik 3.7.19"
+    foot = "236/236 三引擎形式化验证 + CBMC 244/244 · 40 端到端测试 · 13/13 协议（含 HTTP/3）全面领先 Traefik 3.7.19" if zh else "236/236 triple-engine formal proofs + CBMC 244/244 · 40 live E2E suites · 13/13 protocols (incl. HTTP/3) lead Traefik 3.7.19"
     body += footer_banner(524, foot)
     return svg_wrap(1000, 582, t, sub, body)
 
@@ -190,9 +190,9 @@ def diagram_reactor(zh):
     body += box(36, 278, 595, 110,
                 "Zero-Downtime SIGHUP & File-Watcher Hot Reload" if not zh else "SIGHUP 与文件监听零中断热重载",
                 ("Atomic swap of compiled route table, weighted balancers & OpenSSL SSL_CTX",
-                 "Measured: 0.89 ms P50 reload under 16 concurrent clients · 109,647 / 109,647 OK (0 errors)") if not zh else (
+                 "First HTTP 200 after SIGHUP, unchanged routes · 0.89 ms P50 · 109,647 OK") if not zh else (
                  "原子替换编译路由表、权重均衡器与 OpenSSL SSL_CTX 证书上下文",
-                 "实测：16 并发下 P50 重载仅 0.89 ms · 109,647 / 109,647 全成功（0 错误）"),
+                 "历史实测：路由未变，SIGHUP 后首个 HTTP 200 的 P50 为 0.89 ms · 109,647 次请求成功"),
                 stroke=BORDER)
 
     body += box(652, 278, 312, 110,
@@ -253,7 +253,7 @@ def diagram_h2_grpc(zh):
 
     body += box(358, 118, 286, 134,
                 "Single-Write Coalescer" if not zh else "单次写入合并引擎",
-                ("Packs HEADERS + DATA + ES", "1 TLS write instead of 2–3", "Proved h2_window_deduct()") if not zh else ("合并 HEADERS + DATA + ES", "1 次 TLS 写替代 2–3 次写", "形式化证明流控窗口守恒"),
+                ("Packs HEADERS + DATA + ES", "1 TLS write instead of 2–3", "Proved h2_window_consume()") if not zh else ("合并 HEADERS + DATA + ES", "1 次 TLS 写替代 2–3 次写", "形式化证明流控窗口守恒"),
                 stroke=ACCENT)
     body += arrow_h(644, 680, 185, ACCENT)
 
@@ -301,12 +301,12 @@ def diagram_maas_cp(zh):
     body += arrow_v(449, 246, 286, ACCENT)
 
     body += box(36, 286, 450, 122,
-                "kfik control (SQLite WAL Control Plane)" if not zh else "kfik control（SQLite WAL 控制面）",
+                "kfik control (SQLite Control Plane)" if not zh else "kfik control（SQLite 控制面）",
                 ("Argon2id Kense Key verification & fail-closed revocation",
-                 "3-tier Org / Team / Key budget conservation",
+                 "Tenant / project / env request budgets",
                  "Monotonic child delegation & OpenAPI/ACL registry") if not zh else (
                  "Argon2id Kense Key 校验与 Fail-Closed 吊销时效",
-                 "组织 / 团队 / 密钥三层预算守恒账本",
+                 "租户 / 项目 / 环境三层请求预算守恒账本",
                  "子令牌单调收窄与 OpenAPI/ACL 注册编译"),
                 stroke=INK)
     body += arrow_h(486, 514, 347, ACCENT)
@@ -315,10 +315,10 @@ def diagram_maas_cp(zh):
                 "kfik witness & recovery (Audit & DR)" if not zh else "kfik witness & recovery（审计与灾备）",
                 ("Independent Ed25519 hash-chained audit receipts",
                  "flock-fenced X25519 age_v1 encrypted handoff/restore",
-                 "Verified by control_plane_budget_delegation_e2e.py") if not zh else (
+                 "Verified by tests/state_upgrade.py") if not zh else (
                  "独立 Ed25519 哈希链审计收据锚定",
                  "flock 围栏 X25519 age_v1 加密归档与恢复",
-                 "经 control_plane_budget_delegation_e2e.py 实测"),
+                 "经 tests/state_upgrade.py 实测"),
                 stroke=ACCENT)
 
     foot = "openai-json 2.57× · sse-finite 2.34× · openai-stream 2.05× Traefik · 单二进制零外部依赖控制面" if zh else "openai-json 2.57× · sse-finite 2.34× · openai-stream 2.05× Traefik · zero-external-dep control plane"
@@ -327,8 +327,8 @@ def diagram_maas_cp(zh):
 
 
 def diagram_formal(zh):
-    t = "KFIK · 232/232 三引擎形式化验证、实测 CBMC 6.6.0 与 BCE 门禁矩阵" if zh else "KFIK · 232/232 TRIPLE-ENGINE FORMAL VERIFICATION & LIVE CBMC 6.6.0 MATRIX"
-    sub = "klang v0.9.1 原生双求解器交叉验证 + 实测 CBMC 6.6.0 (244/244) + 114 项 Z3/变异体杀伤 + 编译期越界消除" if zh else "klang v0.9.1 dual-solver cross-check + live CBMC 6.6.0 (244/244) + 114 Z3/mutant proofs + --bce-test"
+    t = "KFIK · 236/236 三引擎形式化验证、实测 CBMC 6.6.0 与 BCE 门禁矩阵" if zh else "KFIK · 236/236 TRIPLE-ENGINE FORMAL VERIFICATION & LIVE CBMC 6.6.0 MATRIX"
+    sub = "klang v0.9.1 原生双求解器交叉验证 + 实测 CBMC 6.6.0 (244/244) + 118 项 Z3 证明 + 编译期越界消除" if zh else "klang v0.9.1 dual-solver cross-check + live CBMC 6.6.0 (244/244) + 118 Z3 proofs + --bce-test"
     body = header(t, sub)
 
     body += box(36, 118, 452, 148,
@@ -344,13 +344,13 @@ def diagram_formal(zh):
                 stroke=ACCENT)
 
     body += box(512, 118, 452, 148,
-                "Engine 2 · Z3 SMT & Mutation Proofs (114/114)" if not zh else "引擎 2 · Z3 SMT 与变异体杀伤（114/114）",
-                ("verification/prove.py: 112 gateway/H3/CP invariants",
-                 "verification/mutations.py: 112/112 mutants killed",
+                "Engine 3 · Z3 SMT (118 proofs)" if not zh else "引擎 3 · Z3 SMT（118 项证明）",
+                ("verification/prove.py: 116 gateway/H3/CP invariants",
+                 "verification/mutations.py: 118 negative controls",
                  "scripts/prove-wire.py: 2/2 wire framing proofs",
                  "Covers H3/QUIC, H2 CVEs, WS, OpenAI & budgets") if not zh else (
-                 "verification/prove.py：112 项网关/H3/控制面不变量",
-                 "verification/mutations.py：112/112 变异体全捕获",
+                 "verification/prove.py：116 项网关/H3/控制面不变量",
+                 "verification/mutations.py：118 项负控",
                  "scripts/prove-wire.py：2/2 线协议帧证明",
                  "覆盖 H3/QUIC、H2 CVE、WS、OpenAI 与三层预算"),
                 stroke=INK)
@@ -359,7 +359,7 @@ def diagram_formal(zh):
     body += arrow_v(738, 266, 300, INK)
 
     body += box(36, 300, 452, 108,
-                "Engine 3 · Live CBMC 6.6.0 (244/244 PASS)" if not zh else "引擎 3 · 实测 CBMC 6.6.0（244/244 通过）",
+                "Engine 2 · Live CBMC 6.6.0 (244/244 PASS)" if not zh else "引擎 2 · 实测 CBMC 6.6.0（244/244 通过）",
                 ("make cbmc-verify -> 0 of 244 assertions failed",
                  "--signed-overflow --bounds --pointer --div-by-zero",
                  "--unwind 17 --unwinding-assertions · SARIF 2.1.0") if not zh else (
@@ -371,14 +371,14 @@ def diagram_formal(zh):
     body += box(512, 300, 452, 108,
                 "Compiler BCE & Runtime Gates" if not zh else "编译器 BCE 消除与运行时门禁",
                 ("make bce-test (-O3 --lto --bce-test): ALL VERIFIED",
-                 "17/17 K unit suites + 35/35 live E2E (incl. HTTP/3)",
+                 "21 K unit suites + 40 live E2E (incl. HTTP/3)",
                  "Fail-closed Enterprise GA gate verifier") if not zh else (
                  "make bce-test（-O3 --lto --bce-test）全通过",
-                 "17/17 K 单元测试 + 35/35 端到端套件（含 HTTP/3）",
+                 "21 K 单元测试 + 40 端到端套件（含 HTTP/3）",
                  "Fail-Closed 企业 GA 门禁自动校验"),
                 fill=INK, stroke=INK, title_fill=LIGHT, sub_fill="#D4CDC0")
 
-    foot = "总计 232/232 数学证明 + 244/244 实测 CBMC · 0 跳过 · 每次 GitHub Actions CI 自动复核" if zh else "232/232 formal proofs + 244/244 live CBMC · 0 skipped · verified automatically on every CI run"
+    foot = "总计 236/236 数学证明 + 244/244 实测 CBMC · 0 跳过 · 每次 GitHub Actions CI 自动复核" if zh else "236/236 formal proofs + 244/244 live CBMC · 0 skipped · verified automatically on every CI run"
     body += footer_banner(430, foot)
     return svg_wrap(1000, 488, t, sub, body)
 

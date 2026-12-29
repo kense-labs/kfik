@@ -51,7 +51,7 @@
       <rect x="36" y="278" width="595" height="110" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.2"/>
       <text x="333.5" y="318.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">Zero-Downtime SIGHUP &amp; File-Watcher Hot Reload</text>
       <text x="333.5" y="339.0" fill="#645F56" font-size="12" text-anchor="middle">Atomic swap of compiled route table, weighted balancers &amp; OpenSSL SSL_CTX</text>
-      <text x="333.5" y="360.0" fill="#645F56" font-size="12" text-anchor="middle">Measured: 0.89 ms P50 reload under 16 concurrent clients · 109,647 / 109,647 OK (0 errors)</text>
+      <text x="333.5" y="360.0" fill="#645F56" font-size="12" text-anchor="middle">First HTTP 200 after SIGHUP, unchanged routes · 0.89 ms P50 · 109,647 OK</text>
     </g>
     <g>
       <rect x="652" y="278" width="312" height="110" rx="8" fill="#141413" stroke="#141413" stroke-width="1.2"/>

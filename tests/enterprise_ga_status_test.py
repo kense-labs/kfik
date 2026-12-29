@@ -150,6 +150,16 @@ class EnterpriseGaStatusTests(unittest.TestCase):
             errs = MOD.verify_repo(root)
             self.assertTrue(any("README.md falsely claims enterprise-ga" in e for e in errs), errs)
 
+    def test_bilingual_release_declarations(self):
+        for name, line in (("README.md", "Current release `v1.5.2` carries maturity status **`{}`**"),
+                           ("README.zh-CN.md", "当前版本 `v1.5.2` 的成熟度声明为 **`{}`**（详情）")):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as td:
+                root = make_fixture(Path(td))
+                (root / name).write_text(line.format("production-candidate"))
+                self.assertEqual(MOD.verify_repo(root), [])
+                (root / name).write_text(line.format("enterprise-ga"))
+                self.assertTrue(any(name in e for e in MOD.verify_repo(root)))
+
     def test_accepts_closed_external_gates_with_attestations(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = make_landed_fixture(Path(td))

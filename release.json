@@ -14,6 +14,12 @@
     "Adds Brotli and static precompressed responses, updates the Helm chart and runs the Debian and scratch runtime images as a non-root user.",
     "Pins the Linux verification runtime and adds workflow linting, Trivy scans and signed OCI provenance and SBOM checks."
   ],
+  "e2e_variants": {
+    "tests/http1_edge_readiness.py": [
+      ["build/kfik"],
+      ["build/kfik", "--tls"]
+    ]
+  },
   "evidence": {
     "formal_proofs": [
       "domain/verified_kernel.k",
@@ -25,6 +31,7 @@
       "scripts/prove-wire.py"
     ],
     "unit_suites": [
+      "tests/delivery_contract.py",
       "tests/compare_results_test.py",
       "tests/enterprise_ga_status_test.py",
       "tests/crypto_sqlite_test.k",
@@ -43,9 +50,17 @@
       "tests/platform_routing_test.k",
       "tests/edge_resilience_test.k",
       "tests/providers_test.k",
-      "tests/inference_sched_test.k"
+      "tests/gateway_api_test.k",
+      "tests/migration_test.k",
+      "tests/traefik_migration_test.k",
+      "tests/inference_sched_test.k",
+      "tests/transport_test.k"
     ],
     "e2e_suites": [
+      "tests/protocol_drain.py",
+      "tests/http3_drain.py",
+      "tests/gateway_regressions.py",
+      "tests/compose_smoke.py",
       "tests/config_validation.py",
       "tests/compression_contract.py",
       "tests/cli_contract.py",
@@ -63,7 +78,6 @@
       "tests/edge_idle_connections.py",
       "tests/http1_edge_readiness.py",
       "tests/health_probe_timeout.py",
-      "tests/protocol_drain.py",
       "tests/tunnel_flow.py",
       "tests/http1_active_connections.py",
       "tests/h2_idle_connections.py",
@@ -81,6 +95,7 @@
       "tests/sighup_live_multiplex_reload_e2e.py",
       "tests/http1_security_limits_e2e.py",
       "tests/http3_quic_e2e.py",
+      "tests/http3_managed_e2e.py",
       "tests/e2e_parity.sh"
     ],
     "docs": [
@@ -88,6 +103,16 @@
       "docs/ops/enterprise-capability-matrix.md",
       "docs/ops/csi-recovery-drill.md",
       "docs/ops/release-asset-verification.md"
+    ],
+    "regression_suites": [
+      "tests/runtime_native_io.py",
+      "tests/control_transactions.py",
+      "tests/control_managed_runtime.py",
+      "tests/gateway_usage_ack.py",
+      "tests/registry_validation.py",
+      "tests/transport_http.py",
+      "tests/transport_grpc.py",
+      "tests/transport_tls.py"
     ]
   }
 }

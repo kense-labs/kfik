@@ -36,7 +36,7 @@
 - **Full-Protocol High-Throughput Data Plane**: Sharded per-worker edge reactor with nonblocking accept batching, thread-local-first + 16-shard lock-striped upstream keep-alive pools, disjoint-core primary tunnel pinning, L1-hot fast-path tunnel forwarding, 128 KiB pipelined `splice` with dynamic 4-core bulk TCP flow migration, RFC 9113 HTTP/2 + HPACK, pure-K RFC 9114 HTTP/3 + RFC 9204 QPACK over OpenSSL 3.5+ QUIC (`SO_REUSEPORT` multi-worker, dual-stack `Alt-Svc`, SNI, `GOAWAY`), gRPC streaming & trailers, WebSocket, SSE, L4 TCP (`HostSNI` TLS passthrough), and Linux `recvmmsg`/`sendmmsg` binary-keyed L4 UDP NAT relay.
 - **Zero-Downtime Operations & Resilience**: OpenSSL 3.5+ TLS/mTLS termination, multi-tenant SNI, ACME HTTP-01 certificates, zero-downtime `SIGHUP` & file-watcher hot reload (routes, balancers, and TLS `SSL_CTX`), passive ejection & active health probing, circuit breakers, retries, service failover, traffic mirroring, sticky sessions, and Redis RESP2 atomic rate limiting.
 - **AI / Kense MaaS Gateway**: OpenAI-compatible request inspection (`/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/models`), JSON & SSE token metering, pre-flight TPM reservation, KV-cache `prompt_cache_key` affinity, worker-pool scheduling, disaggregated 3-phase Prefill-Decode inference orchestration, MCP signed sessions, and A2A Ed25519 task authority.
-- **Integrated Control Plane**: Multi-worker SQLite WAL control plane, Argon2id Kense Key admission with fail-closed revocation freshness, 3-tier budgets, Ed25519 hash-chained audit logs anchored to an independent `witness`, OpenAPI/ACL/Rust/Go `registry` compiler, and `flock`-fenced X25519 `age_v1` `recovery`.
+- **Integrated Control Plane**: Multi-worker SQLite control plane, Argon2id Kense Key admission with fail-closed revocation freshness, 3-tier budgets, Ed25519 hash-chained audit logs anchored to an independent `witness`, OpenAPI/ACL/Rust/Go `registry` compiler, and `flock`-fenced X25519 `age_v1` `recovery`.
 - **Linux Native Delivery**: Checksum-verified glibc and fully static musl binaries for Linux AMD64 and ARM64, atomic `kfik update` self-updater, Helm chart, and multi-architecture Alpine OCI images on GHCR.
 
 ## Quick Start
@@ -97,7 +97,7 @@ Send `SIGHUP` to reload configuration and TLS certificates without dropping acti
 | `kfik [--config <path>]` | Start the edge data plane and optional Node API |
 | `kfik validate --config <path>` | Validate an `.acl` or `.json` gateway configuration |
 | `kfik config --config <path> [view]` | Inspect configuration (`summary`, `entrypoints`, `routes`, `services`, `middlewares`, `providers`, `json`) |
-| `kfik control --config <path>` | Run the integrated SQLite WAL control-plane server |
+| `kfik control --config <path>` | Run the integrated SQLite control-plane server |
 | `kfik registry --config <path> --out <dir>` | Generate OpenAPI 3.1, ACL routers, Rust/Go SDKs, and manifest |
 | `kfik witness --config <path>` | Run the independent Ed25519 audit witness |
 | `kfik recovery handoff \| restore ...` | Create or restore `flock`-fenced X25519 `age_v1` recovery archives |
@@ -122,7 +122,7 @@ flowchart LR
 | --- | --- |
 | `domain/` | Pure-K domain kernel (zero SQLite, TLS, HTTP, or filesystem side effects): canonical JSON, hex/Base64/Bech32 codecs, URN/digest/UUID validators, typed audit events |
 | `gateway/` | Concurrent pure-K edge data plane: sharded reactor, HTTP/1.1, HTTP/2 + HPACK, gRPC, WebSocket, SSE, L4 TCP/UDP, TLS/SNI/ACME, middlewares, Knative/Box/K8s scaling, inference scheduling, static LRU hosting |
-| `control_plane/` | Decoupled domain aggregates & SQLite WAL repositories (`vault`, `releases`, `batch`, `identity`, `budgets`, `delegation`, `audit`, `replicas`, `registry`, `witness`, `age_v1`, `recovery`) |
+| `control_plane/` | Decoupled domain aggregates & SQLite repositories (`vault`, `releases`, `batch`, `identity`, `budgets`, `delegation`, `audit`, `replicas`, `registry`, `witness`, `age_v1`, `recovery`) |
 | `native/` | Minimal C11 bindings for Linux `epoll`/`splice`/signals, OpenSSL 3.5+, SQLite 3, zlib, and libyaml |
 | `verification/` | Z3 SMT-LIB formal arithmetic invariant proofs and mutation detectors |
 
@@ -154,7 +154,7 @@ Evidence: [`extended-metrics-soak.json`](reports/linux-20261214/tunnels/matrix10
 | Metric | Measured Result |
 | --- | --- |
 | Cold start (10 runs) | **2.88 ms** P50 (min 2.52 ms, max 11.77 ms) |
-| Zero-downtime `SIGHUP` reload (5 reloads under 16 concurrent clients) | **0.89 ms** P50 (max 1.06 ms), **109,647 / 109,647** OK (**0** errors) |
+| Historical time to first HTTP 200 after `SIGHUP` (5 signals, 16 clients, unchanged routing) | **0.89 ms** P50 (max 1.06 ms), **109,647 / 109,647** OK (**0** errors) |
 | HTTP/1.1 connection capacity (`64 / 256 / 512 / 1,024`) | **0.0%** error rate across all levels (`VmRSS` 14.1–21.2 MiB) |
 | TCP connection capacity (`256 / 512 / 1,024`) | **100.0%** success across all levels (`VmRSS` 24.3–30.6 MiB) |
 | 60 s lab soak (`envelope_status = "lab-soak"`) | **3,280,189** requests, **0 KiB** RSS drift (`31,368 KiB`), **0** FD leak (`post_idle_fds = 41`) |
@@ -176,7 +176,7 @@ Evidence: [`extended-metrics-soak.json`](reports/linux-20261214/tunnels/matrix10
 
 ## Build from Source & Containers
 
-Linux builds and CI pin [K (`klang`) v0.9.1](https://github.com/kense-labs/klang) at commit `708db40924734aa23f8a1e3bc5883991fbb9a800` (S-036 symbolic modulo prover + Linux OpenSSL `SIGPIPE` fix) and require OpenSSL 3.2+ (`EVP_KDF` Argon2id; e.g., Debian Trixie or Alpine 3.24), SQLite 3, zlib, and libyaml.
+Linux builds and CI pin [K (`klang`) v0.9.1](https://github.com/kense-labs/klang) at commit `708db40924734aa23f8a1e3bc5883991fbb9a800` (S-036 symbolic modulo prover + Linux OpenSSL `SIGPIPE` fix) and require OpenSSL 3.2+ (`EVP_KDF` Argon2id; e.g., Debian Trixie or Alpine 3.24), SQLite 3, zlib, libyaml and Brotli development headers (`libbrotli-dev` on Debian). HTTP/3 requires OpenSSL 3.5+. The control plane requests WAL on SQLite 3.51.3 and later and DELETE on older releases.
 
 ```sh
 # 1. Build the pinned K compiler (or pass K=/path/to/k)
@@ -185,6 +185,7 @@ git -C .tools/klang-latest fetch --depth 1 https://github.com/kense-labs/klang.g
 git -C .tools/klang-latest checkout --detach FETCH_HEAD
 cmake -S .tools/klang-latest -B .tools/klang-latest/build -DCMAKE_BUILD_TYPE=Release -DK_VERSION=v0.9.1
 cmake --build .tools/klang-latest/build --parallel "$(nproc)"
+export K="$PWD/.tools/klang-latest/build/k"
 
 # 2. Build kfik
 make build-release   # Portable -O3 --lto binary at build/kfik
@@ -204,10 +205,11 @@ docker build -f Dockerfile.debian -t kfik:debian .   # Debian Trixie glibc image
 make verify-native                                  # 118 native K `k verify --cross-check` contracts / 236 obligations (builtin+Z3 + freeze + offline proof-cert + claims)
 make cbmc-verify                                    # Live CBMC 6.6.0 C11 bounded model checking (0 of 244 assertions failed, --unwind 17 --unwinding-assertions)
 make bce-test                                       # Verify hot-path // bce:elide bounds-check elision annotations (-O3 --lto)
-make formal                                         # 112 Z3 proofs + 112 mutation checks
+make regression                                     # Local control and transport checks with Python jsonschema, OpenSSL and HTTP/3 curl
+make formal                                         # 116 Z3 proofs + 118 mutation checks
 python3 -B scripts/prove-wire.py                    # 2 wire Z3 proofs + 2 mutation checks
-make test                                           # 17 K unit suites (incl. HTTP/3 QPACK) + Python & Enterprise GA gates
-make e2e                                            # 35 live E2E suites (incl. real curl --http3-only QUIC, H2 CVE abuse/GOAWAY, WS framing, OpenAI SSE metering/KV, SIGHUP reload, HTTP/1 security & 21-stage parity)
+make test                                           # 21 K unit suites (incl. HTTP/3 QPACK) + Python & Enterprise GA gates
+make e2e                                            # 40 distinct E2E scripts (incl. real curl --http3-only QUIC, H2 CVE abuse/GOAWAY, WS framing, OpenAI SSE metering/KV, SIGHUP reload, HTTP/1 security & 21-stage parity)
 bash scripts/test-install.sh                        # Linux installer verification
 python3 -B scripts/check-enterprise-ga-status.py    # Release & maturity gate verifier
 ```

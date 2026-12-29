@@ -219,7 +219,10 @@ def verify_repo(root: Path) -> list[str]:
             readme = root / readme_name
             if readme.is_file():
                 text = readme.read_text(encoding="utf-8")
-                if re.search(r"(?i)maturity\s*[:=]\s*`?enterprise-ga`?", text):
+                # Strip inline Markdown markers before recognizing both release declarations.
+                plain = re.sub(r"[`*_]", "", text)
+                declaration = r"(?:\bmaturity(?:\s+status)?|成熟度(?:声明)?)\s*(?:[:：=]|is\b|为)?\s*enterprise-ga\b"
+                if re.search(declaration, plain, re.IGNORECASE):
                     errors.append(f"{readme_name} falsely claims enterprise-ga while gates are Open")
 
     return errors

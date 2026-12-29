@@ -27,9 +27,9 @@
     </g>
     <g>
       <rect x="512" y="218" width="452" height="146" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.2"/>
-      <text x="738.0" y="246.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">control_plane/ · 集成 SQLite WAL 控制面</text>
+      <text x="738.0" y="246.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">control_plane/ · 集成 SQLite 控制面</text>
       <text x="738.0" y="267.0" fill="#645F56" font-size="12" text-anchor="middle">Argon2id Kense Key 准入 · Fail-Closed 吊销时效</text>
-      <text x="738.0" y="288.0" fill="#645F56" font-size="12" text-anchor="middle">组织 / 团队 / 密钥三层 TPM 与费用预算账本</text>
+      <text x="738.0" y="288.0" fill="#645F56" font-size="12" text-anchor="middle">租户 / 项目 / 环境三层请求单位预算</text>
       <text x="738.0" y="309.0" fill="#645F56" font-size="12" text-anchor="middle">子令牌单调权限收窄与策略快照同步</text>
       <text x="738.0" y="330.0" fill="#645F56" font-size="12" text-anchor="middle">Ed25519 哈希链审计日志与独立 witness 见证</text>
       <text x="738.0" y="351.0" fill="#645F56" font-size="12" text-anchor="middle">OpenAPI/ACL/SDK 注册编译与 X25519 age_v1 灾备</text>
@@ -53,6 +53,6 @@
       <text x="814.0" y="488.0" fill="#645F56" font-size="12" text-anchor="middle">SQLite 3 · zlib · libyaml</text>
     </g>
     <rect x="36" y="524" width="928" height="38" rx="8" fill="#394DF2" stroke="none"/>
-    <text x="500.0" y="548" fill="#FDFCF9" font-size="13.5" text-anchor="middle" font-weight="600">232/232 三引擎形式化验证 + CBMC 244/244 · 35/35 端到端测试 · 13/13 协议（含 HTTP/3）全面领先 Traefik 3.7.19</text>
+    <text x="500.0" y="548" fill="#FDFCF9" font-size="13.5" text-anchor="middle" font-weight="600">236/236 三引擎形式化验证 + CBMC 244/244 · 40 端到端测试 · 13/13 协议（含 HTTP/3）全面领先 Traefik 3.7.19</text>
   </g>
 </svg>

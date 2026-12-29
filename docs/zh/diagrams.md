@@ -22,6 +22,6 @@
 
 ![AI MaaS 与集成控制面](../diagrams/svg/zh/maas-control-plane.svg)
 
-## 6. 204/204 三引擎形式化验证与实测 CBMC 6.6.0 矩阵
+## 6. 236/236 三引擎形式化验证与实测 CBMC 6.6.0 矩阵
 
 ![形式化验证矩阵](../diagrams/svg/zh/formal-verification-matrix.svg)

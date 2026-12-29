@@ -53,7 +53,7 @@ kfik config --config gateway.acl summary
 kfik --config gateway.acl
 ```
 
-Send `SIGHUP` to reload configuration and TLS certificates without dropping active connections (measured **0.89 ms** P50 reload with **0 errors** under load).
+Send `SIGHUP` to reload configuration and TLS certificates without dropping active connections. Confirm the new route with a matching request. For certificate changes, check the certificate on a fresh TLS connection.
 
 ## 4. Core CLI Subcommands
 
@@ -62,7 +62,7 @@ Send `SIGHUP` to reload configuration and TLS certificates without dropping acti
 | `kfik [--config <path>]` | Start the edge data plane and optional Node API |
 | `kfik validate --config <path>` | Validate an `.acl` or `.json` gateway config |
 | `kfik config --config <path> [view]` | Inspect `summary`, `entrypoints`, `routes`, `services`, `middlewares`, `providers`, or `json` |
-| `kfik control --config <path>` | Run the integrated SQLite WAL control-plane server |
+| `kfik control --config <path>` | Run the integrated SQLite control-plane server |
 | `kfik registry --config <path> --out <dir>` | Emit OpenAPI 3.1, ACL routers, Rust/Go SDKs, and manifest |
 | `kfik witness --config <path>` | Run the independent Ed25519 audit witness |
 | `kfik recovery handoff \| restore ...` | Create or restore `flock`-fenced X25519 `age_v1` recovery archives |

@@ -28,12 +28,12 @@ Add concurrent TCP/WebSocket connections to watch parity pinning up to `primary_
 
 ## 5. `k verify --cross-check` Dual-Solver 3-Phase Proof Gate
 
-Step through valid contracts, vacuous preconditions, weak specifications, and `i64` window overflow counterexamples inside `domain/verified_kernel.k`.
+Replay four teaching examples covering a valid contract, vacuous preconditions, a weak specification and the HTTP/2 window limit. The result of `2147483647 + 1` exceeds that protocol limit and still fits in `i64`. Run `make verify-native` to check the actual contracts in `domain/verified_kernel.k`.
 
 <!-- KFIK_LAB:k_verify_gate -->
 
 ## 6. Control-Plane 3-Tier Budget Conservation & Delegation Narrowing
 
-Test Organization → Team → Key TPM reservations, child delegation scope escalation attempts, and fail-closed revocation freshness checks (`control_plane/budgets.k`, `control_plane/delegation.k`).
+Test tenant → project → env request-unit reservations in a teaching simulation, child delegation scope escalation attempts, and fail-closed revocation freshness checks (`control_plane/budgets.k`, `control_plane/delegation.k`).
 
 <!-- KFIK_LAB:budget_delegation -->

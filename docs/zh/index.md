@@ -18,7 +18,7 @@
 | 文档 | 核心内容 |
 | --- | --- |
 | [AI / Kense MaaS 网关](ai-maas.md) | OpenAI `/v1/chat/completions` JSON/SSE 令牌计量、预留 TPM、KV-Cache 亲和、PD 分离调度、MCP 与 A2A。 |
-| [控制面、见证与加密灾备](control-plane.md) | `kfik control` SQLite WAL 控制面、Argon2id Kense Key、三层预算、`registry` 编译器、Ed25519 `witness` 与 `age_v1` 恢复。 |
+| [控制面、见证与加密灾备](control-plane.md) | `kfik control` SQLite 控制面、Argon2id Kense Key、三层预算、`registry` 编译器、Ed25519 `witness` 与 `age_v1` 恢复。 |
 | [Paired kstack 部署指南 (EN)](../../deploy/kstack/README.md) | 与 `kstack` 推理运行时通过短生命周期 Ed25519 mTLS 联合部署。 |
 
 ## 形式化验证、基准与交互实验室
@@ -27,6 +27,6 @@
 | --- | --- |
 | [交互式原理实验室 (6)](interactive-labs.md) | 浏览器内零依赖模拟器：编译期 RPN 路由、反走私守卫、H2 单写合并、4-Worker 溢出、`k verify` 门禁与三层预算。 |
 | [6 张架构图解](diagrams.md) | 完整双语浅色/原生深色矢量 SVG 架构图，支持点击灯箱放大查看。 |
-| [232/232 三引擎形式化验证 + CBMC](formal-verification.md) | 118 项原生 `k verify --cross-check` 契约、实测 CBMC 6.6.0（244/244 通过）、114 项 Z3/变异体证明与 `--bce-test`。 |
+| [236/236 三引擎形式化验证 + CBMC](formal-verification.md) | 118 项原生 `k verify --cross-check` 契约、实测 CBMC 6.6.0（244/244 通过）、118 项 Z3 证明与 `--bce-test`。 |
 | [13 协议性能基准实测（含 HTTP/3）](benchmarks.md) | 13 协议 × 3 轮对照 Traefik 3.7.19（含 HTTP/3 `1.72×`，全维 `1.09×–2.80×`，P99 `-21.6%` 至 `-43.0%`）、原 Rust 基线与 45 分钟零泄漏长稳压测。 |
 | [企业 GA 成熟度追踪](enterprise-ga.md) | 诚实公开 `production-candidate` 状态、能力矩阵与 3 项外部开放门禁。 |

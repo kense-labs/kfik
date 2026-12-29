@@ -14,14 +14,14 @@
 
 - **Single-Write `HEADERS + DATA + TRAILERS` Coalescing**: Packs response headers, body frames, and `END_STREAM` / gRPC trailers into a single TLS/TCP write buffer, cutting syscalls by up to 66%.
 - **Worker-Local `EdgeLocalH2` & 64-Stream `H2DirectGrpc`**: Reuses multiplexed upstream H2 connections without cross-worker locks while preserving full gRPC streaming and `grpc-status` trailers.
-- **Verified Flow Control**: Connection and stream window arithmetic (`h2_window_deduct`, `WINDOW_UPDATE` bounds) is formally proved in `domain/verified_kernel.k`.
+- **Verified Flow Control**: Connection and stream window arithmetic (`h2_window_consume`, `WINDOW_UPDATE` bounds) is formally proved in `domain/verified_kernel.k`.
 - **Measured Performance**: **`https-http2` 103,228 rps (2.62× Traefik, P99 -37.0%)** and **`grpc-unary` 38,699 rps (2.14× Traefik, P99 -29.9%)**.
 
 ## 3. HTTP/3 (RFC 9114) over QUIC (RFC 9000) & QPACK (`gateway/h3.k`, `native/kgw_tls.c`)
 
 - **Pure-K RFC 9114/9204 Protocol Engine + OpenSSL 3.5+ Built-in QUIC**: Zero new external dependencies — OpenSSL 3.5's `OSSL_QUIC_server_method()` drives RFC 9000 UDP/TLS 1.3 transport while pure-K `gateway/h3.k` implements RFC 9000 variable-length integers, RFC 9204 QPACK (all 99 static entries + RFC 7541 Appendix B Huffman decoding + zero-dynamic-table mode), and RFC 9114 control/request stream state machines.
 - **Dual-Stack & Standalone Modes**: Set `http3 = true` on any TLS HTTP entrypoint to serve HTTP/1.1, HTTP/2, and HTTP/3 on the same port with automatic `Alt-Svc: h3=":<port>"; ma=86400` header advertisement, or set `protocol = "http3"` for a dedicated UDP-only QUIC listener. Supports multi-cert SNI selection over QUIC TLS 1.3, concurrent multiplexed streams, OpenAI MaaS governance (`allowed_models` / `max_tpm`), and zero-downtime `SIGHUP` live reloads.
-- **Formally Verified & Live E2E Tested**: 14 native K contracts (`domain/verified_kernel.k`), 10 Z3 + mutation pairs (`verification/prove.py` `h3/*`), `tests/h3_test.k`, and live `curl --http3-only` (`nghttp3`) verification in `tests/http3_quic_e2e.py`.
+- **Formally Verified & Live E2E Tested**: 16 native K contracts (`domain/verified_kernel.k`), 12 Z3 + mutation pairs (`verification/prove.py` `h3/*`), `tests/h3_test.k`, and live `curl --http3-only` (`nghttp3`) verification in `tests/http3_quic_e2e.py`.
 
 ## 4. L4 TCP, WebSocket, `HostSNI` Passthrough & UDP64 (`gateway/edge_tunnel.k`, `gateway/tcp_sni.k`, `gateway/udp.k`)
 

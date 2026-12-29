@@ -28,12 +28,12 @@
 
 ## 5. `k verify --cross-check` 双求解器三阶段证明门禁
 
-切换 4 种真实契约案例，演示 `domain/verified_kernel.k` 如何依次通过见证可达性、植入变异体杀伤与全域数学证明并阻断空真/弱规约/溢出漏洞。
+重播 4 个教学示例，观察合法契约、空真前提、弱规约与 HTTP/2 窗口超限。`2147483647 + 1` 的结果超过协议窗口上限，仍在 `i64` 范围内。执行 `make verify-native` 可检查 `domain/verified_kernel.k` 中的真实契约。
 
 <!-- KFIK_LAB:k_verify_gate -->
 
 ## 6. 控制面三层预算守恒与委托单调收窄验证器
 
-模拟「组织 → 团队 → 密钥」三层 TPM 原子预留、子令牌越权扩张拦截以及吊销列表过期时的 Fail-Closed 保护（`control_plane/budgets.k`、`control_plane/delegation.k`）。
+模拟「租户 → 项目 → 环境」三层请求单位原子预留、子令牌越权扩张拦截以及吊销列表过期时的 Fail-Closed 保护（`control_plane/budgets.k`、`control_plane/delegation.k`）。
 
 <!-- KFIK_LAB:budget_delegation -->

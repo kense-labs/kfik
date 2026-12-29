@@ -19,19 +19,14 @@ entrypoints "websecure" {
 }
 
 middlewares "api_rl" {
-  rate_limit {
-    average = 200
-    burst   = 400
-    redis_url = "redis://127.0.0.1:6379/0"
-  }
+  kind = "rate_limit"
+  rate_limit_rpm = 200
 }
 
 middlewares "api_cb" {
-  circuit_breaker {
-    expression = "NetworkErrorRatio() > 0.30"
-    check_period = "5s"
-    recovery_duration = "15s"
-  }
+  kind = "circuit_breaker"
+  failure_threshold = 5
+  recovery_ms = 15000
 }
 
 routers "orders_api" {
@@ -44,12 +39,8 @@ routers "orders_api" {
 
 services "orders_svc" {
   load_balancer {
-    pass_host_header = true
-    health_check {
-      path = "/healthz"
-      interval = "5s"
-      timeout = "2s"
-    }
+    health_check_path = "/healthz"
+    health_interval_ms = 5000
     servers = [
       { url = "http://10.0.1.10:8080", weight = 2 },
       { url = "http://10.0.1.11:8080", weight = 1 }
@@ -62,18 +53,18 @@ services "orders_svc" {
 
 | Predicate | Fast Path / VM | Example |
 | --- | --- | --- |
-| `PathPrefix(...)` | O(1) Fast Path | `PathPrefix(\`/v1/chat\`)` |
-| `Path(...)` | O(1) Fast Path | `Path(\`/healthz\`)` |
-| `Host(...)` | O(1) Fast Path | `Host(\`api.kense.ai\`)` |
-| `Method(...)` | Flat RPN VM | `Method(\`GET\`, \`POST\`)` |
-| `Header(...)` / `HeaderRegexp(...)` | Flat RPN VM | `Header(\`X-Tenant\`, \`acme\`)` |
-| `Query(...)` | Flat RPN VM | `Query(\`version\`, \`2\`)` |
-| `HostSNI(...)` (L4 TCP) | TLS ClientHello Peek | `HostSNI(\`db.internal\`)` |
-| Boolean combinators `&&`, `||`, `!`, `(...)` | Flat RPN VM | `Host(\`a.io\`) && (PathPrefix(\`/v1\`) || Header(\`X-Beta\`, \`1\`))` |
+| `PathPrefix(...)` | O(1) Fast Path | ``PathPrefix(`/v1/chat`)`` |
+| `Path(...)` | O(1) Fast Path | ``Path(`/healthz`)`` |
+| `Host(...)` | O(1) Fast Path | ``Host(`api.kense.ai`)`` |
+| `Method(...)` | Flat RPN VM | ``Method(`GET`) \|\| Method(`POST`)`` |
+| `Headers(...)` / `HeadersContains(...)` | Flat RPN VM | ``Headers(`X-Tenant`, `acme`)`` |
+| `Query(...)` | Flat RPN VM | ``Query(`version`, `2`)`` |
+| `HostSNI(...)` (L4 TCP) | TLS ClientHello Peek | ``HostSNI(`db.internal`)`` |
+| Boolean combinators `&&`, `\|\|`, `!`, `(...)` | Flat RPN VM | ``Host(`a.io`) && (PathPrefix(`/v1`) \|\| Headers(`X-Beta`, `1`))`` |
 
 ## Resilience, Security & Traffic Middlewares
 
-- **Rate Limiting**: Lock-free local token bucket or distributed **Redis RESP2** atomic rate limiter (`gateway/resilience.k`).
+- **Rate Limiting**: Local fixed-minute counter or distributed **Redis RESP2** atomic rate limiter (`gateway/resilience.k`).
 - **Circuit Breakers & Retries**: Three-state breakers (`Closed` → `Open` → `Half-Open`), bounded retries with backoff, passive upstream ejection, and active HTTP/TCP health probes.
 - **Traffic Management**: Weighted load balancing, service failover, asynchronous traffic mirroring, sticky cookies, path rewriting, header mutation, IP allow/deny lists, CORS, gzip/deflate/Brotli compression, optional static `.br`/`.gz` precompressed assets (`static_precompressed = true`), and LRU static file hosting.
 - **Dynamic Providers**: File watcher, Docker Unix socket provider (`tests/docker_unix_contract.py`), Kubernetes Ingress/CRD/Box scaling (`gateway/box_scale.k`), and `kfik control` policy snapshot sync.

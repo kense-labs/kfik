@@ -36,7 +36,7 @@
 - **全协议高吞吐数据面**：支持非阻塞批量 accept 的分片每线程 Edge Reactor、线程本地优先 + 16 分片锁条带上游长连接池、主隧道双核不相交亲和性绑定、L1 缓存热路径隧道转发、128 KiB 流水线 `splice` 与动态 4 核大流迁移、RFC 9113 HTTP/2 + HPACK、纯 K RFC 9114 HTTP/3 + RFC 9204 QPACK（基于 OpenSSL 3.5+ QUIC，`SO_REUSEPORT` 多核扩展、双栈 `Alt-Svc`、SNI 与 `GOAWAY`）、gRPC 流式与 Trailers、WebSocket、SSE、L4 TCP（`HostSNI` TLS 透传）以及基于 Linux `recvmmsg`/`sendmmsg` 与二进制 peer key 的 L4 UDP NAT 中继。
 - **零中断运维与边缘韧性**：OpenSSL 3.5+ TLS/mTLS 终结、多租户 SNI、ACME HTTP-01 自动证书、`SIGHUP` 与文件监听零中断热重载（路由、负载均衡器与 `SSL_CTX` 证书）、被动摘除与主动健康探测、熔断器、重试、故障转移、流量镜像、会话粘滞以及 Redis RESP2 原子限流。
 - **AI / Kense MaaS 网关**：OpenAI 兼容请求解析（`/v1/chat/completions`、`/v1/completions`、`/v1/embeddings`、`/v1/models`）、JSON 与 SSE Token 计量、预扣 TPM 限流、KV-Cache `prompt_cache_key` 亲和调度、工作池调度、三阶段分离式 Prefill-Decode 推理编排、MCP 签名会话与 A2A Ed25519 任务票据。
-- **一体化控制面**：多工作线程 SQLite WAL 控制面、Argon2id Kense Key 鉴权与吊销新鲜度 fail-closed、三级预算控制、对接独立 `witness` 的 Ed25519 哈希链审计日志、OpenAPI/ACL/Rust/Go `registry` 契约编译器，以及 `flock` 围栏保护的 X25519 `age_v1` `recovery`。
+- **一体化控制面**：多工作线程 SQLite 控制面、Argon2id Kense Key 鉴权与吊销新鲜度 fail-closed、三级预算控制、对接独立 `witness` 的 Ed25519 哈希链审计日志、OpenAPI/ACL/Rust/Go `registry` 契约编译器，以及 `flock` 围栏保护的 X25519 `age_v1` `recovery`。
 - **原生 Linux 交付**：提供 Linux AMD64 / ARM64 的 glibc 与全静态 musl 校验归档、原子自升级 `kfik update`、Helm Chart 以及 GHCR 多架构 Alpine OCI 镜像。
 
 ## 快速开始
@@ -97,7 +97,7 @@ kfik --config gateway.acl
 | `kfik [--config <path>]` | 启动边缘网关数据面及可选 Node API |
 | `kfik validate --config <path>` | 校验 `.acl` 或 `.json` 网关配置 |
 | `kfik config --config <path> [view]` | 以可读或 JSON 格式检查配置（`summary`、`entrypoints`、`routes`、`services`、`middlewares`、`providers`、`json`） |
-| `kfik control --config <path>` | 启动内置 SQLite WAL 控制面服务 |
+| `kfik control --config <path>` | 启动内置 SQLite 控制面服务 |
 | `kfik registry --config <path> --out <dir>` | 编译生成 OpenAPI 3.1、ACL 路由、Rust/Go SDK 与清单 |
 | `kfik witness --config <path>` | 启动独立 Ed25519 审计见证节点 |
 | `kfik recovery handoff \| restore ...` | 创建或恢复 `flock` 围栏保护的 X25519 `age_v1` 恢复归档 |
@@ -122,7 +122,7 @@ flowchart LR
 | --- | --- |
 | `domain/` | 纯 K 领域内核（零 SQLite、TLS、HTTP 或文件副作用）：规范化 JSON、hex/Base64/Bech32 编解码、URN/摘要/UUID 校验、强类型审计事件 |
 | `gateway/` | 并发纯 K 边缘数据面：分片 Reactor、HTTP/1.1、HTTP/2 + HPACK、gRPC、WebSocket、SSE、L4 TCP/UDP、TLS/SNI/ACME、中间件、Knative/Box/K8s 弹性伸缩、推理调度、静态 LRU 托管 |
-| `control_plane/` | 解耦领域聚合与 SQLite WAL 仓储（`vault`、`releases`、`batch`、`identity`、`budgets`、`delegation`、`audit`、`replicas`、`registry`、`witness`、`age_v1`、`recovery`） |
+| `control_plane/` | 解耦领域聚合与 SQLite 仓储（`vault`、`releases`、`batch`、`identity`、`budgets`、`delegation`、`audit`、`replicas`、`registry`、`witness`、`age_v1`、`recovery`） |
 | `native/` | 最小 C11 原生绑定，封装 Linux `epoll`/`splice`/信号、OpenSSL 3.5+、SQLite 3、zlib 与 libyaml |
 | `verification/` | 基于 Z3 SMT-LIB 的算术与边界不变量形式化证明与变异检测 |
 
@@ -154,7 +154,7 @@ flowchart LR
 | 指标项 | 实测结果 |
 | --- | --- |
 | 冷启动时间（10 轮） | P50 **2.88 ms**（min 2.52 ms，max 11.77 ms） |
-| `SIGHUP` 零中断热重载（16 并发持续压测下 5 次重载） | P50 **0.89 ms**（max 1.06 ms），**109,647 / 109,647** 成功（**0** 错误） |
+| 历史实测 `SIGHUP` 后首个 HTTP 200 的耗时（16 并发、5 次信号，路由未变） | P50 **0.89 ms**（max 1.06 ms），**109,647 / 109,647** 成功（**0** 错误） |
 | HTTP/1.1 并发连接容量（`64 / 256 / 512 / 1,024`） | 全档位 **0.0%** 错误率（`VmRSS` 14.1–21.2 MiB） |
 | TCP 并发连接容量（`256 / 512 / 1,024`） | 全档位 **100.0%** 成功率（`VmRSS` 24.3–30.6 MiB） |
 | 60 秒实验室 Soak（`envelope_status = "lab-soak"`） | 累计 **3,280,189** 请求，**0 KiB** RSS 漂移（`31,368 KiB`），**0** FD 泄漏（`post_idle_fds = 41`） |
@@ -176,7 +176,7 @@ flowchart LR
 
 ## 源码编译与容器构建
 
-Linux 编译与 CI 锁定 [K (`klang`) v0.9.1](https://github.com/kense-labs/klang)（提交 `708db40924734aa23f8a1e3bc5883991fbb9a800`，含 S-036 符号取模证明器与 Linux OpenSSL `SIGPIPE` 修复），依赖 OpenSSL 3.2+（提供 `EVP_KDF` Argon2id，如 Debian Trixie 或 Alpine 3.24）、SQLite 3、zlib 与 libyaml。
+Linux 编译与 CI 锁定 [K (`klang`) v0.9.1](https://github.com/kense-labs/klang)（提交 `708db40924734aa23f8a1e3bc5883991fbb9a800`，含 S-036 符号取模证明器与 Linux OpenSSL `SIGPIPE` 修复），依赖 OpenSSL 3.2+（提供 `EVP_KDF` Argon2id，如 Debian Trixie 或 Alpine 3.24）、SQLite 3、zlib、libyaml 和 Brotli 开发包（Debian 上为 `libbrotli-dev`）。HTTP/3 需要 OpenSSL 3.5+。SQLite 3.51.3 及以上请求 WAL 日志模式，更早版本请求 DELETE 模式。
 
 ```sh
 # 1. 本地构建锁定的最新 K 编译器（或通过 K=/path/to/k 指定已有编译器）
@@ -185,6 +185,7 @@ git -C .tools/klang-latest fetch --depth 1 https://github.com/kense-labs/klang.g
 git -C .tools/klang-latest checkout --detach FETCH_HEAD
 cmake -S .tools/klang-latest -B .tools/klang-latest/build -DCMAKE_BUILD_TYPE=Release -DK_VERSION=v0.9.1
 cmake --build .tools/klang-latest/build --parallel "$(nproc)"
+export K="$PWD/.tools/klang-latest/build/k"
 
 # 2. 编译 kfik
 make build-release   # 生成可移植 -O3 --lto 二进制 build/kfik
@@ -204,10 +205,11 @@ docker build -f Dockerfile.debian -t kfik:debian .   # Debian Trixie glibc 镜�
 make verify-native                                  # 118 项 K 原生 `k verify --cross-check` 契约证明 / 236 条义务（builtin+Z3 + 冻结锁 + 离线证书 + claims）
 make cbmc-verify                                    # 实测 CBMC 6.6.0 C11 有界模型检测（244/244 断言通过，0 失败，--unwind 17 --unwinding-assertions）
 make bce-test                                       # 强制校验热路径 // bce:elide 边界检查消除注解（-O3 --lto）
-make formal                                         # 112 项 Z3 算术不变量证明 + 112 项变异检测
+make regression                                     # 本地控制面和传输回归，需 Python jsonschema、OpenSSL 和支持 HTTP/3 的 curl
+make formal                                         # 116 项 Z3 算术不变量证明 + 118 项变异检测
 python3 -B scripts/prove-wire.py                    # 2 项 Wire Z3 证明 + 2 项变异检测
-make test                                           # 17 套 K 单元测试（含 HTTP/3 QPACK）+ Python 与企业 GA 门禁
-make e2e                                            # 35 套实测端到端测试（含真实 curl --http3-only QUIC、H2 CVE 防护、WebSocket 帧、OpenAI SSE 计量与 KV 亲和、SIGHUP 重载、HTTP/1 安全限额与 21 阶段对等）
+make test                                           # 21 套 K 单元测试（含 HTTP/3 QPACK）+ Python 与企业 GA 门禁
+make e2e                                            # 40 个端到端测试脚本（含真实 curl --http3-only QUIC、H2 CVE 防护、WebSocket 帧、OpenAI SSE 计量与 KV 亲和、SIGHUP 重载、HTTP/1 安全限额与 21 阶段对等）
 bash scripts/test-install.sh                        # Linux 安装脚本端到端测试
 python3 -B scripts/check-enterprise-ga-status.py    # 版本与成熟度门禁校验
 ```

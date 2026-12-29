@@ -21,7 +21,7 @@
 
 - **纯 K RFC 9114/9204 协议引擎 + OpenSSL 3.5+ 原生 QUIC**：零新增第三方依赖——由 OpenSSL 3.5 内置 `OSSL_QUIC_server_method()` 驱动 RFC 9000 UDP/TLS 1.3 传输，纯 K `gateway/h3.k` 实现 RFC 9000 变长整数、RFC 9204 QPACK（全部 99 项静态表 + RFC 7541 附录 B 霍夫曼解码 + 零动态表模式）以及 RFC 9114 控制流/请求流状态机。
 - **双栈与独立双模式**：在任意 TLS HTTP 入口设置 `http3 = true` 即可在同端口同时提供 HTTP/1.1、HTTP/2 与 HTTP/3，并自动注入 `Alt-Svc: h3=":<port>"; ma=86400`；或设置 `protocol = "http3"` 启动纯 UDP QUIC 独立监听。完整支持 QUIC TLS 1.3 多证书 SNI、单连接多路复用并发流、OpenAI MaaS 治理（`allowed_models` / `max_tpm`）及 `SIGHUP` 零停机热重载。
-- **形式化证明与真实端到端测试**：新增 14 项原生 K 契约（`domain/verified_kernel.k`）、10 组 Z3 证明与变异检测（`verification/prove.py` `h3/*`）、纯 K 单元测试 `tests/h3_test.k` 以及真实 `curl --http3-only`（`nghttp3`）端到端测试 `tests/http3_quic_e2e.py`。
+- **形式化证明与真实端到端测试**：16 项原生 K 契约（`domain/verified_kernel.k`）、12 组 Z3 证明与变异检测（`verification/prove.py` `h3/*`）、纯 K 单元测试 `tests/h3_test.k` 以及真实 `curl --http3-only`（`nghttp3`）端到端测试 `tests/http3_quic_e2e.py`。
 
 ## 4. L4 TCP、WebSocket、`HostSNI` 透传与 UDP64（`gateway/edge_tunnel.k`、`gateway/tcp_sni.k`、`gateway/udp.k`）
 

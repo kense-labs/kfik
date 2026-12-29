@@ -1,6 +1,6 @@
 # kfik Enterprise GA 实施计划
 
-本计划以当前纯 K 实现为唯一基线，目标是把 `kfik v1.5.0` 从
+本计划最初以 `kfik v1.5.0` 为基线。当前按 `release.json` 中的 1.5.2 版本核验，目标是将 kfik 从
 `production-candidate` 提升为可审计、可运维、可回滚的 Enterprise GA。
 版本、工具链、验证结果和成熟度以 [`release.json`](release.json) 为机器可读来源，
 企业门禁以 [`docs/ops/enterprise-ga-checklist.md`](docs/ops/enterprise-ga-checklist.md)
@@ -11,7 +11,7 @@
 - 数据面位于 `gateway/`，领域内核位于 `domain/`，控制面位于 `control_plane/`。
 - 支持 HTTP/1.1、HTTP/2、HTTP/3、gRPC、WebSocket、SSE、TCP 和 UDP。
 - 支持 Kense MaaS、MCP、A2A、预算准入、吊销、用量结算、审计见证和加密恢复。
-- 当前发布证据包含 232 项形式化证明、244 项 CBMC 断言、K 原生 BCE 检查、17 套 K 单元测试和 35 套真实网络 E2E。
+- 当前发布证据包含 236 项形式化证明、244 项 CBMC 断言、K 原生 BCE 检查、21 套 K 单元测试和 40 个端到端测试脚本。
 - 当前成熟度为 `production-candidate`。公开长稳压测、独立安全审计和生产采用仍需外部证据。
 
 ## 阶段一，基线与契约治理

@@ -27,9 +27,9 @@
     </g>
     <g>
       <rect x="512" y="218" width="452" height="146" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.2"/>
-      <text x="738.0" y="246.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">control_plane/ · Integrated SQLite WAL Plane</text>
+      <text x="738.0" y="246.0" fill="#141413" font-size="14.5" text-anchor="middle" font-weight="700">control_plane/ · Integrated SQLite Plane</text>
       <text x="738.0" y="267.0" fill="#645F56" font-size="12" text-anchor="middle">Argon2id Kense Key admission · fail-closed revoke</text>
-      <text x="738.0" y="288.0" fill="#645F56" font-size="12" text-anchor="middle">3-tier Org/Team/Key TPM &amp; USD budget ledgers</text>
+      <text x="738.0" y="288.0" fill="#645F56" font-size="12" text-anchor="middle">Tenant/project/env request-unit budgets</text>
       <text x="738.0" y="309.0" fill="#645F56" font-size="12" text-anchor="middle">Monotonic delegation narrowing &amp; policy sync</text>
       <text x="738.0" y="330.0" fill="#645F56" font-size="12" text-anchor="middle">Ed25519 hash-chained audit &amp; independent witness</text>
       <text x="738.0" y="351.0" fill="#645F56" font-size="12" text-anchor="middle">OpenAPI/ACL/SDK registry &amp; X25519 age_v1 recovery</text>
@@ -53,6 +53,6 @@
       <text x="814.0" y="488.0" fill="#645F56" font-size="12" text-anchor="middle">SQLite 3 · zlib · libyaml</text>
     </g>
     <rect x="36" y="524" width="928" height="38" rx="8" fill="#394DF2" stroke="none"/>
-    <text x="500.0" y="548" fill="#FDFCF9" font-size="13.5" text-anchor="middle" font-weight="600">232/232 triple-engine formal proofs + CBMC 244/244 · 35/35 live E2E suites · 13/13 protocols (incl. HTTP/3) lead Traefik 3.7.19</text>
+    <text x="500.0" y="548" fill="#FDFCF9" font-size="13.5" text-anchor="middle" font-weight="600">236/236 triple-engine formal proofs + CBMC 244/244 · 40 live E2E suites · 13/13 protocols (incl. HTTP/3) lead Traefik 3.7.19</text>
   </g>
 </svg>

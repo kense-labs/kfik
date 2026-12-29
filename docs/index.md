@@ -18,7 +18,7 @@ Welcome to the official documentation for **`kfik` v1.5.2** — the pure-K (`kla
 | Guide | What You Will Learn |
 | --- | --- |
 | [AI & Kense MaaS Gateway](ai-maas.md) | OpenAI `/v1/chat/completions` JSON & SSE token metering, pre-flight TPM grants, KV-cache affinity, PD scheduling, MCP & A2A. |
-| [Control Plane, Witness & Recovery](control-plane.md) | `kfik control` SQLite WAL plane, Argon2id Kense Keys, 3-tier budgets, `registry` SDK compiler, Ed25519 `witness`, and `age_v1` DR. |
+| [Control Plane, Witness & Recovery](control-plane.md) | `kfik control` SQLite plane, Argon2id Kense Keys, 3-tier budgets, `registry` SDK compiler, Ed25519 `witness`, and `age_v1` DR. |
 | [Paired kstack Deployment](../deploy/kstack/README.md) | End-to-end paired `kfik` + `kstack` deployment topology over mTLS. |
 
 ## Proof, Performance & Interactive Internals
@@ -27,6 +27,6 @@ Welcome to the official documentation for **`kfik` v1.5.2** — the pure-K (`kla
 | --- | --- |
 | [Interactive Internals Labs (6)](interactive-labs.md) | Browser-native simulators for compiled RPN routing, anti-smuggling, H2 coalescing, 4-worker spill, `k verify`, and 3-tier budgets. |
 | [Architecture Diagrams (6)](diagrams.md) | Full-resolution bilingual light & dark SVG diagrams with click-to-zoom lightbox. |
-| [Formal Verification (232/232 + CBMC)](formal-verification.md) | 118 native `k verify --cross-check` contracts, live CBMC 6.6.0 (244/244 PASS), 114 Z3/mutant proofs, and `--bce-test`. |
+| [Formal Verification (236/236 + CBMC)](formal-verification.md) | 118 native `k verify --cross-check` contracts, live CBMC 6.6.0 (244/244 PASS), 118 Z3 proofs, and `--bce-test`. |
 | [Benchmarks (13/13 All-Lead incl. HTTP/3)](benchmarks.md) | 13-protocol × 3-round showdown vs Traefik 3.7.19 (`1.09×–2.80×` incl. HTTP/3 `1.72×`, P99 `-21.6%` to `-43.0%`), Rust baseline, and 45-min zero-leak soak. |
 | [Enterprise GA & Maturity](enterprise-ga.md) | Honest `production-candidate` status, full capability matrix, and the 3 open external gates. |

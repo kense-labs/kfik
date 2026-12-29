@@ -53,7 +53,7 @@ kfik config --config gateway.acl summary
 kfik --config gateway.acl
 ```
 
-向进程发送 `SIGHUP` 即可热重载配置与 TLS 证书而不中断活跃连接（实测 16 并发下 P50 重载仅 **0.89 ms**，**0 错误**）。
+向进程发送 `SIGHUP` 即可热重载配置与 TLS 证书而不中断活跃连接。用匹配新路由的请求确认配置生效，证书变更后应新建 TLS 连接并核对证书。
 
 ## 4. 核心 CLI 子命令
 
@@ -62,7 +62,7 @@ kfik --config gateway.acl
 | `kfik [--config <path>]` | 启动边缘数据面及可选 Node API |
 | `kfik validate --config <path>` | 校验 `.acl` 或 `.json` 网关配置 |
 | `kfik config --config <path> [view]` | 检视 `summary`、`entrypoints`、`routes`、`services`、`middlewares`、`providers`、`json` |
-| `kfik control --config <path>` | 启动内置 SQLite WAL 控制面服务 |
+| `kfik control --config <path>` | 启动内置 SQLite 控制面服务 |
 | `kfik registry --config <path> --out <dir>` | 编译生成 OpenAPI 3.1、ACL 路由、Rust/Go SDK 与清单 |
 | `kfik witness --config <path>` | 运行独立 Ed25519 哈希链审计见证进程 |
 | `kfik recovery handoff \| restore ...` | 创建或恢复 `flock` 围栏 X25519 `age_v1` 加密灾备归档 |
