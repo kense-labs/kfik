@@ -29,6 +29,8 @@ typedef struct {
     kgw_sni_entry entries[32];
     int count;
     uint8_t h2_alpn;
+    CRYPTO_RWLOCK *quic_lock;
+    SSL_CTX *quic_replacement;
 } kgw_sni_table;
 
 static CRYPTO_ONCE kgw_sni_once = CRYPTO_ONCE_STATIC_INIT;
@@ -46,6 +48,8 @@ static void kgw_sni_table_free(void *parent, void *ptr, CRYPTO_EX_DATA *ad, int 
         free(tbl->entries[i].server_name);
         if (tbl->entries[i].ctx) SSL_CTX_free(tbl->entries[i].ctx);
     }
+    SSL_CTX_free(tbl->quic_replacement);
+    if (tbl->quic_lock) CRYPTO_THREAD_lock_free(tbl->quic_lock);
     free(tbl);
 }
 
@@ -465,6 +469,15 @@ int64_t kgw_tls_write(uint64_t ssl_h, kgw_slice data) {
     return total;
 }
 
+int32_t kgw_tls_shutdown_write(uint64_t ssl_h) {
+    if (!ssl_h) return -1;
+    SSL *ssl = (SSL *)(uintptr_t)ssl_h;
+    ERR_clear_error();
+    int status = SSL_shutdown(ssl);
+    // 0 means our close_notify was sent; SSL_read drains the other half.
+    return status >= 0 ? 1 : kgw_tls_result(ssl, status);
+}
+
 void kgw_tls_close(uint64_t ssl_h) {
     if (ssl_h) {
         SSL *ssl = (SSL *)(uintptr_t)ssl_h;
@@ -517,16 +530,126 @@ static int kgw_h3_alpn_select_cb(SSL *ssl, const unsigned char **out, unsigned c
 }
 
 typedef struct {
+    const void *data;
+    size_t len;
+    int family;
+    unsigned char addr[16];
+} kgw_quic_destination;
+
+typedef struct {
     SSL_CTX *ctx;
     SSL *listener;
     kgw_sock_t fd;
+    size_t unresolved, count;
+    kgw_quic_destination batch[64];
 } kgw_quic_listener;
+
+typedef struct {
+    SSL *ssl;
+    kgw_quic_listener *listener;
+    char ip[INET6_ADDRSTRLEN];
+} kgw_quic_connection;
+
+// A UDP BIO serves many clients. OpenSSL 3.5 exposes the destination on
+// BIO_sendmmsg and then reports the same outbound datagram on the sending
+// connection's message callback. Match the exact buffer in that batch,
+// never an arbitrary last sender on the shared socket. Both callbacks run
+// synchronously on the listener worker and retain no packet contents.
+static long kgw_quic_sent(BIO *bio, int op, const char *args, size_t len,
+                          int argi, long argl, int ret, size_t *processed) {
+    (void)len; (void)argi; (void)argl; (void)processed;
+    if (op != (BIO_CB_SENDMMSG | BIO_CB_RETURN)) return ret;
+    kgw_quic_listener *ql = (kgw_quic_listener *)BIO_get_callback_arg(bio);
+    ql->count = 0;
+    if (ret <= 0 || !ql->unresolved || !args) return ret;
+    const BIO_MMSG_CB_ARGS *batch = (const BIO_MMSG_CB_ARGS *)args;
+    if (!batch->msgs_processed || !batch->msg) return ret;
+    for (size_t i = 0; i < *batch->msgs_processed && i < sizeof(ql->batch) / sizeof(ql->batch[0]); ++i) {
+        const BIO_MSG *m = (const BIO_MSG *)((const char *)batch->msg + i * batch->stride);
+        if (!m->peer || !m->data) continue;
+        kgw_quic_destination *dst = &ql->batch[ql->count];
+        dst->family = BIO_ADDR_family(m->peer);
+        size_t n = sizeof(dst->addr);
+        if (!BIO_ADDR_rawaddress(m->peer, dst->addr, &n)) continue;
+        if (!((dst->family == AF_INET && n == 4) || (dst->family == AF_INET6 && n == 16))) continue;
+        dst->data = m->data;
+        dst->len = m->data_len;
+        ql->count++;
+    }
+    return ret;
+}
+
+static void kgw_quic_identify_peer(int outgoing, int version, int type,
+                                   const void *data, size_t len, SSL *ssl, void *arg) {
+    (void)version;
+    if (!outgoing || type != SSL3_RT_QUIC_DATAGRAM || !arg) return;
+    kgw_quic_connection *c = (kgw_quic_connection *)arg;
+    if (c->ssl != ssl || c->ip[0]) return;
+    kgw_quic_listener *ql = c->listener;
+    for (size_t i = 0; i < ql->count; ++i) {
+        kgw_quic_destination *dst = &ql->batch[i];
+        if (dst->data != data || dst->len != len) continue;
+        if (inet_ntop(dst->family, dst->addr, c->ip, sizeof(c->ip))) {
+            ql->unresolved--;
+            dst->data = NULL;
+        }
+        break;
+    }
+}
+
+// SSL listeners retain their original context. Pin the latest immutable
+// certificate set during this handshake only. Each SSL retains its own
+// certificate, key, trust store and SNI child references after the callback.
+static int kgw_quic_sni_cb(SSL *ssl, int *ad, void *arg) {
+    kgw_sni_table *tbl = (kgw_sni_table *)arg;
+    if (!CRYPTO_THREAD_read_lock(tbl->quic_lock)) return SSL_TLSEXT_ERR_ALERT_FATAL;
+    SSL_CTX *next = tbl->quic_replacement;
+    int result = SSL_TLSEXT_ERR_ALERT_FATAL;
+    if (!next) {
+        result = kgw_sni_cb(ssl, ad, tbl);
+    } else {
+        STACK_OF(X509) *chain = NULL;
+        SSL_CTX_get0_chain_certs(next, &chain);
+        if (SSL_use_cert_and_key(ssl, SSL_CTX_get0_certificate(next),
+                                 SSL_CTX_get0_privatekey(next), chain, 1) == 1 &&
+            SSL_set1_verify_cert_store(ssl, SSL_CTX_get_cert_store(next)) == 1) {
+            SSL_set_verify(ssl, SSL_CTX_get_verify_mode(next), SSL_CTX_get_verify_callback(next));
+            result = kgw_sni_cb(ssl, ad, SSL_CTX_get_ex_data(next, kgw_sni_ex_idx));
+        }
+    }
+    CRYPTO_THREAD_unlock(tbl->quic_lock);
+    return result;
+}
+
+// Takes ownership of the staged context. Called only at commit, never
+// during staging, so a failed update leaves all handshakes unchanged.
+void kgw_quic_ctx_replace(uint64_t parent_h, uint64_t replacement_h) {
+    SSL_CTX *parent = (SSL_CTX *)(uintptr_t)parent_h;
+    SSL_CTX *next = (SSL_CTX *)(uintptr_t)replacement_h;
+    kgw_sni_table *tbl = SSL_CTX_get_ex_data(parent, kgw_sni_ex_idx);
+    if (!CRYPTO_THREAD_write_lock(tbl->quic_lock)) {
+        SSL_CTX_free(next);
+        kgw_set_error("failed to lock QUIC certificate set");
+        return;
+    }
+    SSL_CTX *previous = tbl->quic_replacement;
+    tbl->quic_replacement = next;
+    CRYPTO_THREAD_unlock(tbl->quic_lock);
+    SSL_CTX_free(previous);
+}
 
 static SSL_CTX *kgw_quic_server_ctx_base(kgw_slice client_ca_path) {
     char ca[4096];
     if (!kgw_copy_path(client_ca_path, ca, sizeof(ca))) return NULL;
     SSL_CTX *ctx = SSL_CTX_new(OSSL_QUIC_server_method());
     if (!ctx) return NULL;
+    kgw_sni_table *tbl = kgw_ensure_sni_table(ctx);
+    if (!tbl || !(tbl->quic_lock = CRYPTO_THREAD_lock_new())) {
+        SSL_CTX_free(ctx);
+        return NULL;
+    }
+    SSL_CTX_set_tlsext_servername_callback(ctx, kgw_quic_sni_cb);
+    SSL_CTX_set_tlsext_servername_arg(ctx, tbl);
     /* A suspended K stream can resume at a different buffer address. */
     SSL_CTX_set_mode(ctx, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
     SSL_CTX_set_alpn_select_cb(ctx, kgw_h3_alpn_select_cb, NULL);
@@ -621,8 +744,6 @@ uint8_t kgw_quic_server_ctx_add_sni(uint64_t parent_h, kgw_slice server_name, kg
     tbl->entries[tbl->count].server_name = sn_copy;
     tbl->entries[tbl->count].ctx = child;
     tbl->count++;
-    SSL_CTX_set_tlsext_servername_callback(parent, kgw_sni_cb);
-    SSL_CTX_set_tlsext_servername_arg(parent, tbl);
     return 1;
 }
 
@@ -709,6 +830,8 @@ uint64_t kgw_quic_listener_new(uint64_t ctx_h, kgw_slice host_s, int32_t port) {
     ql->ctx = ctx;
     ql->listener = listener;
     ql->fd = fd;
+    BIO_set_callback_arg(bio, (char *)ql);
+    BIO_set_callback_ex(bio, kgw_quic_sent);
     return (uint64_t)(uintptr_t)ql;
 }
 
@@ -776,7 +899,22 @@ uint64_t kgw_quic_listener_accept(uint64_t listener_h) {
         SSL_free(conn);
         return 0;
     }
-    return (uint64_t)(uintptr_t)conn;
+    kgw_quic_connection *c = calloc(1, sizeof(*c));
+    if (!c) { SSL_free(conn); return 0; }
+    c->ssl = conn;
+    c->listener = ql;
+    ql->unresolved++;
+    SSL_set_msg_callback_arg(conn, c);
+    SSL_set_msg_callback(conn, kgw_quic_identify_peer);
+    return (uint64_t)(uintptr_t)c;
+}
+
+uint8_t kgw_quic_conn_peer_ip(uint64_t conn_h, k_rref out) {
+    kgw_quic_connection *c = (kgw_quic_connection *)(uintptr_t)conn_h;
+    if (!c || !c->ip[0]) return 0;
+    SSL_set_msg_callback(c->ssl, NULL);
+    k_bld_append(out, c->ip, (int64_t)strlen(c->ip));
+    return 1;
 }
 
 void kgw_quic_listener_free(uint64_t listener_h) {
@@ -789,18 +927,19 @@ void kgw_quic_listener_free(uint64_t listener_h) {
 
 int32_t kgw_quic_conn_tick(uint64_t conn_h) {
     if (!conn_h) return 0;
-    SSL *conn = (SSL *)(uintptr_t)conn_h;
+    SSL *conn = ((kgw_quic_connection *)(uintptr_t)conn_h)->ssl;
     SSL_CONN_CLOSE_INFO cc_info;
     if (SSL_get_conn_close_info(conn, &cc_info, sizeof(cc_info)) == 1) return 0;
     if ((SSL_get_shutdown(conn) & SSL_RECEIVED_SHUTDOWN) != 0) return 0;
-    return 1;
+    /* 0 is closed, 1 still handshaking, 2 ready for server streams. */
+    return SSL_is_init_finished(conn) ? 2 : 1;
 }
 
 uint64_t kgw_quic_conn_accept_stream(uint64_t conn_h, uint8_t *out_is_uni, uint64_t *out_stream_id) {
     if (out_is_uni) *out_is_uni = 0;
     if (out_stream_id) *out_stream_id = 0;
     if (!conn_h) return 0;
-    SSL *conn = (SSL *)(uintptr_t)conn_h;
+    SSL *conn = ((kgw_quic_connection *)(uintptr_t)conn_h)->ssl;
     if (SSL_get_accept_stream_queue_len(conn) == 0) return 0;
     SSL *st = SSL_accept_stream(conn, SSL_ACCEPT_STREAM_NO_BLOCK);
     if (!st) return 0;
@@ -813,10 +952,9 @@ uint64_t kgw_quic_conn_accept_stream(uint64_t conn_h, uint8_t *out_is_uni, uint6
 
 uint64_t kgw_quic_conn_open_uni_stream(uint64_t conn_h) {
     if (!conn_h) return 0;
-    SSL *conn = (SSL *)(uintptr_t)conn_h;
-    /* Only the server control stream is opened here. An accepted connection
-     * may not yet have received peer stream credit. Queue its bounded
-     * SETTINGS prelude and let OpenSSL send it when credit arrives. */
+    SSL *conn = ((kgw_quic_connection *)(uintptr_t)conn_h)->ssl;
+    /* The worker opens the control stream only after the handshake. The
+     * peer may still delay its initial grant of unidirectional streams. */
     SSL *st = SSL_new_stream(conn, SSL_STREAM_FLAG_UNI | SSL_STREAM_FLAG_NO_BLOCK | SSL_STREAM_FLAG_ADVANCE);
     if (!st) return 0;
     (void)SSL_set_blocking_mode(st, 0);
@@ -884,7 +1022,12 @@ void kgw_quic_stream_free(uint64_t st_h) {
 
 void kgw_quic_conn_close(uint64_t conn_h, uint64_t app_err) {
     if (!conn_h) return;
-    SSL *conn = (SSL *)(uintptr_t)conn_h;
+    SSL *conn = ((kgw_quic_connection *)(uintptr_t)conn_h)->ssl;
+    kgw_quic_connection *c = (kgw_quic_connection *)(uintptr_t)conn_h;
+    if (!c->ip[0]) c->listener->unresolved--;
+    SSL_set_msg_callback(conn, NULL);
+    SSL_set_msg_callback_arg(conn, NULL);
+    free(c);
     SSL_SHUTDOWN_EX_ARGS args;
     memset(&args, 0, sizeof(args));
     args.quic_error_code = app_err;
@@ -893,6 +1036,11 @@ void kgw_quic_conn_close(uint64_t conn_h, uint64_t app_err) {
 }
 
 #else
+
+void kgw_quic_ctx_replace(uint64_t parent_h, uint64_t replacement_h) {
+    (void)parent_h;
+    SSL_CTX_free((SSL_CTX *)(uintptr_t)replacement_h);
+}
 
 uint64_t kgw_quic_server_ctx_new(kgw_slice cert_path, kgw_slice key_path, kgw_slice client_ca_path) {
     (void)cert_path; (void)key_path; (void)client_ca_path;
@@ -918,6 +1066,7 @@ int64_t kgw_quic_listener_wait_fd(uint64_t listener_h, int32_t *timeout_ms) { (v
 int32_t kgw_quic_listener_poll(uint64_t listener_h, int32_t timeout_ms) { (void)listener_h; (void)timeout_ms; return -1; }
 uint64_t kgw_quic_listener_accept(uint64_t listener_h) { (void)listener_h; return 0; }
 void kgw_quic_listener_free(uint64_t listener_h) { (void)listener_h; }
+uint8_t kgw_quic_conn_peer_ip(uint64_t conn_h, k_rref out) { (void)conn_h; (void)out; return 0; }
 int32_t kgw_quic_conn_tick(uint64_t conn_h) { (void)conn_h; return 0; }
 uint64_t kgw_quic_conn_accept_stream(uint64_t conn_h, uint8_t *out_is_uni, uint64_t *out_stream_id) {
     (void)conn_h; if (out_is_uni) *out_is_uni = 0; if (out_stream_id) *out_stream_id = 0; return 0;

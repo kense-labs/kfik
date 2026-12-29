@@ -46,6 +46,8 @@ void kgw_last_error(k_rref out);
 /* Platform / clock / signal / UUID utilities (`kgw_sys.c`) */
 int64_t kgw_openssl_version_num(void);
 int32_t kgw_sqlite_version_num(void);
+uint8_t kgw_linux_musl(void);
+uint8_t kgw_kubeconfig_json(kgw_slice input, k_rref output);
 void kgw_install_signal_handlers(void);
 uint8_t kgw_stop_requested(void);
 uint64_t kgw_policy_open(void);
@@ -70,6 +72,8 @@ uint64_t kgw_dial_cancel_new(void);
 uint8_t kgw_dial_cancel_attach(uint64_t handle, int64_t socket_handle);
 uint8_t kgw_dial_cancel_attach_borrowed(uint64_t handle, int64_t socket_handle);
 void kgw_dial_cancel_request(uint64_t handle);
+uint8_t kgw_dial_cancel_requested(uint64_t handle);
+void kgw_dial_cancel_detach(uint64_t handle);
 void kgw_dial_cancel_free(uint64_t handle);
 int64_t kgw_tcp_connect_cancellable(kgw_slice host, int32_t port, int64_t connect_timeout_ms,
                                     int64_t request_deadline_ns, uint64_t cancel_handle);
@@ -86,6 +90,11 @@ uint8_t kgw_uuid_v5(kgw_slice namespace_uuid, kgw_slice name, k_rref out);
 uint8_t kgw_chmod_private(kgw_slice path);
 uint8_t kgw_hard_link(kgw_slice src, kgw_slice dst);
 uint8_t kgw_sync_path(kgw_slice path);
+uint8_t kgw_make_private_temp_dir(kgw_slice parent, k_rref out);
+int64_t kgw_private_writer_open(kgw_slice path);
+uint8_t kgw_private_writer_write(int64_t handle, kgw_slice data);
+uint8_t kgw_private_writer_close(int64_t handle, uint8_t durable);
+uint8_t kgw_file_sha256_hex(kgw_slice path, k_rref out);
 uint8_t kgw_zlib_compress(kgw_slice data, uint8_t is_gzip, int32_t level, k_rref out);
 uint8_t kgw_brotli_compress(kgw_slice data, int32_t quality, k_rref out);
 uint8_t kgw_zlib_decompress(kgw_slice data, uint8_t is_gzip, k_rref out);
@@ -100,6 +109,7 @@ uint8_t kgw_ct_eq(kgw_slice a, kgw_slice b);
 
 uint8_t kgw_ed25519_keygen(k_rref out_priv_pem, k_rref out_pub_pem);
 uint8_t kgw_ed25519_pubkey_from_priv_pem(kgw_slice priv_pem, k_rref out_pub_pem);
+uint8_t kgw_ed25519_validate_public_pem(kgw_slice pub_pem);
 uint8_t kgw_ed25519_pubkey_from_der(kgw_slice spki_der, k_rref out_pub_pem);
 uint8_t kgw_ed25519_sign_pem(kgw_slice priv_pem, kgw_slice msg, k_rref out_sig);
 uint8_t kgw_ed25519_verify_pem(kgw_slice pub_pem, kgw_slice msg, kgw_slice sig);
@@ -122,6 +132,7 @@ void kgw_tls_ctx_enable_h2_alpn(uint64_t ctx);
 uint8_t kgw_tls_ctx_require_tls13(uint64_t ctx);
 uint8_t kgw_tls_has_pending(uint64_t ssl);
 uint64_t kgw_tls_client_ctx_new(kgw_slice ca_path, kgw_slice client_cert_path, kgw_slice client_key_path);
+uint64_t kgw_tls_client_ctx_for_kube(kgw_slice ca_path, kgw_slice client_cert_path, kgw_slice client_key_path, uint8_t insecure);
 uint8_t kgw_tls_ctx_retain(uint64_t ctx_h);
 void kgw_tls_ctx_free(uint64_t ctx);
 uint64_t kgw_tls_accept(uint64_t ctx, int64_t net_handle);
@@ -134,6 +145,7 @@ int64_t kgw_tls_read(uint64_t ssl, k_rref out, int64_t max_bytes);
 void kgw_tls_resume_writes(uint64_t ssl_h);
 int64_t kgw_tls_write_some(uint64_t ssl, kgw_slice data);
 int64_t kgw_tls_write(uint64_t ssl, kgw_slice data);
+int32_t kgw_tls_shutdown_write(uint64_t ssl);
 void kgw_tls_close(uint64_t ssl);
 void kgw_tls_discard(uint64_t ssl);
 uint8_t kgw_tls_alpn_proto(uint64_t ssl, k_rref out);
@@ -255,7 +267,7 @@ int64_t kgw_counter_add(uint64_t handle, int64_t delta);
 int64_t kgw_counter_get(uint64_t handle);
 void kgw_raw_buf_slice(uint64_t handle, int64_t off, int64_t len, k_rref out);
 void kgw_tunnel_forward_batch(int32_t count, kgw_socket_handles src_fds, kgw_socket_handles dst_fds,
-                              kgw_socket_events dirs, uint8_t reply_first, uint64_t buf_handle,
+                              kgw_slice dirs, uint8_t reply_first, uint64_t buf_handle,
                               kgw_socket_events out_rc, kgw_i64_mut out_lens);
 int32_t kgw_epoll_wait_fast(int64_t ep_handle, kgw_i64_mut out_data, kgw_socket_events out_events,
                             int32_t timeout_ms, int32_t spin_iters);
@@ -265,6 +277,7 @@ int64_t kgw_accept_nonblock(int64_t listen_handle);
 
 /* OpenSSL 3.5+ RFC 9000 QUIC server transport shims (`kgw_tls.c`) */
 uint8_t kgw_quic_supported(void);
+void kgw_quic_ctx_replace(uint64_t parent, uint64_t replacement);
 uint64_t kgw_quic_server_ctx_new(kgw_slice cert_path, kgw_slice key_path, kgw_slice client_ca_path);
 uint64_t kgw_quic_server_ctx_from_pem(kgw_slice cert_pem, kgw_slice key_pem, kgw_slice client_ca_path);
 uint8_t kgw_quic_server_ctx_add_sni(uint64_t parent_h, kgw_slice server_name, kgw_slice cert_path, kgw_slice key_path);
@@ -274,6 +287,7 @@ int64_t kgw_quic_listener_wait_fd(uint64_t listener_h, int32_t *timeout_ms);
 int32_t kgw_quic_listener_poll(uint64_t listener_h, int32_t timeout_ms);
 uint64_t kgw_quic_listener_accept(uint64_t listener_h);
 void kgw_quic_listener_free(uint64_t listener_h);
+uint8_t kgw_quic_conn_peer_ip(uint64_t conn_h, k_rref out);
 int32_t kgw_quic_conn_tick(uint64_t conn_h);
 uint64_t kgw_quic_conn_accept_stream(uint64_t conn_h, uint8_t *out_is_uni, uint64_t *out_stream_id);
 uint64_t kgw_quic_conn_open_uni_stream(uint64_t conn_h);

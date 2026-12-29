@@ -124,6 +124,7 @@ extern fn tls_read(ssl: u64, out: u8[>..]&, max_bytes: i64) -> i64 = "kgw_tls_re
 extern fn tls_resume_writes(ssl: u64) = "kgw_tls_resume_writes";
 extern fn tls_write_some(ssl: u64, data: const u8[:]) -> i64 = "kgw_tls_write_some";
 extern fn tls_write(ssl: u64, data: const u8[:]) -> i64 = "kgw_tls_write";
+extern fn tls_shutdown_write(ssl: u64) -> i32 = "kgw_tls_shutdown_write";
 extern fn tls_close(ssl: u64) = "kgw_tls_close";
 extern fn tls_discard(ssl: u64) = "kgw_tls_discard";
 extern fn tls_alpn_proto(ssl: u64, out: u8[>..]&) -> bool = "kgw_tls_alpn_proto";
@@ -244,6 +245,7 @@ extern fn accept_nonblock(listen_handle: i64) -> i64 = "kgw_accept_nonblock";
 
 // OpenSSL 3.5+ RFC 9000 QUIC server transport bindings (for pure-K HTTP/3)
 extern fn quic_supported() -> bool = "kgw_quic_supported";
+extern fn quic_ctx_replace(parent: u64, replacement: u64) = "kgw_quic_ctx_replace";
 extern fn quic_server_ctx_new(cert_path: const u8[:], key_path: const u8[:], client_ca_path: const u8[:]) -> u64 = "kgw_quic_server_ctx_new";
 extern fn quic_server_ctx_from_pem(cert_pem: const u8[:], key_pem: const u8[:], client_ca_path: const u8[:]) -> u64 = "kgw_quic_server_ctx_from_pem";
 extern fn quic_server_ctx_add_sni(parent_ctx: u64, server_name: const u8[:], cert_path: const u8[:], key_path: const u8[:]) -> bool = "kgw_quic_server_ctx_add_sni";
@@ -253,6 +255,7 @@ extern fn quic_listener_wait_fd(listener: u64, timeout_ms: i32&) -> i64 = "kgw_q
 extern fn quic_listener_poll(listener: u64, timeout_ms: i32) -> i32 = "kgw_quic_listener_poll";
 extern fn quic_listener_accept(listener: u64) -> u64 = "kgw_quic_listener_accept";
 extern fn quic_listener_free(listener: u64) = "kgw_quic_listener_free";
+extern fn quic_conn_peer_ip(conn: u64, out: u8[>..]&) -> bool = "kgw_quic_conn_peer_ip";
 extern fn quic_conn_tick(conn: u64) -> i32 = "kgw_quic_conn_tick";
 extern fn quic_conn_accept_stream(conn: u64, out_is_uni: u8&, out_stream_id: u64&) -> u64 = "kgw_quic_conn_accept_stream";
 extern fn quic_conn_open_uni_stream(conn: u64) -> u64 = "kgw_quic_conn_open_uni_stream";

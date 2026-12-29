@@ -9,6 +9,9 @@
 #endif
 #include "kgw_native.h"
 #include "kgw_compat.h"
+#ifndef _WIN32
+#include <sys/time.h>
+#endif
 #ifdef __linux__
 #include <sched.h>
 #include <sys/epoll.h>
@@ -2236,8 +2239,8 @@ int32_t kgw_udp_batch_recv(uint64_t batch_handle, int64_t listener_handle) {
         if (r < 0) {
             int err = kgw_sock_errno();
             if (kgw_sock_is_eintr(err)) continue;
-            if (kgw_sock_is_wouldblock(err)) break;
-            return n > 0 ? n : -1;
+            if (kgw_sock_is_wouldblock(err) || n > 0) break;
+            return -1;
         }
         b->lens[n] = (int32_t)r;
         n++;
@@ -2927,7 +2930,7 @@ static inline void kgw_tunnel_forward_one(int32_t i, kgw_socket_handles src_fds,
 }
 
 void kgw_tunnel_forward_batch(int32_t count, kgw_socket_handles src_fds, kgw_socket_handles dst_fds,
-                              kgw_socket_events dirs, uint8_t reply_first, uint64_t buf_handle,
+                              kgw_slice dirs, uint8_t reply_first, uint64_t buf_handle,
                               kgw_socket_events out_rc, kgw_i64_mut out_lens) {
     if (!buf_handle || count <= 0) return;
     if (count > 128) count = 128;
@@ -3172,27 +3175,50 @@ int32_t kgw_net_local_port(int64_t handle) {
     return kgw_udp_local_port(handle);
 }
 
+// Only interrupted or partial blocking operations reach this path. POSIX
+// restarts the full socket timeout on each syscall, so retry nonblocking
+// after waiting for the remainder of the original timeout.
+static int kgw_net_retry_ready(kgw_sock_t s, short events, int64_t start, int *flags) {
+#ifdef _WIN32
+    (void)s; (void)events; (void)start; (void)flags;
+    return 1;
+#else
+    struct timeval limit;
+    socklen_t len = sizeof(limit);
+    int opt = events == POLLIN ? SO_RCVTIMEO : SO_SNDTIMEO;
+    if (getsockopt(s, SOL_SOCKET, opt, &limit, &len) != 0 || start < 0) return 0;
+    if (!limit.tv_sec && !limit.tv_usec) return 1;
+    int64_t budget = (int64_t)limit.tv_sec * INT64_C(1000000000) + limit.tv_usec * INT64_C(1000);
+    kgw_pollfd_t pfd = { .fd = s, .events = events };
+    for (;;) {
+        int64_t now = kgw_monotonic_ns();
+        if (now < start || now - start >= budget) return 0;
+        int64_t ms = (budget - (now - start) + 999999) / 1000000;
+        int rc = kgw_poll(&pfd, 1, ms > INT32_MAX ? INT32_MAX : (int)ms);
+        if (rc < 0 && errno == EINTR) continue;
+        *flags |= MSG_DONTWAIT;
+        return rc > 0 && kgw_monotonic_ns() - start < budget;
+    }
+#endif
+}
+
 int64_t kgw_net_read(int64_t handle, k_rref out, int64_t max_bytes) {
     if (handle <= 0 || max_bytes < 0) return -1;
     if (max_bytes == 0) return 0;
     kgw_sock_t s = kgw_handle_to_sock(handle);
     if (max_bytes > 65536) max_bytes = 65536;
     uint8_t buf[65536];
+    int flags = 0;
+    int64_t start = kgw_monotonic_ns();
     for (;;) {
-        ssize_t n = recv(s, (char *)buf, (int)max_bytes, 0);
+        ssize_t n = recv(s, (char *)buf, (int)max_bytes, flags);
         if (n > 0) {
             k_bld_append(out, buf, (int64_t)n);
             return (int64_t)n;
         }
         if (n == 0) return 0;
         int err = kgw_sock_errno();
-        if (kgw_sock_is_eintr(err)) continue;
-        if (kgw_sock_is_wouldblock(err)) {
-            kgw_pollfd_t pfd = { .fd = s, .events = POLLIN, .revents = 0 };
-            if (kgw_poll(&pfd, 1, 5000) <= 0) return -1;
-            continue;
-        }
-        return -1;
+        if (!kgw_sock_is_eintr(err) || !kgw_net_retry_ready(s, POLLIN, start, &flags)) return -1;
     }
 }
 
@@ -3221,6 +3247,7 @@ int64_t kgw_net_write(int64_t handle, kgw_slice data) {
 #ifdef MSG_NOSIGNAL
     sflags |= MSG_NOSIGNAL;
 #endif
+    int64_t start = kgw_monotonic_ns();
     int64_t off = 0;
     while (off < data.len) {
         int64_t rem = data.len - off;
@@ -3228,16 +3255,13 @@ int64_t kgw_net_write(int64_t handle, kgw_slice data) {
         ssize_t n = send(s, (const char *)(data.data + off), chunk, sflags);
         if (n > 0) {
             off += (int64_t)n;
-            continue;
+            if (off == data.len) break;
+        } else {
+            int err = kgw_sock_errno();
+            if (n == 0 || (!kgw_sock_is_eintr(err) &&
+                !((sflags & MSG_DONTWAIT) && kgw_sock_is_wouldblock(err)))) return -1;
         }
-        int err = kgw_sock_errno();
-        if (n < 0 && kgw_sock_is_eintr(err)) continue;
-        if (n < 0 && kgw_sock_is_wouldblock(err)) {
-            kgw_pollfd_t pfd = { .fd = s, .events = POLLOUT, .revents = 0 };
-            if (kgw_poll(&pfd, 1, 5000) <= 0) return -1;
-            continue;
-        }
-        return -1;
+        if (!kgw_net_retry_ready(s, POLLOUT, start, &sflags)) return -1;
     }
     return off;
 }
