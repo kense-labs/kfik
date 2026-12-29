@@ -48,7 +48,7 @@ int32_t kgw_epoll_wait_fast(int64_t ep, kgw_i64_mut data, kgw_socket_events even
 }
 
 void kgw_tunnel_forward_batch(int32_t count, kgw_socket_handles src, kgw_socket_handles dst,
-                              kgw_socket_events dirs, uint8_t reply_first, uint64_t buf,
+                              kgw_slice dirs, uint8_t reply_first, uint64_t buf,
                               kgw_socket_events rc, kgw_i64_mut lens) {
     Count start = time_ns();
     observed_forward(count, src, dst, dirs, reply_first, buf, rc, lens);

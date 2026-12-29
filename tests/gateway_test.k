@@ -91,9 +91,12 @@ fn test_acl_router_balancer_mw() {
 }
 
 fn test_snapshot_usage_admission() {
-    let dir = "/tmp/kgw_test_m4";
+    var scratch: u8[>..] = [];
+    assert(os::create_temp_dir("kfik-test-", scratch));
+    defer assert(os::remove_dir_all(scratch));
+    let dir = str(scratch, "/kgw_test_m4");
     let _ = make_dir(dir);
-    let snap_file = "/tmp/kgw_test_m4/snapshot.json";
+    let snap_file = str(scratch, "/kgw_test_m4/snapshot.json");
     let _ = delete_file(snap_file);
 
     var snap = kgateway::ManagedSnapshotStore { .. };
@@ -137,14 +140,14 @@ fn test_snapshot_usage_admission() {
 
     // UsageSpool
     var spool = kgateway::UsageSpool { .. };
-    let _ = delete_file("/tmp/kgw_test_m4/usage.jsonl");
-    let _ = delete_file("/tmp/kgw_test_m4/usage.offset");
-    let _ = delete_file("/tmp/kgw_test_m4/usage.lock");
+    let _ = delete_file(str(scratch, "/kgw_test_m4/usage.jsonl"));
+    let _ = delete_file(str(scratch, "/kgw_test_m4/usage.offset"));
+    let _ = delete_file(str(scratch, "/kgw_test_m4/usage.lock"));
     assert(kgateway::usage_spool_init(spool, dir));
     assert(kgateway::usage_spool_record(spool, "t1", "p1", "prod", "maas.chat.create", "urn:plat:maas:model:m1", 512, 200));
     var pending: u8[>..] = [];
     assert(kgateway::usage_spool_read_pending(spool, pending) == 1);
-    kgateway::usage_spool_mark_flushed(spool, pending.len);
+    assert(kgateway::usage_spool_mark_flushed(spool, pending.len));
 
     // PlatformAdmission + Ed25519 JWT
     var pa = kgateway::PlatformAdmission { .. };

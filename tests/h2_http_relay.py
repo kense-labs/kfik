@@ -20,7 +20,7 @@ from grpc_forwarding import Server, send_frame
 GREETING = b"data: ready\n\n"
 ENDING = b"data: done\n\n"
 PLAIN = b"ordinary response"
-POST_BODY = b"preserve this request through a backend retry"
+POST_BODY = b"process this request exactly once"
 BURST_PARTS = tuple(f"data: {index:02d} ".encode() + b"x" * 4084 + b"\n\n" for index in range(32))
 BURST_BODY = b"".join(BURST_PARTS)
 
@@ -134,8 +134,9 @@ def verify_before_headers(client, http, wait_completion):
     assert http.requests.get(timeout=2)[0] == "/while-retrying"
     http.release_failure.set()
     client.focus(29)
-    assert client.until(lambda: client.ended) and client.data == POST_BODY
-    assert http.post_requests.get(timeout=2) == ("/recover/failover?foo=bar", expected_host, POST_BODY)
+    # The origin received this POST before closing. Replaying it could duplicate a write.
+    assert client.until(lambda: client.ended)
+    assert json.loads(client.data)["error"]["code"] == "bad_gateway"
     assert http.post_requests.empty()
 
     request(client, 33, "/timeout")
@@ -295,7 +296,7 @@ routers "http" {{ rule = "PathPrefix(`/`)" service = "http" }}
                 expected = sorted([len(GREETING + ENDING), len(FIRST), len(PLAIN),
                                    len(PLAIN), len(GREETING), len(PLAIN), len(GREETING + ENDING), len(PLAIN),
                                    len(PLAIN), len(FIRST), len(PLAIN), 0, len(PLAIN), len(PLAIN),
-                                   len(POST_BODY), len(PLAIN), 0, len(PLAIN), len(BURST_BODY), len(PLAIN)])
+                                   0, len(PLAIN), 0, len(PLAIN), len(BURST_BODY), len(PLAIN)])
                 deadline = time.monotonic() + 2
                 for name, field in (("access.jsonl", "bytes"), ("usage.jsonl", "egress_bytes")):
                     path = directory / name
@@ -310,7 +311,7 @@ routers "http" {{ rule = "PathPrefix(`/`)" service = "http" }}
                         by_path = {record["path"]: record for record in records}
                         assert len(by_path) == len(records) - 1  # same gRPC route used twice
                         assert sum(record["path"] == "/grpc.Probe/Call" for record in records) == 2
-                        assert by_path["/failover"]["status"] == 200
+                        assert by_path["/failover"]["status"] == 502
                         assert by_path["/timeout"]["status"] == 504
                 assert grpc.errors.empty(), list(grpc.errors.queue)
         finally:

@@ -171,14 +171,17 @@ fn test_time_uuid() {
 }
 
 fn test_sqlite_and_flock() {
-    let dir = "/tmp/kgw_test_m2";
+    var scratch: u8[>..] = [];
+    assert(os::create_temp_dir("kfik-test-", scratch));
+    defer assert(os::remove_dir_all(scratch));
+    let dir = str(scratch, "/kgw_test_m2");
     let _ = make_dir(dir);
-    let db_path = "/tmp/kgw_test_m2/test.db";
-    let bak_path = "/tmp/kgw_test_m2/test.bak.db";
-    let lock_path = "/tmp/kgw_test_m2/test.lock";
+    let db_path = str(scratch, "/kgw_test_m2/test.db");
+    let bak_path = str(scratch, "/kgw_test_m2/test.bak.db");
+    let lock_path = str(scratch, "/kgw_test_m2/test.lock");
     let _ = delete_file(db_path);
-    let _ = delete_file("/tmp/kgw_test_m2/test.db-wal");
-    let _ = delete_file("/tmp/kgw_test_m2/test.db-shm");
+    let _ = delete_file(str(scratch, "/kgw_test_m2/test.db-wal"));
+    let _ = delete_file(str(scratch, "/kgw_test_m2/test.db-shm"));
     let _ = delete_file(bak_path);
     let _ = delete_file(lock_path);
 

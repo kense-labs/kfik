@@ -3,12 +3,11 @@
 Opens 16 simultaneous h2c gRPC connections to a single kfik gateway so every
 edge_worker handles multiple concurrent connections, drives 20 unary gRPC
 requests per connection (320 total) with trailing HEADERS(END_STREAM), and
-asserts 100% success, exact body/trailer fidelity, and bounded Linux FD count.
+asserts 100% success, exact body/trailer fidelity, and origin connection reuse in a 48-stream burst.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Queue
-import os
 import socket
 import socketserver
 import struct
@@ -75,6 +74,12 @@ class MultiConnOrigin(socketserver.BaseRequestHandler):
         h2.send_frame(conn, 1, 5, sid, h2.GRPC_TRAILERS)
 
 
+def check_trailers(flags, data):
+    # The fixture emits a single fixed HPACK block with grpc-status = 0.
+    assert flags & 5 == 5, "trailers missing END_HEADERS or END_STREAM"
+    assert data == h2.GRPC_TRAILERS, f"unexpected gRPC trailers: {data!r}"
+
+
 def run_client(port, cid, barrier):
     sock = socket.create_connection(("127.0.0.1", port), timeout=15)
     sock.settimeout(15)
@@ -113,12 +118,10 @@ def run_client(port, cid, barrier):
                 assert rsid == sid, f"conn {cid}: unexpected sid {rsid} != {sid}"
                 if kind == 1:
                     if not got_headers:
+                        assert flags & 4 and not flags & 1, "incomplete or premature initial headers"
                         got_headers = True
-                        if flags & 1:
-                            got_trailers = True
                     else:
-                        assert flags & 1, "trailers missing END_STREAM"
-                        assert b"grpc-status" in data or data == h2.GRPC_TRAILERS
+                        check_trailers(flags, data)
                         got_trailers = True
                 elif kind == 0:
                     got_body.extend(data)
@@ -167,12 +170,10 @@ def run_burst_48_streams(port):
             if kind == 1:
                 if rsid not in got_hdr:
                     assert not flags & 1, f"burst sid {rsid}: response ended before body"
+                    assert flags & 4, "incomplete initial headers"
                     got_hdr.add(rsid)
-                    if flags & 1:
-                        done.add(rsid)
                 else:
-                    assert flags & 1, f"burst sid {rsid}: trailers missing END_STREAM"
-                    assert b"grpc-status" in data or data == h2.GRPC_TRAILERS, data
+                    check_trailers(flags, data)
                     done.add(rsid)
             elif kind == 0:
                 bodies[rsid].extend(data)

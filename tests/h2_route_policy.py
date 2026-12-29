@@ -79,8 +79,8 @@ class RecordingClient(Client):
         super().__init__(conn, port)
         self.response_headers = defaultdict(list)
 
-    def next_frame(self, deadline):
-        frame = super().next_frame(deadline)
+    def read_frame(self, deadline):
+        frame = super().read_frame(deadline)
         if frame is not None and frame[0] == 1:
             self.response_headers[frame[2]].append(frame[3])
         return frame

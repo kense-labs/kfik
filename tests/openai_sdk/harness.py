@@ -53,6 +53,18 @@ class GatewayHarness:
     async def start(self) -> None:
         import httpx
 
+        binary_name = "kfik.exe" if os.name == "nt" else "kfik"
+        binary = Path(
+            os.environ.get(
+                "KFIK_BINARY",
+                REPOSITORY_ROOT / "build" / binary_name,
+            )
+        )
+        if not binary.is_file():
+            raise RuntimeError(
+                f"Gateway binary not found at {binary}. Run make build or set KFIK_BINARY"
+            )
+
         await self.backend.start()
         self.traffic_port = _unused_tcp_port()
         self.management_port = _unused_tcp_port()
@@ -69,18 +81,6 @@ class GatewayHarness:
         )
         config_path = Path(self._temporary_directory.name) / "gateway.acl"
         config_path.write_text(bootstrap_acl, encoding="utf-8")
-
-        binary_name = "kfik.exe" if os.name == "nt" else "kfik"
-        binary = Path(
-            os.environ.get(
-                "KFIK_BINARY",
-                REPOSITORY_ROOT / "target" / "debug" / binary_name,
-            )
-        )
-        if not binary.is_file():
-            raise RuntimeError(
-                f"Gateway binary not found at {binary}; run cargo build --bin kfik"
-            )
 
         environment = os.environ.copy()
         environment["KFIK_CONFORMANCE_ADMIN_TOKEN"] = TEST_ADMIN_TOKEN

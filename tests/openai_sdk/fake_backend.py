@@ -74,6 +74,7 @@ class FakeOpenAIBackend:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
     ) -> None:
+        scenario = None
         self._writers.add(writer)
         try:
             request = await self._read_request(reader)
@@ -129,9 +130,8 @@ class FakeOpenAIBackend:
 
             scenario.disconnected.set()
         except (asyncio.IncompleteReadError, ConnectionError, BrokenPipeError):
-            for scenario in self._scenarios.values():
-                if scenario.started.is_set() and not scenario.disconnected.is_set():
-                    scenario.disconnected.set()
+            if scenario is not None and scenario.started.is_set():
+                scenario.disconnected.set()
         finally:
             self._writers.discard(writer)
             writer.close()

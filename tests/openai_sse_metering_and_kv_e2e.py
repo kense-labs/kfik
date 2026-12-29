@@ -12,6 +12,8 @@ import time
 import urllib.error
 import urllib.request
 
+from quota_window import in_one_minute
+
 
 def free_port():
     with socket.socket() as s:
@@ -135,54 +137,58 @@ routers "llm" {{
         try:
             wait_port(port)
 
-            # 1. Non-streaming JSON request (100 tokens metered) + consistent KV affinity via prompt_cache_key
-            st, hdrs, body = post_openai(
-                port,
-                {"model": "gpt-4o-mini", "prompt_cache_key": "sess-alpha-42", "messages": [{"role": "user", "content": "hi"}]},
-            )
-            assert st == 200, (st, body)
-            first_backend = hdrs.get("X-Backend-Id")
-            assert first_backend in ("b1", "b2"), hdrs
+            def probe_quota():
+                # 1. Non-streaming JSON request (100 tokens metered) + consistent KV affinity via prompt_cache_key
+                st, hdrs, body = post_openai(
+                    port,
+                    {"model": "gpt-4o-mini", "prompt_cache_key": "sess-alpha-42", "messages": [{"role": "user", "content": "hi"}]},
+                )
+                assert st == 200, (st, body)
+                first_backend = hdrs.get("X-Backend-Id")
+                assert first_backend in ("b1", "b2"), hdrs
 
-            # 2. Streaming SSE multi-chunk request with usage ONLY in final chunk (155 tokens metered)
-            st, hdrs2, sse_body = post_openai(
-                port,
-                {"model": "gpt-4o-mini", "prompt_cache_key": "sess-alpha-42", "stream": True, "messages": [{"role": "user", "content": "stream"}]},
-            )
-            assert st == 200, (st, sse_body)
-            assert b"data: [DONE]" in sse_body and b'"total_tokens": 155' in sse_body, sse_body
-            assert hdrs2.get("X-Backend-Id") == first_backend, (first_backend, hdrs2)
+                # 2. Streaming SSE multi-chunk request with usage ONLY in final chunk (155 tokens metered)
+                st, hdrs2, sse_body = post_openai(
+                    port,
+                    {"model": "gpt-4o-mini", "prompt_cache_key": "sess-alpha-42", "stream": True, "messages": [{"role": "user", "content": "stream"}]},
+                )
+                assert st == 200, (st, sse_body)
+                assert b"data: [DONE]" in sse_body and b'"total_tokens": 155' in sse_body, sse_body
+                assert hdrs2.get("X-Backend-Id") == first_backend, (first_backend, hdrs2)
 
-            # 3. Verify usage spool captured BOTH JSON (80+20) and SSE (120+35) accurately
-            deadline = time.time() + 3.0
-            records = []
-            while time.time() < deadline:
-                found = []
-                for p in spool_dir.glob("*"):
-                    if p.is_file():
-                        for ln in p.read_text().splitlines():
-                            if ln.strip():
-                                found.append(json.loads(ln))
-                if len(found) >= 2:
-                    records = found
-                    break
-                time.sleep(0.05)
-            assert len(records) >= 2, f"expected >=2 usage spool records, got {records}"
-            token_pairs = sorted((r.get("prompt_tokens", 0), r.get("completion_tokens", 0)) for r in records)
-            assert (80, 20) in token_pairs and (120, 35) in token_pairs, token_pairs
+                # 3. Verify usage spool captured BOTH JSON (80+20) and SSE (120+35) accurately
+                deadline = time.time() + 3.0
+                records = []
+                while time.time() < deadline:
+                    found = []
+                    for p in spool_dir.glob("*"):
+                        if p.is_file():
+                            for ln in p.read_text().splitlines():
+                                if ln.strip():
+                                    found.append(json.loads(ln))
+                    if len(found) >= 2:
+                        records = found
+                        break
+                    time.sleep(0.05)
+                assert len(records) >= 2, f"expected >=2 usage spool records, got {records}"
+                token_pairs = sorted((r.get("prompt_tokens", 0), r.get("completion_tokens", 0)) for r in records)
+                assert (80, 20) in token_pairs and (120, 35) in token_pairs, token_pairs
 
-            # 4. Model allowlist gate -> 403
-            st_blk, _, blk_body = post_openai(
-                port,
-                {"model": "blocked-model", "messages": [{"role": "user", "content": "hi"}]},
-            )
-            assert st_blk == 403, f"expected 403 model_not_allowed, got {st_blk}: {blk_body}"
+                # 4. Model allowlist gate -> 403
+                st_blk, _, blk_body = post_openai(
+                    port,
+                    {"model": "blocked-model", "messages": [{"role": "user", "content": "hi"}]},
+                )
+                assert st_blk == 403, f"expected 403 model_not_allowed, got {st_blk}: {blk_body}"
 
-            # 5. Pre-flight TPM gate: 100 + 155 = 255 used against max_tpm = 260; requesting max_tokens=100 must trigger 429
-            st3, _, err_body = post_openai(
-                port,
-                {"model": "gpt-4o-mini", "max_tokens": 100, "messages": [{"role": "user", "content": "over budget"}]},
-            )
+                # 5. Pre-flight TPM gate: 100 + 155 = 255 used against max_tpm = 260; requesting max_tokens=100 must trigger 429
+                st3, _, err_body = post_openai(
+                    port,
+                    {"model": "gpt-4o-mini", "max_tokens": 100, "messages": [{"role": "user", "content": "over budget"}]},
+                )
+                return st3, err_body
+
+            st3, err_body = in_one_minute(probe_quota)
             assert st3 == 429, f"expected 429 TPM limit, got {st3}: {err_body}"
 
             print("PASS openai_sse_metering_and_kv_e2e: multi-chunk SSE usage extraction, JSON metering, KV affinity, and 429 TPM enforcement verified")

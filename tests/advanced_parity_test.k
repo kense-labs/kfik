@@ -105,10 +105,13 @@ fn test_passive_health_ejection_recovery() {
 }
 
 fn test_token_reservation_reconciliation() {
-    let dbp = "/tmp/kgw_adv_tpm.sqlite";
+    var scratch: u8[>..] = [];
+    assert(os::create_temp_dir("kfik-test-", scratch));
+    defer assert(os::remove_dir_all(scratch));
+    let dbp = str(scratch, "/kgw_adv_tpm.sqlite");
     let _ = delete_file(dbp);
-    let _ = delete_file("/tmp/kgw_adv_tpm.sqlite-wal");
-    let _ = delete_file("/tmp/kgw_adv_tpm.sqlite-shm");
+    let _ = delete_file(str(scratch, "/kgw_adv_tpm.sqlite-wal"));
+    let _ = delete_file(str(scratch, "/kgw_adv_tpm.sqlite-shm"));
 
     let est = kgateway::openai_estimate_request_tokens("{\"model\":\"qwen\",\"max_tokens\":60}");
     assert(kgateway::inference_text_tokens("hello world") == 4);
@@ -134,11 +137,12 @@ fn test_token_reservation_reconciliation() {
     // Refund failure
     kgateway::token_limit_reconcile(ms, "svc:t1", -70, now_us);
     assert(kgateway::token_limit_allow(ms, "svc:t1", 100, now_us));
+    assert(kgateway::token_limit_reserve(ms, "svc:t1", 100, 100, now_us + 60000000));
 
     kgateway::middleware_close_rl_db(ms);
     let _ = delete_file(dbp);
-    let _ = delete_file("/tmp/kgw_adv_tpm.sqlite-wal");
-    let _ = delete_file("/tmp/kgw_adv_tpm.sqlite-shm");
+    let _ = delete_file(str(scratch, "/kgw_adv_tpm.sqlite-wal"));
+    let _ = delete_file(str(scratch, "/kgw_adv_tpm.sqlite-shm"));
 }
 
 fn test_edge_delegation_verification_and_histograms() {

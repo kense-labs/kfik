@@ -1332,13 +1332,15 @@ SSE_CLIENT_PID=$!
 python3 - <<PY
 import ssl, socket, os, base64
 ctx = ssl.create_default_context(cafile="$TMP/pki/ca.crt")
-s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", $GW_TLS_PORT)), server_hostname="localhost")
+s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", $GW_TLS_PORT), timeout=5), server_hostname="localhost")
 k = base64.b64encode(os.urandom(16)).decode()
 req = f"GET /edge/ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {k}\r\nSec-WebSocket-Version: 13\r\n\r\n".encode()
 s.sendall(req)
 buf = b""
 while b"\r\n\r\n" not in buf:
-    buf += s.recv(4096)
+    chunk = s.recv(4096)
+    if not chunk: raise EOFError("WebSocket upgrade headers incomplete")
+    buf += chunk
 assert b"101 Switching Protocols" in buf, buf
 msg = b"ping-klang-ws"
 mask = b"\x11\x22\x33\x44"
@@ -1346,7 +1348,9 @@ masked = bytes(msg[i] ^ mask[i % 4] for i in range(len(msg)))
 s.sendall(bytes([0x81, 0x80 | len(msg)]) + mask + masked)
 frame = b""
 while len(frame) < 2 + len(msg):
-    frame += s.recv(4096)
+    chunk = s.recv(4096)
+    if not chunk: raise EOFError("WebSocket echo frame incomplete")
+    frame += chunk
 assert frame[0] == 0x81 and frame[2:] == msg, frame
 s.close()
 PY
@@ -1382,7 +1386,8 @@ ETAG="$(grep -i '^etag:' "$TMP/static_hdr.txt" | head -n1 | cut -d' ' -f2- | tr 
 test -n "$ETAG"
 test "$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $ETAG" "http://127.0.0.1:$GW_HTTP_PORT/static/hello.txt")" = "304"
 R206_CODE="$(curl -s -o "$TMP/static_range.out" -w '%{http_code}' -H "Range: bytes=0-3" "http://127.0.0.1:$GW_HTTP_PORT/static/hello.txt")"
-test "$R206_CODE" = "206" && test "$(cat "$TMP/static_range.out")" = "0123"
+test "$R206_CODE" = "206"
+test "$(cat "$TMP/static_range.out")" = "0123"
 test "$(curl -s -o /dev/null -w '%{http_code}' -H "Range: bytes=100-200" "http://127.0.0.1:$GW_HTTP_PORT/static/hello.txt")" = "416"
 test "$(curl -s --path-as-is -o /dev/null -w '%{http_code}' "http://127.0.0.1:$GW_HTTP_PORT/static/../etc/passwd")" = "400"
 curl -sf "http://127.0.0.1:$GW_HTTP_PORT/static/client/route" | grep -q "kense-spa"
@@ -1431,7 +1436,8 @@ PY
 
 echo "[9/21] Verifying TLS SNI Multi-Cert, L4 TCP Proxy, W3C Trace Context, JWT Auth, Retry, Circuit Breaker & KV-Cache Affinity..."
 # Multi-Tenant TLS SNI + L4 TCP Proxy
-python3 - <<PY
+PYTHONPATH="$ROOT/tests${PYTHONPATH:+:$PYTHONPATH}" python3 -B - <<PY
+from grpc_forwarding import read_exact
 import ssl, socket
 
 def peer_cn(host_name):
@@ -1445,7 +1451,7 @@ assert peer_cn("tenant-b.local") == "tenant-b.local"
 
 with socket.create_connection(("127.0.0.1", $GW_TCP_PORT), timeout=5) as ts:
     # HostSNI rules on a separate listener must not delay server-first protocols.
-    assert ts.recv(11, socket.MSG_WAITALL) == b"220 ready\r\n"
+    assert read_exact(ts, 11) == b"220 ready\r\n"
     ts.sendall(b"hello-l4-tcp\n")
     got = b""
     while len(got) < len(b"hello-l4-tcp\n"):
@@ -1483,7 +1489,8 @@ curl -sf "http://127.0.0.1:$GW_HTTP_PORT/flaky" | grep -q '"recovered"'
 test "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$GW_HTTP_PORT/always500")" = "500"
 test "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$GW_HTTP_PORT/always500")" = "500"
 CB_RESP_CODE="$(curl -s -o "$TMP/cb_open.out" -w '%{http_code}' "http://127.0.0.1:$GW_HTTP_PORT/always500")"
-test "$CB_RESP_CODE" = "503" && grep -q '"circuit_open"' "$TMP/cb_open.out"
+test "$CB_RESP_CODE" = "503"
+grep -q '"circuit_open"' "$TMP/cb_open.out"
 
 # KV-Cache prompt_cache_key affinity across HA1 + HA2
 KV_FIRST="$(curl -sf -X POST -H "Content-Type: application/json" -d '{"model":"qwen-e2e","prompt_cache_key":"kv-session-42"}' "http://127.0.0.1:$GW_HTTP_PORT/kv/v1/chat/completions" | python3 -c 'import sys,json; print(json.load(sys.stdin)["backend"])')"
@@ -1657,8 +1664,18 @@ PY
 
 # Inference governance: allowed_models (403) + max_tpm (429) + fallback_service (X-Kense-Fallback: 1)
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{"model":"blocked-model","messages":[{"role":"user","content":"hi"}]}' "http://127.0.0.1:$GW_HTTP_PORT/gov/v1/chat/completions")" = "403"
-curl -sf -X POST -H "Content-Type: application/json" -d '{"model":"qwen-e2e","messages":[{"role":"user","content":"hi"}]}' "http://127.0.0.1:$GW_HTTP_PORT/gov/v1/chat/completions" | grep -q '"prompt_tokens":12'
-test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{"model":"qwen-e2e","messages":[{"role":"user","content":"hi"}]}' "http://127.0.0.1:$GW_HTTP_PORT/gov/v1/chat/completions")" = "429"
+for attempt in 1 2; do
+    # If the first pair crossed a minute, the second request may have
+    # consumed the new quota. Retry both in a completely fresh window.
+    if (( attempt == 2 )); then sleep "$((61 - $(date +%s) % 60))"; fi
+    while (( $(date +%s) % 60 >= 52 )); do sleep 0.1; done
+    started=$(( $(date +%s) / 60 ))
+    curl -sf -X POST -H "Content-Type: application/json" -d '{"model":"qwen-e2e","messages":[{"role":"user","content":"hi"}]}' "http://127.0.0.1:$GW_HTTP_PORT/gov/v1/chat/completions" | grep -q '"prompt_tokens":12'
+    limited="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{"model":"qwen-e2e","messages":[{"role":"user","content":"hi"}]}' "http://127.0.0.1:$GW_HTTP_PORT/gov/v1/chat/completions")"
+    if (( $(date +%s) / 60 == started )); then break; fi
+    if (( attempt == 2 )); then echo 'TPM test crossed a minute twice' >&2; exit 1; fi
+done
+test "$limited" = "429"
 curl -sf -D "$TMP/fb_hdr.txt" "http://127.0.0.1:$GW_HTTP_PORT/fallback/hello" | grep -q '"upstream_path":"/fallback/hello"'
 grep -qi '^X-Kense-Fallback: 1' "$TMP/fb_hdr.txt"
 
@@ -1744,7 +1761,7 @@ pay = {
     "v": 1,
 }
 signing_in = ("kdel." + b64u(json.dumps(pay, separators=(",", ":"), sort_keys=True).encode())).encode()
-with tempfile.NamedTemporaryFile(delete=False) as mf, tempfile.NamedTemporaryFile(delete=False) as sf:
+with tempfile.NamedTemporaryFile(dir="$TMP", delete=False) as mf, tempfile.NamedTemporaryFile(dir="$TMP", delete=False) as sf:
     mf.write(signing_in)
     mname, sname = mf.name, sf.name
 subprocess.run(["$OSSL", "pkeyutl", "-sign", "-inkey", "$TMP/pki/svc_sign.pem", "-rawin", "-in", mname, "-out", sname], check=True)
@@ -1942,7 +1959,7 @@ claims = b64u(json.dumps({
     "exp": int(time.time()) + 120
 }, separators=(",", ":")).encode())
 sin = f"{hdr}.{claims}".encode()
-with tempfile.NamedTemporaryFile(delete=False) as mf, tempfile.NamedTemporaryFile(delete=False) as sf:
+with tempfile.NamedTemporaryFile(dir="$TMP", delete=False) as mf, tempfile.NamedTemporaryFile(dir="$TMP", delete=False) as sf:
     mf.write(sin); mname, sname = mf.name, sf.name
 subprocess.run(["$OSSL", "pkeyutl", "-sign", "-inkey", "$TMP/pki/svc_sign.pem", "-rawin", "-in", mname, "-out", sname], check=True)
 t_tok = f"{hdr}.{claims}.{b64u(open(sname, 'rb').read())}"
@@ -1963,13 +1980,14 @@ PY
 
 echo "[15/21] Verifying TCP Entrypoint max_connections, Service Failover, Scale-From-Zero Request Buffer & B3 Trace Propagation..."
 # (a) Entrypoint max_connections = 1
-python3 - <<PY
+PYTHONPATH="$ROOT/tests${PYTHONPATH:+:$PYTHONPATH}" python3 -B - <<PY
+from grpc_forwarding import read_exact
 import socket, time
 
 s1 = socket.create_connection(("127.0.0.1", $GW_TCP_LIM_PORT), timeout=3)
 s1.settimeout(2.0)
 s1.sendall(b"ping\n")
-assert s1.recv(64) == b"ping\n"
+assert read_exact(s1, 5) == b"ping\n"
 
 # 2nd concurrent connection must be rejected immediately while s1 is active
 with socket.create_connection(("127.0.0.1", $GW_TCP_LIM_PORT), timeout=3) as s2:
@@ -1991,7 +2009,7 @@ while time.time() < deadline:
         with socket.create_connection(("127.0.0.1", $GW_TCP_LIM_PORT), timeout=1) as s3:
             s3.settimeout(1.0)
             s3.sendall(b"ping2\n")
-            if s3.recv(64) == b"ping2\n":
+            if read_exact(s3, 6) == b"ping2\n":
                 ok = True
                 break
     except Exception:
@@ -2289,7 +2307,7 @@ test "$S16_DISC_OK" = "1"
 curl -sf -X POST "http://127.0.0.1:$S16_DISC_PORT/admin/unhealthy" >/dev/null
 S16_DISC_GONE=0
 for _ in $(seq 1 50); do
-    if [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$S16_GW_PORT/disc")" != "200" ]; then
+    if code="$(curl -sS --max-time 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$S16_GW_PORT/disc")" && [ "$code" = 404 ]; then
         S16_DISC_GONE=1; break
     fi
     sleep 0.1
@@ -2616,7 +2634,7 @@ jwt = "$JWT_STR".split(".")
 assert len(jwt) == 3
 signing_input = (jwt[0] + "." + jwt[1]).encode()
 sig = base64.urlsafe_b64decode(jwt[2] + "=" * ((4 - len(jwt[2]) % 4) % 4))
-with tempfile.NamedTemporaryFile(delete=False) as mf, tempfile.NamedTemporaryFile(delete=False) as sf:
+with tempfile.NamedTemporaryFile(dir="$TMP", delete=False) as mf, tempfile.NamedTemporaryFile(dir="$TMP", delete=False) as sf:
     mf.write(signing_input); sf.write(sig)
     mname, sname = mf.name, sf.name
 res = subprocess.run(["$OSSL", "pkeyutl", "-verify", "-pubin", "-inkey", "$TMP/pki/svc_sign.pub.pem", "-rawin", "-in", mname, "-sigfile", sname])

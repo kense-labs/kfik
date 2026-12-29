@@ -20,7 +20,7 @@ The cases cover:
 Run it from the Gateway repository:
 
 ```bash
-cargo build --locked --bin kfik
+make build
 python -m pip install --requirement tests/openai_sdk/requirements.txt
 python tests/openai_sdk/test_conformance.py
 ```

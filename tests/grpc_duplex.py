@@ -169,6 +169,10 @@ class Client:
     def next_frame(self, deadline):
         if self.pending[self.stream]:
             return self.pending[self.stream].popleft()
+        return self.read_frame(deadline)
+
+    def read_frame(self, deadline):
+        """Read a new wire frame. Deferred frames must not pass through twice."""
         while len(self.incoming) < 9 or len(self.incoming) < 9 + int.from_bytes(self.incoming[:3], "big"):
             remaining = deadline - time.monotonic()
             if remaining <= 0:

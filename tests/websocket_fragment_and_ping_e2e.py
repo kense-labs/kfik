@@ -187,7 +187,7 @@ routers "ws" {{
                 )
                 resp = bytearray()
                 while b"\r\n\r\n" not in resp:
-                    resp.extend(c.recv(4096))
+                    resp.extend(recv_exact(c, 1))
                 assert b"101 Switching Protocols" in resp, resp
 
                 # 1. Small masked text frame (<126B)

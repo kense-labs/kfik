@@ -1,5 +1,6 @@
 """Compare inherited and worker-specific CPU masks on the same TCP binary."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,8 @@ def sample(pid, policy, stop, samples):
                     try:
                         mask = range(mask[0] % 2, 4, 2) if policy == "parity" else range(4)
                         os.sched_setaffinity(tid, mask)
+                        if os.sched_getaffinity(tid) != set(mask):
+                            raise RuntimeError(f'CPU mask for thread {tid} was not applied')
                         changes.append(tid)
                     except ProcessLookupError:
                         pass
@@ -42,13 +45,24 @@ def measure(pid, name, out, policy):
     before = threads(pid)
     samples = []
     stop = threading.Event()
-    observer = threading.Thread(target=sample, args=(pid, policy, stop, samples))
-    observer.start()
-    try:
-        result, rc = trial('tcp256', 5, None, out / f'{name}.json')
-    finally:
-        stop.set()
-        observer.join()
+    invalid = None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        observer = pool.submit(sample, pid, policy, stop, samples)
+        try:
+            result, rc = trial('tcp256', 5, None, out / f'{name}.json')
+        finally:
+            stop.set()
+        try:
+            observer.result()
+        except Exception as exc:
+            invalid = f'{type(exc).__name__}: {exc}'
+    if invalid is None:
+        if not any(row['threads'] for row in samples):
+            invalid = 'no thread samples'
+        elif policy != 'default' and not any(row['changed'] for row in samples):
+            invalid = f'{policy} changed no CPU masks'
+    if invalid:
+        print(name, invalid, flush=True)
     after = threads(pid)
     deltas = []
     for tid in before.keys() & after.keys():
@@ -57,10 +71,10 @@ def measure(pid, name, out, policy):
             deltas.append(dict(tid=tid, cpuMs=cpu / 1e6, waitMs=wait / 1e6, switches=switches,
                                masks=sorted({tuple(row['threads'][tid][3]) for row in samples if tid in row['threads']})))
     deltas.sort(key=lambda item: -item['cpuMs'])
-    (out / f'{name}-threads.json').write_text(json.dumps(dict(deltas=deltas, samples=samples)))
+    (out / f'{name}-threads.json').write_text(json.dumps(dict(deltas=deltas, samples=samples, invalid=invalid)))
     print(name, rc, result['errors'], round(result['operations_per_second']), round(result['p99_latency_us']),
           [(d['tid'], round(d['cpuMs']), round(d['waitMs']), d['masks']) for d in deltas[:5]], flush=True)
-    return bool(warm_rc or rc or warmup['errors'] or result['errors'] or not warmup['operations'] or not result['operations'])
+    return bool(invalid or warm_rc or rc or warmup['errors'] or result['errors'] or not warmup['operations'] or not result['operations'])
 
 
 def main():

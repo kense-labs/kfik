@@ -19,6 +19,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import signal
 import select
 import socket
@@ -30,6 +31,8 @@ import time
 
 from quic_client import QuicClient, parse_frames
 
+from quota_window import in_one_minute
+
 
 def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -39,7 +42,20 @@ def free_port() -> int:
 
 def curl_supports_http3() -> bool:
     r = subprocess.run(["curl", "--version"], capture_output=True, text=True)
-    return r.returncode == 0 and ("HTTP3" in r.stdout or "http3" in r.stdout)
+    available = r.returncode == 0 and any(
+        line.startswith("Features:") and "HTTP3" in line.split() for line in r.stdout.splitlines()
+    )
+    if not available and os.getenv("KFI_REQUIRE_HTTP3") == "1":
+        raise SystemExit("FAIL: curl with HTTP3 support is required")
+    return available
+
+
+def assert_prometheus_requests(result, minimum):
+    assert result.returncode == 0, result.stderr
+    body, status = result.stdout.rsplit(b"\n", 1)
+    assert status == b"200", status
+    values = re.findall(rb"^kgateway_requests_total[ \t]+([0-9]+)$", body, re.MULTILINE)
+    assert len(values) == 1 and int(values[0]) >= minimum, values
 
 
 def gen_cert(root: Path, name: str, cn: str):
@@ -523,6 +539,7 @@ def main():
                 )
             cfg_path.write_text(f'''
 mode {{ kind = "standalone" }}
+shutdown_timeout_secs {{ shutdown_timeout_secs = 2 }}
 management {{
   enabled = true
   address = "127.0.0.1:{mgmt_port}"
@@ -759,45 +776,49 @@ routers "llm" {{
             large = run_curl(["--http3-only", f"https://127.0.0.1:{dual_port}/stream/large"])
             assert large.returncode == 0 and large.stdout == bytes(range(256)) * 16384, (large.stderr, len(large.stdout))
 
-            # 4. OpenAI MaaS JSON, SSE, allowed_models 403, and max_tpm 429 over HTTP/3
-            r_llm1 = run_curl([
-                "--http3-only", "-X", "POST", "-H", "Content-Type: application/json",
-                "-H", "X-Tenant-Id: t-h3",
-                "-d", json.dumps({"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 10}),
-                "-w", "\n%{http_code}",
-                f"https://127.0.0.1:{dual_port}/v1/chat/completions",
-            ])
-            assert r_llm1.returncode == 0
-            b1, c1 = r_llm1.stdout.decode().rsplit("\n", 1)
-            assert c1.strip() == "200" and "ok-h3" in b1, (c1, b1)
+            def probe_quota():
+                # 4. OpenAI MaaS JSON, SSE, allowed_models 403, and max_tpm 429 over HTTP/3
+                r_llm1 = run_curl([
+                    "--http3-only", "-X", "POST", "-H", "Content-Type: application/json",
+                    "-H", "X-Tenant-Id: t-h3",
+                    "-d", json.dumps({"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 10}),
+                    "-w", "\n%{http_code}",
+                    f"https://127.0.0.1:{dual_port}/v1/chat/completions",
+                ])
+                assert r_llm1.returncode == 0
+                b1, c1 = r_llm1.stdout.decode().rsplit("\n", 1)
+                assert c1.strip() == "200" and "ok-h3" in b1, (c1, b1)
 
-            r_sse = run_curl([
-                "--http3-only", "-X", "POST", "-H", "Content-Type: application/json",
-                "-H", "X-Tenant-Id: t-h3",
-                "-d", json.dumps({"model": "gpt-4o", "stream": True, "messages": [{"role": "user", "content": "stream"}], "max_tokens": 10}),
-                "-w", "\n%{http_code}",
-                f"https://127.0.0.1:{dual_port}/v1/chat/completions",
-            ])
-            assert r_sse.returncode == 0
-            bs, cs = r_sse.stdout.decode().rsplit("\n", 1)
-            assert cs.strip() == "200" and "http3" in bs and "[DONE]" in bs, (cs, bs)
+                r_sse = run_curl([
+                    "--http3-only", "-X", "POST", "-H", "Content-Type: application/json",
+                    "-H", "X-Tenant-Id: t-h3",
+                    "-d", json.dumps({"model": "gpt-4o", "stream": True, "messages": [{"role": "user", "content": "stream"}], "max_tokens": 10}),
+                    "-w", "\n%{http_code}",
+                    f"https://127.0.0.1:{dual_port}/v1/chat/completions",
+                ])
+                assert r_sse.returncode == 0
+                bs, cs = r_sse.stdout.decode().rsplit("\n", 1)
+                assert cs.strip() == "200" and "http3" in bs and "[DONE]" in bs, (cs, bs)
 
-            r_403 = run_curl([
-                "--http3-only", "-X", "POST", "-H", "Content-Type: application/json",
-                "-d", json.dumps({"model": "blocked-model", "messages": [{"role": "user", "content": "nope"}]}),
-                "-w", "\n%{http_code}",
-                f"https://127.0.0.1:{dual_port}/v1/chat/completions",
-            ])
-            assert r_403.returncode == 0 and r_403.stdout.decode().rsplit("\n", 1)[1].strip() == "403", r_403.stdout
+                r_403 = run_curl([
+                    "--http3-only", "-X", "POST", "-H", "Content-Type: application/json",
+                    "-d", json.dumps({"model": "blocked-model", "messages": [{"role": "user", "content": "nope"}]}),
+                    "-w", "\n%{http_code}",
+                    f"https://127.0.0.1:{dual_port}/v1/chat/completions",
+                ])
+                assert r_403.returncode == 0 and r_403.stdout.decode().rsplit("\n", 1)[1].strip() == "403", r_403.stdout
 
-            # Cumulative settled tokens = 50 + 40 = 90; another request reserving >= 20 tokens exceeds max_tpm=100 -> 429
-            r_429 = run_curl([
-                "--http3-only", "-X", "POST", "-H", "Content-Type: application/json",
-                "-H", "X-Tenant-Id: t-h3",
-                "-d", json.dumps({"model": "gpt-4o", "messages": [{"role": "user", "content": "over quota"}], "max_tokens": 30}),
-                "-w", "\n%{http_code}",
-                f"https://127.0.0.1:{dual_port}/v1/chat/completions",
-            ])
+                # Cumulative settled tokens = 50 + 40 = 90; another request reserving >= 20 tokens exceeds max_tpm=100 -> 429
+                r_429 = run_curl([
+                    "--http3-only", "-X", "POST", "-H", "Content-Type: application/json",
+                    "-H", "X-Tenant-Id: t-h3",
+                    "-d", json.dumps({"model": "gpt-4o", "messages": [{"role": "user", "content": "over quota"}], "max_tokens": 30}),
+                    "-w", "\n%{http_code}",
+                    f"https://127.0.0.1:{dual_port}/v1/chat/completions",
+                ])
+                return r_429
+
+            r_429 = in_one_minute(probe_quota)
             assert r_429.returncode == 0 and r_429.stdout.decode().rsplit("\n", 1)[1].strip() == "429", r_429.stdout
 
             # 5. SNI multi-cert over QUIC TLS 1.3
@@ -828,8 +849,8 @@ routers "llm" {{
             assert r_met.returncode == 0, f"/metrics failed: {r_met.stderr.decode()}"
             metrics = json.loads(r_met.stdout.decode())
             assert metrics["total_requests"] >= 14 and metrics["proxied_requests"] >= 12, metrics
-            r_prom = run_curl([f"http://127.0.0.1:{mgmt_port}/api/gateway/metrics/prometheus"])
-            assert r_prom.returncode == 0 and b"kfik_requests_total" in r_prom.stdout or b"gateway_requests_total" in r_prom.stdout or b"requests_total" in r_prom.stdout, r_prom.stdout[:200]
+            r_prom = run_curl(["-w", "\n%{http_code}", f"http://127.0.0.1:{mgmt_port}/api/gateway/metrics/prometheus"])
+            assert_prometheus_requests(r_prom, metrics["total_requests"])
 
             # 6c. Clean graceful SIGTERM with HTTP/3 GOAWAY
             proc.terminate()
@@ -849,6 +870,7 @@ routers "llm" {{
         sa_cfg = root / "standalone_h3.acl"
         sa_cfg.write_text(f'''
 mode {{ kind = "standalone" }}
+shutdown_timeout_secs {{ shutdown_timeout_secs = 2 }}
 entrypoints "h3only" {{
   address = "127.0.0.1:{standalone_port}"
   protocol = "http3"

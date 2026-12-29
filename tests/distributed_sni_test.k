@@ -112,7 +112,10 @@ fn test_tls_sni_parser_and_router() {
 }
 
 fn test_static_cache_lru_and_manifest_integrity() {
-    let dir = "/tmp/kgw_distsni_static";
+    var scratch: u8[>..] = [];
+    assert(os::create_temp_dir("kfik-test-", scratch));
+    defer assert(os::remove_dir_all(scratch));
+    let dir = str(scratch, "/kgw_distsni_static");
     let app_p = str(dir, "/app.js");
     let big_p = str(dir, "/big.bin");
     let man_p = str(dir, "/manifest.json");
@@ -346,7 +349,10 @@ fn node_api_roundtrip(
 }
 
 fn test_managed_services_crud_and_persistence() {
-    let state_p = "/tmp/kgw_distsni_msvc.json";
+    var scratch: u8[>..] = [];
+    assert(os::create_temp_dir("kfik-test-", scratch));
+    defer assert(os::remove_dir_all(scratch));
+    let state_p = str(scratch, "/kgw_distsni_msvc.json");
     let _ = delete_file(state_p);
 
     var base_acl: u8[>..] = [];

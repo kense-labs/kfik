@@ -11,6 +11,8 @@ import tempfile
 import threading
 import time
 
+from quota_window import in_one_minute
+
 
 def free_port():
     with socket.socket() as s:
@@ -115,7 +117,7 @@ routers "r_slow" {{
                 assert st == 200 and body == b"healthy-ok", (st, body)
 
             # 2. Fixed-window rate limiter: exactly 5 requests allowed, subsequent strictly 429
-            statuses = [http_get(gw_port, "/limited")[0] for _ in range(9)]
+            statuses = in_one_minute(lambda: [http_get(gw_port, "/limited")[0] for _ in range(9)])
             assert statuses[:5] == [200] * 5, f"expected first 5 allowed, got {statuses}"
             assert all(s == 429 for s in statuses[5:]), f"expected remaining 429, got {statuses}"
 
