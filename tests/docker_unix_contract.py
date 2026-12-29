@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Check label changes and rejected Docker polls using a local Engine API fixture."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import signal
 import socket
 from socketserver import UnixStreamServer
 import subprocess
@@ -56,9 +57,11 @@ def run(binary, temp, stack):
     stack.callback(worker.join)
     stack.callback(engine.shutdown)
     config = temp / "gateway.acl"
+    state = temp / "snapshot.json"
     config.write_text(f'''
 entrypoints "web" {{ address = "127.0.0.1:{web}" }}
 entrypoints "other" {{ address = "127.0.0.1:{other}" }}
+managed {{ state_file = "{state}" }}
 middlewares "strip" {{ kind = "strip_prefix" prefix = "/fixture" }}
 providers {{ docker {{ host = "{sock}" label_prefix = "test" poll_interval_secs = 1 }} }}
 ''')
@@ -82,8 +85,21 @@ providers {{ docker {{ host = "{sock}" label_prefix = "test" poll_interval_secs 
         wait_for(lambda: request(web, "/fixture/ping") == first and
                  request(other, "/fixture/ping") == second, f"expected {first}/{second}")
 
-    child = subprocess.Popen([binary, "--config", config], cwd=temp)
-    try:
+    @contextmanager
+    def gateway():
+        child = subprocess.Popen([binary, "--config", config], cwd=temp)
+        try:
+            yield child
+        finally:
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+                raise
+
+    with gateway():
         expect(404, 404)
         publish(listing())
         expect(204, 404)
@@ -100,15 +116,22 @@ providers {{ docker {{ host = "{sock}" label_prefix = "test" poll_interval_secs 
         expect(404, 204)
         publish(listing(enable="false"))
         expect(404, 404)
-    finally:
-        child.terminate()
-        try:
-            child.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait()
-            raise
-    print("PASS Docker Unix fixture, middleware, listener updates, invalid snapshots and withdrawal")
+        publish(listing())
+        expect(204, 404)
+
+    # Keep the durable route through a failed first poll and file reload.
+    # An empty successful poll must then withdraw it, even after restart.
+    engine.snapshot = 503, b"", Event()
+    with gateway() as child:
+        assert engine.snapshot[2].wait(5), "no Docker poll after restart"
+        expect(204, 404)
+        generation = json.loads(state.read_bytes())["generation"]
+        child.send_signal(signal.SIGHUP)
+        wait_for(lambda: json.loads(state.read_bytes())["generation"] > generation, "file reload")
+        expect(204, 404)
+        publish(b"[]")
+        expect(404, 404)
+    print("PASS Docker Unix fixture, middleware, listener updates, invalid snapshots, restart and withdrawal")
 
 
 if __name__ == "__main__":

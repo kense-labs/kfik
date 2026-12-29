@@ -4,6 +4,7 @@ import std;
 
 struct BackendRuntime {
     healthy: bool = true,
+    probe_failed: bool = false,
     active_conns: i64 = 0,
     total_requests: i64 = 0,
     consecutive_failures: i64 = 0,
@@ -34,7 +35,13 @@ fn balancer_sync_with_config(pool: BalancerPool&, cfg: GatewayConfig&) {
     pool.worker_dirty = false;
 }
 
+fn balancer_apply_probe(b: BackendRuntime&, failed: bool) {
+    b.probe_failed = failed;
+    b.healthy = !failed && b.ejected_until_us <= 0;
+}
+
 fn balancer_maybe_recover(b: BackendRuntime&, now_us: i64) -> bool {
+    if b.probe_failed { return false; }
     if b.healthy { return true; }
     if balancer_can_recover(false, b.ejected_until_us, now_us) {
         b.healthy = true;
@@ -46,6 +53,7 @@ fn balancer_maybe_recover(b: BackendRuntime&, now_us: i64) -> bool {
 }
 
 fn balancer_maybe_recover_lazy(b: BackendRuntime&, cached_now_us: i64&) -> bool {
+    if b.probe_failed { return false; }
     if b.healthy { return true; }
     if b.ejected_until_us <= 0 { return false; }
     if cached_now_us == 0 { cached_now_us = now_unix_us(); }
@@ -76,10 +84,27 @@ fn balancer_pick(pool: BalancerPool&, cfg: GatewayConfig&, svc_idx: i64, reserve
     if sk == 0 && svc.strategy.len > 0 {
         let strat = cfg_str(cfg, svc.strategy);
         if bytes_eq(strat, "weighted") { sk = 1; }
-        else if bytes_eq(strat, "least_conn") { sk = 2; }
+        else if bytes_eq(strat, "least_conn") || bytes_eq(strat, "least_connections") { sk = 2; }
+        else if bytes_eq(strat, "random") { sk = 3; }
     }
     var lazy_now_us: i64 = 0;
 
+    if sk == 3 {
+        var candidates: i64[..16] = [];
+        for i in n {
+            if balancer_maybe_recover_lazy(st.backends[i], lazy_now_us) { candidates.push(i); }
+        }
+        if candidates.len == 0 { return -1; }
+        var entropy: u8[>..] = [];
+        if !random_bytes(2, entropy) || entropy.len != 2 { return -1; }
+        let sample = (entropy[0] as i64) * 256 + entropy[1];
+        let picked = candidates[sample % candidates.len];
+        if reserve {
+            st.backends[picked].active_conns++;
+            st.backends[picked].total_requests++;
+        }
+        return picked;
+    }
     if sk == 2 {
         var best: i64 = -1;
         for i in n {
@@ -155,7 +180,7 @@ fn balancer_release_ex(
     if b.active_conns > 0 { b.active_conns--; }
     if success {
         b.consecutive_failures = 0;
-        b.healthy = true;
+        b.healthy = !b.probe_failed;
         b.ejected_until_us = 0;
     } else {
         b.consecutive_failures++;

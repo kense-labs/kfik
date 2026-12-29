@@ -453,7 +453,19 @@ fn test_buffered_final_data() {
     assert(!kgateway::h2_buffered_final_data(wire, 3));
 }
 
+// Our encoder sends non-static status values as literals with name index 8.
+fn has_413_status(encoded: const u8[:]) -> bool {
+    if encoded.len == 0 || encoded[0] != 0x08 { return false; }
+    var pos: i64 = 1;
+    var table = kgateway::HpackDynTable { .. };
+    var value: u8[>..] = [];
+    return kgateway::hpack_decode_str(table, encoded, pos, value) && kgateway::bytes_eq(value, "413");
+}
+
 fn main() {
+    assert(!has_413_status("\x8c")); // indexed 400
+    assert(!has_413_status("\x08\x03400"));
+    assert(has_413_status("\x08\x03413"));
     test_buffered_final_data();
     // 1. HPACK Integer Encode/Decode (prefix 4, 5, 6, 7)
     var int_enc: u8[>..] = [];
@@ -632,17 +644,23 @@ fn main() {
     assert(kgateway::h2_write_frame(ct, kgateway::H2_FRAME_DATA, kgateway::H2_FLAG_END_STREAM, 3, big80));
 
     var saw_413_hdr = false;
-    var saw_413_data = false;
+    var saw_413_end = false;
+    var error_payload: u8[>..] = [];
     for _ in 6 {
         if !kgateway::h2_read_next_frame(ct, c_rx, c_off, ft, ff, fs, fp) { break; }
         if ft == kgateway::H2_FRAME_WINDOW_UPDATE { continue; }
-        if ft == kgateway::H2_FRAME_HEADERS && fs == 3 { saw_413_hdr = true; }
+        if ft == kgateway::H2_FRAME_HEADERS && fs == 3 {
+            assert(!saw_413_hdr && (ff & kgateway::H2_FLAG_END_HEADERS) != 0);
+            assert(has_413_status(fp));
+            saw_413_hdr = true;
+        }
         if ft == kgateway::H2_FRAME_DATA && fs == 3 {
-            saw_413_data = kgateway::find_bytes(fp, "payload_too_large") >= 0;
-            if (ff & kgateway::H2_FLAG_END_STREAM) != 0 { break; }
+            assert(saw_413_hdr);
+            error_payload.append(fp);
+            if (ff & kgateway::H2_FLAG_END_STREAM) != 0 { saw_413_end = true; break; }
         }
     }
-    assert(saw_413_hdr && saw_413_data);
+    assert(saw_413_hdr && saw_413_end && kgateway::find_bytes(error_payload, "payload_too_large") >= 0);
 
     kgateway::h2_send_goaway(ct, 3, kgateway::H2_ERR_NO_ERROR);
     net::close(cfd);

@@ -682,6 +682,7 @@ struct H3BidiStream {
 struct H3Conn {
     id: u64 = 0,
     handle: u64 = 0,
+    peer_ip: u8[..46] = [],
     ctrl_out: u64 = 0,
     ctrl_tx: u8[..64] = [],
     ctrl_tx_off: i64 = 0,
@@ -1172,6 +1173,14 @@ fn h3_drive_bidi_stream(
         if entrypoint.len > 0 {
             req_scratch.ep_name = arena_push(req_scratch.buf, entrypoint);
         }
+        let peer .= ws.conns[ws.bidis[bi].conn_index];
+        if peer.peer_ip.len == 0 {
+            io_scratch.clear();
+            if quic_conn_peer_ip(peer.handle, io_scratch) && io_scratch.len <= 46 {
+                peer.peer_ip.append(io_scratch);
+            }
+        }
+        req_scratch.client_ip = arena_push(req_scratch.buf, peer.peer_ip);
         if ws.bidis[bi].req_body_len > 0 {
             let bslice = span_slice(ws.pool.items, Span { off: ws.bidis[bi].req_body.off, len: ws.bidis[bi].req_body_len });
             req_scratch.body = arena_push(req_scratch.buf, bslice);
@@ -1422,18 +1431,11 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
                 quic_conn_close(ch, H3_ERR_EXCESSIVE_LOAD);
                 continue;
             }
-            let ctrl = quic_conn_open_uni_stream(ch);
-            if ctrl == 0 {
-                quic_conn_close(ch, H3_ERR_INTERNAL_ERROR);
-                continue;
-            }
-            var nc = H3Conn { id: ws.next_conn_id, handle: ch, ctrl_out: ctrl, last_active_ms: now_ms, .. };
+            var nc = H3Conn { id: ws.next_conn_id, handle: ch, last_active_ms: now_ms, .. };
             ws.next_conn_id++;
             io_scratch.clear();
             h3_build_server_control_prelude(io_scratch);
             nc.ctrl_tx.append(io_scratch);
-            let w = quic_stream_write(nc.ctrl_out, nc.ctrl_tx);
-            if w > 0 { nc.ctrl_tx_off = w; }
             ws.conns.push(nc);
         }
 
@@ -1444,8 +1446,16 @@ thread_fn h3_proxy_worker(args: H3ProxyArgs) {
             var drop_conn = false;
             var drop_err: u64 = H3_ERR_NO_ERROR;
 
-            if quic_conn_tick(ws.conns[ci].handle) == 0 {
-                drop_conn = true;
+            // A listener can yield a connection before handshake completion.
+            // Delay the control stream until OpenSSL has applied peer limits.
+            let phase = quic_conn_tick(ws.conns[ci].handle);
+            if phase == 0 { drop_conn = true; }
+            if phase == 2 && ws.conns[ci].ctrl_out == 0 {
+                ws.conns[ci].ctrl_out = quic_conn_open_uni_stream(ws.conns[ci].handle);
+                if ws.conns[ci].ctrl_out == 0 {
+                    drop_conn = true;
+                    drop_err = H3_ERR_INTERNAL_ERROR;
+                }
             }
 
             if !drop_conn && ws.conns[ci].ctrl_out != 0 && ws.conns[ci].ctrl_tx_off < ws.conns[ci].ctrl_tx.len {

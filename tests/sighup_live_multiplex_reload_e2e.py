@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 
-from grpc_forwarding import PREFACE, recv_frame, send_frame
+from grpc_forwarding import PREFACE, read_exact, recv_frame, send_frame
 
 
 def free_port():
@@ -170,14 +170,17 @@ def main():
                 h1.sendall(b"GET " + path + b" HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n")
                 data = bytearray()
                 while b"\r\n\r\n" not in data:
-                    data.extend(h1.recv(4096))
+                    chunk = h1.recv(4096)
+                    if not chunk:
+                        raise EOFError("connection closed before complete HTTP headers")
+                    data.extend(chunk)
                 head, rest = bytes(data).split(b"\r\n\r\n", 1)
                 cl = 0
                 for ln in head.split(b"\r\n"):
                     if ln.lower().startswith(b"content-length:"):
                         cl = int(ln.split(b":", 1)[1].strip())
-                while len(rest) < cl:
-                    rest += h1.recv(4096)
+                if len(rest) < cl:
+                    rest += read_exact(h1, cl - len(rest))
                 return head.split(b"\r\n", 1)[0], rest[:cl]
 
             def do_h2(sid: int, path: bytes):
@@ -198,7 +201,7 @@ def main():
             assert b"200" in status and body == b"v1:/v1/before", (status, body)
             assert do_h2(1, b"/v1/h2-before") == b"v1:/v1/h2-before"
             tcp.sendall(b"tcp-before-reload")
-            assert tcp.recv(64) == b"tcp-before-reload"
+            assert read_exact(tcp, len(b"tcp-before-reload")) == b"tcp-before-reload"
 
             # Trigger SIGHUP reload adding /v2-reloaded
             cfg.write_text(make_acl(http_port, tcp_port, b1.server_port, b2.server_port, tcp_up, True))
@@ -220,7 +223,7 @@ def main():
             for i in range(10):
                 msg = f"tcp-after-reload-{i}".encode()
                 tcp.sendall(msg)
-                assert tcp.recv(64) == msg
+                assert read_exact(tcp, len(msg)) == msg
 
             h1.close()
             h2.close()

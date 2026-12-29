@@ -31,7 +31,6 @@ struct Http1RelayState {
     websocket: Http1WebSocket,
     duplex: EdgeDuplexRelay,
     tcp: EdgeTcpRelay,
-    backend_state: BackendRuntime,
     reused: bool = false,
     status: i32,
     active: bool = false,
@@ -133,7 +132,6 @@ fn http1_reset_relay(relay: Http1Relay&) {
     if s.websocket.active || s.websocket.upgraded { s.websocket = Http1WebSocket { .. }; }
     s.duplex = EdgeDuplexRelay { .. };
     if s.tcp.phase != 0 { s.tcp = EdgeTcpRelay { .. }; }
-    s.backend_state = BackendRuntime { .. };
     s.reused = false;
     s.status = 0;
     s.active = false;
@@ -436,9 +434,7 @@ fn http1_settle_relay(relay: Http1Relay&, client: Transport, complete: bool, cfg
             if distributed.active { result.usage_found } else { found },
             if distributed.active { result.prompt } else { prompt }, if distributed.active { result.completion } else { completion },
             if distributed.active { result.streamed && !complete } else { !complete }, inference.attempt_started);
-        var unused = 0;
-        let _ = inference_grant_budget(mw.rl_db, span_slice(bytes, inference.budget_key), inference.grant,
-            inference.reservation, actual, true, unused);
+        inference_settle(mw, span_slice(bytes, inference.budget_key), inference.grant, inference.reservation, actual);
         if inference.pool_key.len > 0 { inference_pool_release(mw, span_slice(bytes, inference.pool_key)); }
         return;
     }
@@ -460,7 +456,7 @@ fn http1_settle_relay(relay: Http1Relay&, client: Transport, complete: bool, cfg
         } else {
             let _ = openai_extract_usage_tokens(relay.tail, prompt, completion);
         }
-        settle_maas_tokens(mw, stats, span_slice(bytes, forwarding.tpm_key), forwarding.tpm_reserved, status, prompt, completion);
+        settle_maas_tokens(mw, stats, span_slice(bytes, forwarding.tpm_key), forwarding.tpm_reserved, status, prompt, completion, forwarding.tpm_at);
     }
     let service_name = if labels.captured { span_slice(bytes, labels.service) }
         else { cfg_str(cfg, cfg.services[forwarding.service].name) };

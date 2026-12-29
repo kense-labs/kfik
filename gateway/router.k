@@ -51,6 +51,11 @@ fn skip_rule_ws(s: const u8[:], pos: i64) -> i64 {
 }
 
 fn strip_port_from_host(host: const u8[:]) -> const u8[:] {
+    if starts_with(host, "[") {
+        let end = find_byte(host, ']');
+        if end > 0 && end + 1 < host.len && host[end + 1] == ':' { return host[..end + 1]; }
+        return host;
+    }
     let colon = find_byte(host, ':');
     if colon >= 0 { return host[..colon]; }
     return host;
@@ -528,7 +533,8 @@ fn compile_gateway_hot_tables_append(cfg: GatewayConfig&) {
         let strat = cfg_str(cfg, cfg.services[si].strategy);
         var sk: u8 = 0;
         if bytes_eq(strat, "weighted") { sk = 1; }
-        else if bytes_eq(strat, "least_conn") { sk = 2; }
+        else if bytes_eq(strat, "least_conn") || bytes_eq(strat, "least_connections") { sk = 2; }
+        else if bytes_eq(strat, "random") { sk = 3; }
         cfg.services[si].strategy_kind = sk;
         var all_plain = cfg.services[si].server_count > 0;
         var url_copy: u8[>..] = [];
@@ -542,9 +548,7 @@ fn compile_gateway_hot_tables_append(cfg: GatewayConfig&) {
             if use_tls || starts_with(url_copy, "https://") { all_plain = false; }
             auth_tmp.clear();
             if host.len > 0 && port > 0 {
-                auth_tmp.append(host);
-                auth_tmp.push(':');
-                format(auth_tmp, port);
+                append_upstream_authority(host, port, auth_tmp);
             }
             let host_sp = arena_push(cfg.buf, host);
             let bp_sp = arena_push(cfg.buf, base_path);

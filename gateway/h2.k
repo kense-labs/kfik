@@ -512,6 +512,7 @@ root struct H2Park {
     image: u8[>..] = [],
     wakeup: H2Wakeup = H2Wakeup { .. },
     active: bool = false,
+    waiting_input: bool = false,
     next_wake_ns: i64 = 0,
     close_only: bool = false,
     direct_count: i64 = 0,
@@ -710,6 +711,10 @@ fn h2_local_free_storage(pools: EdgeLocalH2Pools&, local: EdgeLocalH2&) {
         free_slice(pools.relays, pools.relays.items[local.relays.off..local.relays.off + local.relays.len]);
         local.relays = Span { .. };
     }
+    h2_local_free_origin_storage(pools, local);
+}
+
+fn h2_local_free_origin_storage(pools: EdgeLocalH2Pools&, local: EdgeLocalH2&) {
     h2_pool_free_u8(pools.bytes, local.dg.rx);
     h2_pool_free_u8(pools.bytes, local.dg.tx);
     h2_pool_free_u8(pools.bytes, local.dg.hblock_acc);
@@ -882,6 +887,7 @@ fn h2_local_save(conn: H2Connection&, dg: H2DirectGrpc&, settings_pending: bool,
     park.image.clear();
     park.wakeup = conn.wakeup;
     park.active = active;
+    park.waiting_input = active && conn.relay_count == 0 && conn.admission_count == 0;
     park.next_wake_ns = if active || has_dg { h2_relay_next_wake(conn, dg) } else { 0 };
     park.direct_count = 0;
     if dg.dial.worker > 0 && dg.dial.wakeup.reader > 0 && h2_direct_fd_can_register(park.direct_count, 16) {
@@ -1086,6 +1092,7 @@ fn h2_save_session(conn: H2Connection&, settings_pending: bool, cfg: GatewayConf
     park.image.append(to_bytes(snapshot));
     park.wakeup = conn.wakeup;
     park.active = active;
+    park.waiting_input = active && conn.relay_count == 0 && conn.admission_count == 0;
     park.next_wake_ns = if active { h2_relay_next_wake(conn) } else { 0 };
     park.direct_count = 0;
     if active {
@@ -2057,7 +2064,7 @@ fn h2_send_response_fc(t: Transport, conn: H2Connection&, resp: HttpMessage&, ex
     deadline: i64 = 0,
 ) -> bool {
     var hblock: u8[>..] = [];
-    let body = msg_str(resp, resp.body);
+    let body = if is_head || resp.status_code == 304 || resp.status_code == 204 { "" } else { msg_str(resp, resp.body) };
     hpack_encode_response(resp, extra_hdrs, hblock, !is_head && resp.status_code != 204 && resp.status_code != 304,
         if is_head || resp.status_code == 304 { resp.content_length } else { -1 });
     if !h2_has_output_relay(t) && body.len > 0 && hblock.len <= 16777215 && body.len <= 16777215 &&
@@ -2397,7 +2404,6 @@ fn h2_serve_with_scratch(
             for slot in conn.state.slots.len {
                 let pending = conn.state.slots[slot]; // bce:elide
                 if !pending.active { continue; }
-                if conn.relay_count == 0 && !conn.drain_notified { can_park = false; }
                 if pending.headers_done && (pending.end_stream || !pending.wait_for_body) {
                     ready = slot;
                     break;

@@ -8,6 +8,8 @@ import channel;
 const HTTP_BUFFERED_BODY_LIMIT: i64 = 64 * 1024 * 1024;
 
 struct Transport {
+    management_reply: bool = false,
+    head_response: bool = false,
     net_fd: i64 = -1,
     tls_ssl: u64 = 0,
     stop_on_signal: bool = false,
@@ -1057,14 +1059,15 @@ fn http_read_response_and_maybe_stream_ex(
         idle_ms: timeouts.idle_ms,
         idle_ns: min(timeouts.total_deadline_ns, timeout_deadline_ns(clock_ns(), timeouts.idle_ms)),
     };
+    let limit = if body_limit < 0 { HTTP_BUFFERED_BODY_LIMIT } else { min(body_limit, HTTP_BUFFERED_BODY_LIMIT) };
     if resp.is_chunked {
         var body_buf: u8[>..] = [];
         var consumed: i64 = 0;
-        let rc = read_chunked_body(upstream, raw, body_off, body_buf, body_limit, body_deadline, consumed);
+        let rc = read_chunked_body(upstream, raw, body_off, body_buf, limit, body_deadline, consumed);
         if rc != 1 { return if rc == -4 { -4 } else { -1 }, false; }
         resp.body = arena_push(resp.buf, body_buf);
     } else if resp.content_length >= 0 {
-        if body_limit >= 0 && resp.content_length > body_limit { return -1, false; }
+        if resp.content_length > limit { return -1, false; }
         while raw.len - body_off < resp.content_length {
             let n = response_body_read(upstream, raw, 8192, body_deadline);
             if n <= 0 { return if n == -4 { -4 } else { -1 }, false; }
@@ -1075,14 +1078,12 @@ fn http_read_response_and_maybe_stream_ex(
         }
     } else {
         loop {
-            if body_limit >= 0 && raw.len - body_off > body_limit { return -1, false; }
+            if raw.len - body_off > limit { return -1, false; }
             let n = response_body_read(upstream, raw, 8192, body_deadline);
             if n == 0 { break; }
             if n < 0 {
-                if body_deadline.total_ns <= 0 && !upstream.stop_on_signal { break; }
                 return if n == -4 { -4 } else { -1 }, false;
             }
-            if raw.len > 64 * 1024 * 1024 { break; }
         }
         if raw.len > body_off {
             resp.body = arena_push(resp.buf, raw[body_off..]);
@@ -1120,14 +1121,17 @@ fn http_send_response(
     out.append(http_status_reason(status));
     out.append("\r\nContent-Type: ");
     out.append(content_type);
-    out.append("\r\nContent-Length: ");
-    format(out, body.len);
+    if status != 204 && status != 304 {
+        out.append("\r\nContent-Length: ");
+        format(out, body.len);
+    }
     out.append("\r\nConnection: ");
     out.append(if keep_alive { "keep-alive" } else { "close" });
     out.append("\r\n");
     out.append(extra_headers);
     out.append("\r\n");
-    out.append(body);
+    if !t.head_response && status != 204 && status != 304 { out.append(body); }
+    if t.management_reply { return qput(ManagementReply { client: t, wire: copy(out), .. }); }
     return transport_write_all(t, out);
 }
 
@@ -1137,11 +1141,11 @@ fn http_send_json(t: Transport, status: i32, body: const u8[:], keep_alive: bool
 
 fn http_write_raw_response(t: Transport, resp: HttpMessage&, extra_hdrs: const u8[:], keep_alive: bool) -> bool {
     var out: u8[>..] = [];
-    format_http_response(resp, extra_hdrs, keep_alive, out);
+    format_http_response(resp, extra_hdrs, keep_alive, out, t.head_response);
     return transport_write_all(t, out);
 }
 
-fn format_http_response(resp: HttpMessage&, extra_hdrs: const u8[:], keep_alive: bool, out: u8[>..]&) {
+fn format_http_response(resp: HttpMessage&, extra_hdrs: const u8[:], keep_alive: bool, out: u8[>..]&, head: bool = false) {
     out.append("HTTP/1.1 ");
     format(out, resp.status_code);
     out.push(' ');
@@ -1149,15 +1153,18 @@ fn format_http_response(resp: HttpMessage&, extra_hdrs: const u8[:], keep_alive:
     out.append(if reason.len > 0 { reason } else { http_status_reason(resp.status_code) });
     out.append("\r\n");
     let body = msg_str(resp, resp.body);
+    let metadata_only = head || resp.status_code == 304;
+    let length = if metadata_only { resp.content_length } else { body.len };
     var saw_cl = false;
     var saw_conn = false;
     for i in resp.h_names.len {
         let kn = msg_str(resp, resp.h_names[i]);
         if ascii_eq_ignore_case(kn, "Transfer-Encoding") { continue; }
         if ascii_eq_ignore_case(kn, "Content-Length") {
+            if saw_cl || length < 0 || resp.status_code == 204 { continue; }
             saw_cl = true;
             out.append("Content-Length: ");
-            format(out, body.len);
+            format(out, length);
             out.append("\r\n");
             continue;
         }
@@ -1179,9 +1186,9 @@ fn format_http_response(resp: HttpMessage&, extra_hdrs: const u8[:], keep_alive:
         out.append(msg_str(resp, resp.h_vals[i]));
         out.append("\r\n");
     }
-    if !saw_cl && resp.status_code != 101 && resp.status_code != 204 && resp.status_code != 304 {
+    if !saw_cl && resp.status_code != 101 && resp.status_code != 204 && length >= 0 {
         out.append("Content-Length: ");
-        format(out, body.len);
+        format(out, length);
         out.append("\r\n");
     }
     if !saw_conn && resp.status_code != 101 {
@@ -1193,7 +1200,7 @@ fn format_http_response(resp: HttpMessage&, extra_hdrs: const u8[:], keep_alive:
         out.append(extra_hdrs);
     }
     out.append("\r\n");
-    out.append(body);
+    if !metadata_only && resp.status_code != 204 { out.append(body); }
 }
 
 fn http_websocket_relay(client: Transport, upstream: Transport) {
@@ -1246,10 +1253,7 @@ fn http_client_request_bytes(method: const u8[:], host: const u8[:], port: i32, 
     req.push(' ');
     req.append(if path.len > 0 { path } else { "/" });
     req.append(" HTTP/1.1\r\nHost: ");
-    if find_byte(host, ':') >= 0 { req.push('['); req.append(host); req.push(']'); }
-    else { req.append(host); }
-    req.push(':');
-    format(req, port);
+    append_upstream_authority(host, port, req);
     req.append("\r\nConnection: close\r\n");
     if body.len > 0 {
         req.append("Content-Length: ");

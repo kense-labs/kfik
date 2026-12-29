@@ -140,6 +140,21 @@ fn discard_prepared_listeners(prepared: PreparedGatewayListener[>..]&) {
     prepared.clear();
 }
 
+// Until the item is published to prepared, it owns its TLS context.
+fn stage_listener_quic(item: PreparedGatewayListener&, qctx: u64) -> bool {
+    if item.listener.http3_enabled && qctx == 0 {
+        if item.new_tls {
+            tls_ctx_free(item.listener.tls);
+            item.listener.tls = 0;
+            item.new_tls = false;
+        }
+        return false;
+    }
+    item.listener.quic_ctx = qctx;
+    item.new_quic = qctx != 0;
+    return true;
+}
+
 fn stage_gateway_listeners(
     live: GatewayListeners&,
     cfg: GatewayConfig&,
@@ -203,21 +218,15 @@ fn stage_gateway_listeners(
         } else {
             item.listener.tls = 0;
         }
-        if http3_enabled {
-            if !quic_supported() {
-                err.append(str("HTTP/3 QUIC requires OpenSSL 3.5+ for entrypoint ", name));
-                return false;
-            }
-            let qctx = if use_acme_cert { build_entrypoint_quic_ctx(cfg, ep, initial_cert) }
+        var qctx: u64 = 0;
+        if http3_enabled && quic_supported() {
+            qctx = if use_acme_cert { build_entrypoint_quic_ctx(cfg, ep, initial_cert) }
                 else { build_entrypoint_quic_ctx(cfg, ep) };
-            if qctx == 0 {
-                err.append(str("failed configuring HTTP/3 QUIC TLS for entrypoint ", name));
-                return false;
-            }
-            item.listener.quic_ctx = qctx;
-            item.new_quic = true;
-        } else {
-            item.listener.quic_ctx = 0;
+        }
+        if !stage_listener_quic(item, qctx) {
+            if !quic_supported() { err.append(str("HTTP/3 QUIC requires OpenSSL 3.5+ for entrypoint ", name)); }
+            else { err.append(str("failed configuring HTTP/3 QUIC TLS for entrypoint ", name)); }
+            return false;
         }
         prepared.push(copy(item));
     }
@@ -367,6 +376,11 @@ fn commit_gateway_listeners(
         for item in prepared {
             if item.listener.id == old.id {
                 if old.tls == item.listener.tls { old.tls = 0; }
+                if old.quic_ctx != 0 && item.new_quic && old.quic_ctx != item.listener.quic_ctx {
+                    // Every worker retains a reference to the original parent.
+                    quic_ctx_replace(old.quic_ctx, item.listener.quic_ctx);
+                    item.listener.quic_ctx = old.quic_ctx;
+                }
                 if old.quic_ctx == item.listener.quic_ctx { old.quic_ctx = 0; }
                 old.fd = 0;
                 old.h3_worker_count = 0;
@@ -414,22 +428,36 @@ fn install_acme_certificate(
     live: GatewayListeners&,
 ) -> bool {
     var replacement: u64[>..] = [];
+    var quic: u64[>..] = [];
     defer {
+        for ctx in quic { if ctx != 0 { tls_ctx_free(ctx); } }
         for ctx in replacement { if ctx != 0 { tls_ctx_free(ctx); } }
     }
     let now = now_unix_us() / 1000000;
     if cert.expires_at <= now || acme_certificate_expiry(cert.cert, cert.key, plan.domains) <= now { return false; }
     for listener, i in live.listeners {
         replacement.push(0);
+        quic.push(0);
         if listener.is_udp || listener.is_tcp { continue; }
         let idx = find_entrypoint_index(cfg, listener.name);
         if idx >= 0 && cfg.entrypoints[idx].acme {
-            replacement[i] = build_entrypoint_tls_ctx(cfg, cfg.entrypoints[idx], false, cert);
-            if replacement[i] == 0 { return false; }
+            if !listener.is_http3 {
+                replacement[i] = build_entrypoint_tls_ctx(cfg, cfg.entrypoints[idx], false, cert);
+                if replacement[i] == 0 { return false; }
+            }
+            if listener.http3_enabled {
+                if listener.quic_ctx == 0 { return false; }
+                quic[i] = build_entrypoint_quic_ctx(cfg, cfg.entrypoints[idx], cert);
+                if quic[i] == 0 { return false; }
+            }
         }
     }
     if save && !acme_save_certificate_set(plan, cert) { return false; }
     for listener, i in live.listeners {
+        if quic[i] != 0 {
+            quic_ctx_replace(listener.quic_ctx, quic[i]);
+            quic[i] = 0;
+        }
         if replacement[i] != 0 {
             tls_ctx_free(listener.tls);
             listener.tls = replacement[i];

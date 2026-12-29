@@ -197,7 +197,9 @@ fn h2_poll_scale_probe(conn: H2Connection&, index: i64, cfg: GatewayConfig&, bal
 
 fn h2_release_wait_slot(state: H2ConnState&, cfg: GatewayConfig&, mw: MiddlewareState&, admission: H2Admission) {
     let forwarding = admission.forwarding;
-    if forwarding.phase == EDGE_WAIT_SCALING {
+    if forwarding.phase == EDGE_WAIT_SERVICE && !forwarding.concurrency_acquired {
+        service_wait_leave(mw, cfg_str(cfg, cfg.services[forwarding.service].name));
+    } else if forwarding.phase == EDGE_WAIT_SCALING {
         var key: u8[>..] = [];
         scale_buffer_key(cfg, forwarding.target, key);
         concurrency_release(mw, key, now_unix_us());
@@ -289,6 +291,12 @@ fn h2_resume_admission(t: Transport, conn: H2Connection&, index: i64, cfg: Gatew
     return h2_complete_dispatch(t, conn, req, resp, headers, streamed);
 }
 
+// A late wakeup may observe a free worker after the wait has expired.
+fn h2_admission_capacity(conn: H2Connection&, now: i64, deadline: i64) -> bool, bool {
+    let expired = now >= deadline;
+    return expired, !expired && h2_relay_has_capacity(conn);
+}
+
 fn h2_admission_poll(t: Transport, conn: H2Connection&, cfg: GatewayConfig&, balancer: BalancerPool&,
     mw: MiddlewareState&, spool: UsageSpool&, stats: GatewayRuntimeStats&, pool: UpstreamPool&,
 ) -> bool {
@@ -303,8 +311,7 @@ fn h2_admission_poll(t: Transport, conn: H2Connection&, cfg: GatewayConfig&, bal
         let admission .= stream.admission;
         let forwarding .= admission.forwarding;
         let now = clock_ns();
-        let expired = now >= admission.deadline;
-        let capacity = h2_relay_has_capacity(conn);
+        let expired, capacity = h2_admission_capacity(conn, now, admission.deadline);
         if !expired && !capacity { continue; }
         if phase == EDGE_WAIT_SCALING {
             let ready = capacity && h2_poll_scale_probe(conn, i, cfg, balancer, mw, pool, now);
@@ -317,7 +324,7 @@ fn h2_admission_poll(t: Transport, conn: H2Connection&, cfg: GatewayConfig&, bal
             if phase == EDGE_WAIT_SERVICE {
                 let service = cfg.services[forwarding.service];
                 forwarding.concurrency_acquired = capacity && concurrency_try_acquire(mw, cfg_str(cfg, service.name),
-                    service.container_concurrency, now_unix_us());
+                    service_concurrency_capacity(mw, cfg, service), now_unix_us(), true, admission.deadline);
                 if !forwarding.concurrency_acquired && !expired { continue; }
             } else if phase == EDGE_WAIT_MANAGED_INFERENCE {
                 let key = span_slice(conn.state.request_bytes.items, admission.affinity);

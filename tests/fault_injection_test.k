@@ -85,12 +85,25 @@ fn test_edge_middleware_and_stale_revocation_faults() {
     let _ = kgateway::execute_edge_request(dummy_client, true, req, cfg, bal, mw_state, pa, spool, stats, resp, eh);
     assert(resp.status_code == 401);
 
-    // 429 Rate Limit (rpm = 1): 1st call reaches dead upstream -> 502, 2nd call hits rate limit -> 429
-    make_req("GET", "/rl", "localhost", "", "", req);
-    let _ = kgateway::execute_edge_request(dummy_client, true, req, cfg, bal, mw_state, pa, spool, stats, resp, eh);
-    assert(resp.status_code == 502);
-    let _ = kgateway::execute_edge_request(dummy_client, true, req, cfg, bal, mw_state, pa, spool, stats, resp, eh);
-    assert(resp.status_code == 429);
+    // A real clock boundary invalidates the pair. Retry with a new counter
+    // and backend state, so the first failed dial is independent too.
+    var checked = false;
+    for _ in 3 {
+        var limits = kgateway::MiddlewareState { .. };
+        var pool = kgateway::BalancerPool { .. };
+        kgateway::balancer_sync_with_config(pool, cfg);
+        let minute = kgateway::now_unix_us() / 60000000;
+        make_req("GET", "/rl", "localhost", "", "", req);
+        let _ = kgateway::execute_edge_request(dummy_client, true, req, cfg, pool, limits, pa, spool, stats, resp, eh);
+        assert(resp.status_code == 502);
+        make_req("GET", "/rl", "localhost", "", "", req);
+        let _ = kgateway::execute_edge_request(dummy_client, true, req, cfg, pool, limits, pa, spool, stats, resp, eh);
+        if kgateway::now_unix_us() / 60000000 != minute { continue; }
+        assert(resp.status_code == 429);
+        checked = true;
+        break;
+    }
+    assert(checked);
 
     // Stale revocation snapshot fail-closed -> 503
     assert(kgateway::admission_add_key(pa, "k-stale", "sec-stale", "t1", "p1", "prod", "o1", "data", "*"));
@@ -163,7 +176,10 @@ fn cleanup_fault_files(dir: const u8[:]) {
 }
 
 fn test_audit_and_recovery_tamper_detection() {
-    let dir = "/tmp/kgw_fault_test";
+    var scratch: u8[>..] = [];
+    assert(os::create_temp_dir("kfik-test-", scratch));
+    defer assert(os::remove_dir_all(scratch));
+    let dir = str(scratch, "/kgw_fault_test");
     cleanup_fault_files(dir);
     let _ = make_dir(dir);
 
@@ -241,15 +257,20 @@ thread_fn retry_mock_upstream(args: RetryMockArgs) {
 }
 
 fn test_shared_sqlite_budgets_ratelimit_usage_and_retry() {
-    let dir = "/tmp/kgw_fault_shared";
-    let rt_db = "/tmp/kgw_fault_shared/runtime.sqlite";
+    var scratch: u8[>..] = [];
+    assert(os::create_temp_dir("kfik-test-", scratch));
+    defer assert(os::remove_dir_all(scratch));
+    let dir = str(scratch, "/kgw_fault_shared");
+    let rt_db = str(scratch, "/kgw_fault_shared/runtime.sqlite");
     let _ = make_dir(dir);
     let _ = delete_file(rt_db);
-    let _ = delete_file("/tmp/kgw_fault_shared/runtime.sqlite-wal");
-    let _ = delete_file("/tmp/kgw_fault_shared/runtime.sqlite-shm");
-    let _ = delete_file("/tmp/kgw_fault_shared/usage.jsonl");
-    let _ = delete_file("/tmp/kgw_fault_shared/usage.offset");
-    let _ = delete_file("/tmp/kgw_fault_shared/usage.lock");
+    let _ = delete_file(str(scratch, "/kgw_fault_shared/runtime.sqlite-wal"));
+    let _ = delete_file(str(scratch, "/kgw_fault_shared/runtime.sqlite-shm"));
+    let _ = delete_file(str(scratch, "/kgw_fault_shared/usage.jsonl"));
+    let _ = delete_file(str(scratch, "/kgw_fault_shared/usage.offset"));
+    let _ = delete_file(str(scratch, "/kgw_fault_shared/usage.lock"));
+    let _ = delete_file(str(scratch, "/kgw_fault_shared/usage.send.lock"));
+    let _ = delete_file(str(scratch, "/kgw_fault_shared/usage.pending"));
 
     // 1. Cross-worker SQLite 3-tier budgets (2 independent PlatformAdmission instances)
     var pa1 = kgateway::PlatformAdmission { .. };
@@ -278,6 +299,7 @@ fn test_shared_sqlite_budgets_ratelimit_usage_and_retry() {
     assert(kgateway::rate_limit_allow(ms1, "client-shared", 2, now_us));
     assert(kgateway::rate_limit_allow(ms2, "client-shared", 2, now_us));
     assert(!kgateway::rate_limit_allow(ms1, "client-shared", 2, now_us));
+    assert(kgateway::rate_limit_allow(ms1, "client-shared", 2, now_us + 60000000));
     kgateway::middleware_close_rl_db(ms1);
     kgateway::middleware_close_rl_db(ms2);
 
@@ -294,12 +316,59 @@ fn test_shared_sqlite_budgets_ratelimit_usage_and_retry() {
     }
     var dummy_lines: i64 = 0;
     var dummy_bytes: i64 = 0;
-    assert(kgateway::usage_spool_flush_batch(sp2, "", "", "", dummy_lines, dummy_bytes));
-    assert(dummy_lines == 200 && dummy_bytes > 65536);
+    assert(!kgateway::usage_spool_flush_batch(sp2, "", "", "", dummy_lines, dummy_bytes));
+    assert(dummy_lines == 0 && dummy_bytes == 0);
+    var to_ack: u8[>..] = [];
+    assert(kgateway::usage_spool_read_pending(sp2, to_ack) == 200 && to_ack.len > 65536);
+    assert(kgateway::usage_spool_mark_flushed(sp2, to_ack.len));
+    print("PASS missing collector preserves all rows, explicit acknowledgement compacts them");
     var pend_after: u8[>..] = [];
     assert(kgateway::usage_spool_read_pending(sp1, pend_after) == 0);
     var compacted: u8[>..] = [];
     assert(read_file(sp1.spool_file, compacted) && compacted.len == 0);
+
+    // A large backlog must be split on complete line boundaries. A retry
+    // keeps the original marker even when there are more records to send.
+    var backlog: u8[>..] = [];
+    for _ in 100 { backlog.append(to_ack); }
+    assert(backlog.len > 8 * 1024 * 1024 && write_file(sp1.spool_file, backlog));
+    var part: u8[>..] = [];
+    var batch: u8[>..] = [];
+    let records = kgateway::usage_spool_prepare(sp1, batch, part);
+    assert(records > 0 && records < 20000 && part.len <= 8 * 1024 * 1024 && part[part.len - 1] == '\n');
+    var retry: u8[>..] = [];
+    var same: u8[>..] = [];
+    assert(kgateway::usage_spool_prepare(sp2, same, retry) == records);
+    assert(kgateway::bytes_eq(batch, same) && kgateway::bytes_eq(part, retry));
+    assert(kgateway::usage_spool_mark_flushed(sp2, part.len));
+    var tail: u8[>..] = [];
+    var next: u8[>..] = [];
+    assert(kgateway::usage_spool_prepare(sp1, next, tail) == 20000 - records);
+    assert(!kgateway::bytes_eq(batch, next) && kgateway::bytes_eq(tail, backlog[part.len..]));
+    assert(kgateway::usage_spool_mark_flushed(sp1, tail.len));
+    assert(kgateway::usage_spool_read_pending(sp2, pend_after) == 0 && sp2.flushed_offset == 0);
+    print("PASS backlog split at a line boundary, stable batch retry and exact suffix delivery");
+
+    // The spool path fits NAME_MAX but the temporary suffix for an atomic
+    // replacement cannot fit. The offset file remains writable throughout.
+    sp2.spool_file.clear();
+    sp2.spool_file.append(dir);
+    sp2.spool_file.push('/');
+    for _ in 245 { sp2.spool_file.push('x'); }
+    assert(write_file(sp2.spool_file, to_ack));
+    assert(!kgateway::usage_spool_mark_flushed(sp2, to_ack.len));
+    var unchanged: u8[>..] = [];
+    assert(read_file(sp2.spool_file, unchanged) && kgateway::bytes_eq(unchanged, to_ack));
+    var remaining: u8[>..] = [];
+    assert(kgateway::usage_spool_read_pending(sp2, remaining) == 0);
+    assert(kgateway::usage_spool_record(sp2, "t1", "p1", "prod", "new", "urn:m", 16, 200));
+    assert(kgateway::usage_spool_read_pending(sp2, remaining) == 1 && remaining.len < 65536);
+    assert(delete_file(sp2.spool_file));
+    sp2.spool_file.clear();
+    sp2.spool_file.append(dir);
+    assert(!kgateway::usage_spool_record(sp2, "t1", "p1", "prod", "bad", "urn:m", 16, 200));
+    assert(sp2.recorded_count == 1);
+    print("PASS failed spool replacement retains cursor, next append visible, failed writes excluded from count");
 
     // 4. Immediate upstream failover retry on dead backend 0 -> live backend 1
     let lfd = net::listen_tcp("127.0.0.1", 0);
@@ -331,11 +400,13 @@ fn test_shared_sqlite_budgets_ratelimit_usage_and_retry() {
     let _ = thread_wait(rtid);
     net::close(lfd);
     let _ = delete_file(rt_db);
-    let _ = delete_file("/tmp/kgw_fault_shared/runtime.sqlite-wal");
-    let _ = delete_file("/tmp/kgw_fault_shared/runtime.sqlite-shm");
-    let _ = delete_file("/tmp/kgw_fault_shared/usage.jsonl");
-    let _ = delete_file("/tmp/kgw_fault_shared/usage.offset");
-    let _ = delete_file("/tmp/kgw_fault_shared/usage.lock");
+    let _ = delete_file(str(scratch, "/kgw_fault_shared/runtime.sqlite-wal"));
+    let _ = delete_file(str(scratch, "/kgw_fault_shared/runtime.sqlite-shm"));
+    let _ = delete_file(str(scratch, "/kgw_fault_shared/usage.jsonl"));
+    let _ = delete_file(str(scratch, "/kgw_fault_shared/usage.offset"));
+    let _ = delete_file(str(scratch, "/kgw_fault_shared/usage.lock"));
+    let _ = delete_file(str(scratch, "/kgw_fault_shared/usage.send.lock"));
+    let _ = delete_file(str(scratch, "/kgw_fault_shared/usage.pending"));
 }
 
 fn main() {

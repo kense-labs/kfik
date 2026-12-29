@@ -260,8 +260,18 @@ fn test_box_scale_helpers_and_persistence() {
     assert(kgateway::bytes_eq(qrev, "rev-1"));
     assert(kgateway::bytes_eq(qop, op1));
 
+    for tick in 1000 {
+        assert(kgateway::scale_obs_upsert(ms_mem, "box-svc", 1, 1, "rev-2", "", 12346 + tick));
+    }
+    assert(ms_mem.scale_obs_buf.len == op1.len + 5);
+    assert(kgateway::scale_obs_query(ms_mem, "box-svc", qr, qrr, qrev, qop, qts));
+    assert(kgateway::bytes_eq(qop, op1) && kgateway::bytes_eq(qrev, "rev-2"));
+
     // SQLite observation upsert & scaling JSON
-    let db_path = "/tmp/kgw_providers_test.sqlite";
+    var scratch: u8[>..] = [];
+    assert(os::create_temp_dir("kfik-test-", scratch));
+    defer assert(os::remove_dir_all(scratch));
+    let db_path = str(scratch, "/kgw_providers_test.sqlite");
     let _ = delete_file(db_path);
     var ms_db = kgateway::MiddlewareState { .. };
     assert(kgateway::middleware_open_rl_db(ms_db, db_path));
@@ -276,6 +286,7 @@ fn test_box_scale_helpers_and_persistence() {
     assert(dr == 1 && drr == 1 && dts == 99999);
     assert(kgateway::bytes_eq(dop, op1));
 
+    assert(kgateway::scale_obs_upsert(ms_db, "box-svc", 1, 1, "rev-2", "", 100000));
     var sjson: u8[>..] = [];
     kgateway::format_scaling_status_json(rw_cfg, ms_db, 100000, sjson);
     assert(kgateway::find_bytes(sjson, "\"executor\":\"box\"") >= 0);
@@ -286,7 +297,192 @@ fn test_box_scale_helpers_and_persistence() {
     let _ = delete_file(db_path);
 }
 
+fn accepted(text: const u8[:]) -> bool {
+    var cfg = kgateway::GatewayConfig { .. }; var err: u8[>..] = [];
+    return kgateway::parse_and_validate_gateway_config(text, cfg, err);
+}
+
+fn test_overlay_and_capacity() {
+    let overlay_acl = "services \"dynamic\" { load_balancer { servers = [\"http://app:80\"] } }";
+    let docker = str("\n", kgateway::docker_begin_mark(), "\n", overlay_acl, "\n", kgateway::docker_end_mark());
+    let disc = str("\n", kgateway::disc_begin_mark(), "\n", overlay_acl, "\n", kgateway::disc_end_mark());
+    assert(accepted(str("{\"providers\":{\"docker\":{}}}", docker)));
+    assert(accepted(str("{\"providers\":{\"discovery\":{}}}", disc)));
+    assert(accepted(str("{\"providers\":{\"kubernetes\":{}}}", disc)));
+    assert(!accepted(str("{}", disc)));
+    assert(!accepted(str("{\"providers\":{\"discovery\":{}}}", docker)));
+    var restored = kgateway::GatewayConfig { .. };
+    var error: u8[>..] = []; var found: u8[>..] = []; var containers: u8[>..] = [];
+    let snapshot = str("{\"providers\":{\"discovery\":{},\"docker\":{}}}", disc, "\n",
+        kgateway::docker_begin_mark(), "\nservices \"other\" { load_balancer { servers = [\"http://other:80\"] } }\n",
+        kgateway::docker_end_mark());
+    assert(kgateway::parse_and_validate_gateway_config(snapshot, restored, error));
+    kgateway::providers_restore_blocks(restored, snapshot, found, containers);
+    assert(kgateway::bytes_eq(found, str(overlay_acl, "\n")));
+    assert(kgateway::find_bytes(containers, "http://other:80") >= 0);
+    kgateway::providers_restore_blocks(restored, "{}", found, containers);
+    assert(found.len == 0 && containers.len == 0);
+    var acl: u8[>..] = []; var js: u8[>..] = [];
+    for i in 17 {
+        if i > 0 { acl.push(','); js.push(','); }
+        acl.append("{ url = \"http://app:80\" }");
+        js.append("{\"url\":\"http://app:80\"}");
+        if i >= 15 {
+            assert(accepted(str("services \"svc\" { load_balancer { servers = [", acl, "] } }")) == (i == 15));
+            assert(accepted(str("{\"services\":{\"svc\":{\"servers\":[", js, "]}}}")) == (i == 15));
+        }
+    }
+    assert(!accepted("service \"a\" { load_balancer { servers = [{}, {url = \"http://a:80\"}] } }"));
+    assert(!accepted("{\"services\":{\"a\":{\"servers\":[{},{\"url\":\"http://a:80\"}]}}}"));
+    var names: u8[>..] = []; var revisions: u8[>..] = []; var json_revs: u8[>..] = [];
+    for i in 17 {
+        if i > 0 { names.push(','); }
+        names.append("\"model-"); format(names, i); names.push('"');
+        if i >= 15 {
+            assert(accepted(str("service \"a\" { allowed_models = [", names, "] load_balancer { servers = [\"http://a:80\"] } }")) == (i == 15));
+            assert(accepted(str("{\"services\":{\"a\":{\"allowed_models\":[", names, "],\"servers\":[{\"url\":\"http://a:80\"}]}}}")) == (i == 15));
+        }
+        if i < 9 {
+            if i > 0 { json_revs.push(','); }
+            revisions.append("{ name = \"r"); format(revisions, i); revisions.append("\" service = \"a\" traffic_percent = 1 }");
+            json_revs.append("{\"name\":\"r"); format(json_revs, i); json_revs.append("\",\"service\":\"a\",\"traffic_percent\":1}");
+            if i >= 7 {
+                assert(accepted(str("service \"a\" { load_balancer { servers = [\"http://a:80\"] } } service \"b\" { revisions = [", revisions, "] }")) == (i == 7));
+                assert(accepted(str("{\"services\":{\"a\":{\"servers\":[{\"url\":\"http://a:80\"}]},\"b\":{\"revisions\":[", json_revs, "]}}}")) == (i == 7));
+            }
+        }
+    }
+    var external: u8[>..] = [];
+    for i in 17 {
+        external.append("service \"svc-"); format(external, i);
+        if i % 2 == 0 {
+            external.append("\" { load_balancer { servers = [\"http://a:80\"] } scaling { min_replicas = 1 max_replicas = 2 executor = \"box\" executor_endpoint = \"http://127.0.0.1:18099\" } }\n");
+        } else {
+            external.append("\" { load_balancer { servers = [\"http://a:80\"] } scaling { container_concurrency = 2 executor = \"k8s\" } }\n");
+        }
+        if i >= 15 { assert(accepted(external) == (i == 15)); }
+    }
+}
+
+fn test_managed_commit() {
+    var store = kgateway::ManagedServiceStore { .. }; var staged = kgateway::ManagedServiceStore { .. };
+    var cfg = kgateway::GatewayConfig { .. }; var snap = kgateway::ManagedSnapshotStore { .. };
+    var err: u8[>..] = []; var replayed = false;
+    snap.state_file.append("/dev/null/not-a-file");
+    kgateway::managed_services_copy(store, staged);
+    assert(kgateway::managed_services_upsert(staged, "abc", "/a", "http://app:80", false, replayed, err));
+    assert(!kgateway::managed_services_publish(store, staged, snap, cfg, err));
+    assert(store.items.len == 0 && snap.generation == 0);
+    snap.state_file.clear(); err.clear();
+    kgateway::managed_services_copy(store, staged);
+    assert(kgateway::managed_services_upsert(staged, "abc", "/a", "http://app:80", false, replayed, err));
+    assert(!replayed && kgateway::managed_services_publish(store, staged, snap, cfg, err));
+    assert(store.items.len == 1 && snap.generation == 1);
+    kgateway::managed_services_copy(store, staged);
+    assert(kgateway::managed_services_delete(staged, "abc"));
+    staged.state_file.append("/dev/null/not-a-file");
+    assert(!kgateway::managed_services_publish(store, staged, snap, cfg, err));
+    assert(store.items[0].active && snap.generation == 1);
+
+    var scratch: u8[>..] = [];
+    assert(os::create_temp_dir("kfik-test-", scratch));
+    defer assert(os::remove_dir_all(scratch));
+    let state_path = str(scratch, "/bindings.json");
+    store.state_file.append(state_path);
+    // Simulate interruption just before the snapshot rename for a deletion.
+    kgateway::managed_services_copy(store, staged);
+    assert(kgateway::managed_services_delete(staged, "abc"));
+    var previous: u8[>..] = [];
+    kgateway::managed_services_list_json(store, previous);
+    assert(kgateway::managed_services_save(staged, 2, previous));
+    var recovered = kgateway::ManagedServiceStore { .. };
+    assert(kgateway::managed_services_init(recovered, state_path, 1));
+    assert(recovered.items.len == 1 && recovered.items[0].active);
+    assert(kgateway::managed_services_init(recovered, state_path, 2));
+    assert(recovered.items.len == 1);
+    // The same disk image belongs to the new revision once the CAS commits.
+    assert(kgateway::managed_services_save(staged, 2, previous));
+    assert(kgateway::managed_services_init(recovered, state_path, 2));
+    assert(recovered.items.len == 0);
+}
+
+fn test_route_and_scaler_limits() {
+    var cfg = kgateway::GatewayConfig { .. };
+    var err: u8[>..] = [];
+    let routes = "services \"pool\" { # { ignored\n load_balancer { strategy = \"random\" servers = [\"http://a:80\", // } ] \"\n \"http://b:80\"] } }\nrouters \"r\" { service = \"pool\" rule = \"Host(`a.test`) || (!(Host(`excluded.test`) || Host(`ignore.test`)) && !!Host(`b.test`))\" }";
+    assert(kgateway::parse_and_validate_gateway_config(routes, cfg, err));
+    assert(cfg.services[0].strategy_kind == 3);
+    var domains: u8[>..] = [];
+    assert(kgateway::acme_domains_from_routes(cfg, domains));
+    assert(kgateway::bytes_eq(domains, "a.test\nb.test\n"));
+    var pool = kgateway::BalancerPool { .. };
+    kgateway::balancer_sync_with_config(pool, cfg);
+    pool.services[0].backends[0].healthy = false;
+    assert(kgateway::balancer_pick(pool, cfg, 0) == 1);
+    var list: u8[>..] = [];
+    var eps: u8[>..] = [];
+    for i in 16 {
+        eps.append("entrypoints \"e"); format(eps, i); eps.append("\" { address = \"127.0.0.1:"); format(eps, 21000 + i); eps.append("\" }\n");
+        if i > 0 { list.append(", "); }
+        list.append("\"e"); format(list, i); list.push('"');
+        if i >= 7 {
+            assert(accepted(str(eps, routes, "\nrouters \"bound\" { rule = \"Path(`/test`)\" service = \"pool\" entrypoints = [", list, "] }")));
+        }
+    }
+    var checks: u8[>..] = [];
+    var checks_json: u8[>..] = [];
+    for i in 65 {
+        if i > 0 { checks_json.push(','); }
+        checks_json.append("\"s"); format(checks_json, i);
+        checks_json.append("\":{\"load_balancer\":{\"servers\":[{\"url\":\"http://app:80\"}],\"health_path\":\"/ready\"}}");
+        if i >= 63 { assert(accepted(str("{\"services\":{", checks_json, "}}")) == (i == 63)); }
+        checks.append("services \"s"); format(checks, i);
+        checks.append("\" { load_balancer { health_path = \"/ready\" servers = [\"http://app:80\"] } }\n");
+        if i >= 63 { assert(accepted(checks) == (i == 63)); }
+    }
+    var reply = kgateway::HttpMessage { .. };
+    reply.status_code = 200;
+    reply.body = kgateway::arena_push(reply.buf, "{\"apiVersion\":\"autoscaling/v1\",\"kind\":\"Scale\",\"metadata\":{\"resourceVersion\":\"23\"},\"spec\":{\"replicas\":3},\"status\":{\"replicas\":1}}");
+    var observed = kgateway::BoxReplicaState { .. };
+    assert(kgateway::kube_scale_response(reply, observed));
+    assert(observed.replicas == 3 && observed.ready_replicas == -1);
+    reply.body = kgateway::arena_push(reply.buf, "{\"apiVersion\":\"autoscaling/v1\",\"kind\":\"Scale\",\"metadata\":{\"resourceVersion\":\"24\"},\"spec\":{\"replicas\":0},\"status\":{\"replicas\":2,\"readyReplicas\":1}}");
+    assert(kgateway::kube_scale_response(reply, observed));
+    assert(observed.replicas == 0 && observed.ready_replicas == 1);
+    assert(kgateway::box_set_backends(cfg, pool, 0, "http://first:80"));
+    let initial = cfg.buf.len;
+    var labels: u8[>..] = [];
+    var spans: kgateway::Span[16] = [kgateway::Span { .. }; 16];
+    for i in 1000 {
+        var url: u8[>..] = []; url.append("http://server"); format(url, i); url.append(":80");
+        assert(kgateway::box_set_backends(cfg, pool, 0, url));
+        assert(kgateway::bytes_eq(kgateway::cfg_str(cfg, cfg.services[0].servers[0].url), url));
+        kgateway::scale_replace_text(labels, spans, i % 16, url);
+    }
+    assert(cfg.buf.len == initial && labels.len <= 16 * 32);
+}
+
+fn test_json_and_pressure() {
+    assert(kgateway::cache_pressure_bp(0, 0) == 0);
+    assert(kgateway::cache_pressure_bp(9007199254740991, 9007199254740991) == 10000);
+    assert(kgateway::cache_pressure_bp(9007199254740990, 9007199254740991) == 9999);
+    assert(kgateway::cache_pressure_bp(1, 3) == 3333);
+    var body: u8[>..] = [];
+    body.append("{\"mo\\u0064el\":\"abc\",\"str\\u0065am\":true,\"prompt_cache_k\\u0065y\":\"cache\",\"padding\":\"");
+    body.append("\"}");
+    for size in [65536, 65537] {
+        body.resize(size, ' ');
+        var op: u8[>..] = []; var model: u8[>..] = []; var cache: u8[>..] = []; var err: u8[>..] = []; var stream = false;
+        assert(kgateway::openai_inspect_request_ex("POST", "/v1/chat/completions", body, op, model, stream, cache, err) == 200);
+        assert(stream && kgateway::bytes_eq(model, "abc") && kgateway::bytes_eq(cache, "cache"));
+    }
+}
+
 fn main() {
+    test_route_and_scaler_limits();
+    test_json_and_pressure();
+    test_overlay_and_capacity();
+    test_managed_commit();
     test_providers_config_and_validation();
     test_file_provider_merge_and_markers();
     test_discovery_metadata_and_render();

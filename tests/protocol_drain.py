@@ -145,8 +145,12 @@ def _udp_delayed_reply(binary, delay, expect_reply):
             started = stop(proc, web)
             client.sendto(b"late", (HOST, port))
             _assert_udp_client_datagram_not_forwarded(origin)
-            time.sleep(delay)
+            time.sleep(max(0, started + delay - time.monotonic()))
+            actual = time.monotonic() - started
+            if expect_reply and actual >= 1:
+                raise TimeoutError(f"test missed UDP drain window: {actual:.3f}s")
             origin.sendto(b"reply", addr)
+            print(f"UDP drain target={delay:.3f}s actual={actual:.3f}s")
             if expect_reply:
                 assert client.recvfrom(128) == (b"reply", (HOST, port))
             else:

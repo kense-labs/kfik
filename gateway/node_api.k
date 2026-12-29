@@ -202,10 +202,11 @@ fn format_prometheus_metrics_ex(
         let sname = cfg_str(cfg, svc.name);
         var inflight: i64 = 0;
         var last_us: i64 = 0;
-        concurrency_snapshot(ms, sname, inflight, last_us);
+        var queued: i64 = 0;
+        let _ = service_load_snapshot(ms, sname, inflight, queued, last_us);
         let pol = service_scaling_policy(svc);
         let cur_rep = max(svc.min_replicas, min(1, svc.server_count));
-        let dec = autoscaler_compute_desired(pol, inflight, 0, cur_rep, last_us, 0, now_us);
+        let dec = autoscaler_compute_desired(pol, inflight, queued, cur_rep, last_us, 0, now_us);
         out.append("kgateway_service_desired_replicas{service=");
         write_prometheus_label(out, sname);
         out.append("} ");
@@ -309,6 +310,25 @@ fn node_api_error(t: Transport, status: i32, reason: const u8[:], keep_alive: bo
     write_json_string(body, reason);
     body.push('}');
     return http_send_json(t, status, body, keep_alive);
+}
+
+fn node_api_flush_usage(t: Transport, spool: UsageSpool&, ep: const u8[:], tok: const u8[:],
+    ca: const u8[:], keep_alive: bool, cancel: u64,
+) -> bool {
+    var lines: i64 = 0;
+    var fbytes: i64 = 0;
+    if !usage_spool_flush_batch(spool, ep, tok, ca, lines, fbytes, cancel) {
+        return http_send_json(t, 503,
+            "{\"flushed_records\":0,\"flushed_bytes\":0,\"retryable\":true,\"error\":\"usage_flush_failed\"}",
+            keep_alive);
+    }
+    var out: u8[>..] = [];
+    out.append("{\"flushed_records\":");
+    format(out, lines);
+    out.append(",\"flushed_bytes\":");
+    format(out, fbytes);
+    out.push('}');
+    return http_send_json(t, 200, out, keep_alive);
 }
 
 fn handle_node_api_request_full(
@@ -557,16 +577,16 @@ fn handle_node_api_request_full(
             let tenv = cfg_str(cfg, cfg.cloud_ingest_token_env);
             if tenv.len > 0 { let _ = env(tenv, tok); }
         }
-        var lines: i64 = 0;
-        var fbytes: i64 = 0;
-        let _ = usage_spool_flush_batch(spool, ep, tok, cfg_str(cfg, cfg.cloud_ingest_ca_file), lines, fbytes);
-        var out: u8[>..] = [];
-        out.append("{\"flushed_records\":");
-        format(out, lines);
-        out.append(",\"flushed_bytes\":");
-        format(out, fbytes);
-        out.push('}');
-        return http_send_json(t, 200, out, req.keep_alive);
+        let ca = cfg_str(cfg, cfg.cloud_ingest_ca_file);
+        if t.management_reply {
+            var url: u8[>..] = [];
+            var cert: u8[>..] = [];
+            url.append(ep);
+            cert.append(ca);
+            return qput(ManagementReply { client: t, flush: true, dir: copy(spool.dir_path),
+                endpoint: copy(url), token: copy(tok), ca: copy(cert), .. });
+        }
+        return node_api_flush_usage(t, spool, ep, tok, ca, req.keep_alive, 0);
     }
 
     if bytes_eq(rel_path, "/services") || bytes_eq(rel_path, "/v1/services") {
@@ -608,7 +628,9 @@ fn handle_node_api_request_full(
             }
             var replayed = false;
             var uerr: u8[>..] = [];
-            if !managed_services_upsert_canary(mstore, id_cp, pp_cp, up_cp, cup_cp, cw_val, strip_p, replayed, uerr) {
+            var staged = ManagedServiceStore { .. };
+            managed_services_copy(mstore, staged);
+            if !managed_services_upsert_canary(staged, id_cp, pp_cp, up_cp, cup_cp, cw_val, strip_p, replayed, uerr) {
                 var err_body: u8[>..] = [];
                 err_body.append("{\"error\":{\"code\":\"invalid_managed_service\",\"message\":");
                 write_json_string(err_body, uerr);
@@ -616,10 +638,8 @@ fn handle_node_api_request_full(
                 return http_send_json(t, 422, err_body, req.keep_alive);
             }
             if !replayed {
-                var merged_acl: u8[>..] = [];
-                managed_services_render_acl(mstore, snap.acl_text, merged_acl);
                 var serr: u8[>..] = [];
-                if !snapshot_apply_cas(snap, cfg, -1, merged_acl, serr) {
+                if !managed_services_publish(mstore, staged, snap, cfg, serr) {
                     var err_body: u8[>..] = [];
                     err_body.append("{\"error\":{\"code\":\"invalid_snapshot\",\"message\":");
                     write_json_string(err_body, serr);
@@ -627,7 +647,6 @@ fn handle_node_api_request_full(
                     return http_send_json(t, 422, err_body, req.keep_alive);
                 }
                 balancer_sync_with_config(balancer, cfg);
-                let _ = managed_services_save(mstore);
             }
             var out: u8[>..] = [];
             out.append("{\"ok\":true,\"replayed\":");
@@ -651,13 +670,13 @@ fn handle_node_api_request_full(
     };
     if svc_del_prefix.len > 0 && bytes_eq(method, "DELETE") {
         let del_id = rel_path[svc_del_prefix.len..];
-        if del_id.len == 0 || !managed_services_delete(mstore, del_id) {
+        var staged = ManagedServiceStore { .. };
+        managed_services_copy(mstore, staged);
+        if del_id.len == 0 || !managed_services_delete(staged, del_id) {
             return http_send_json(t, 404, "{\"error\":{\"code\":\"not_found\",\"message\":\"managed service binding not found\"}}", req.keep_alive);
         }
-        var merged_acl: u8[>..] = [];
-        managed_services_render_acl(mstore, snap.acl_text, merged_acl);
         var serr: u8[>..] = [];
-        if !snapshot_apply_cas(snap, cfg, -1, merged_acl, serr) {
+        if !managed_services_publish(mstore, staged, snap, cfg, serr) {
             var err_body: u8[>..] = [];
             err_body.append("{\"error\":{\"code\":\"invalid_snapshot\",\"message\":");
             write_json_string(err_body, serr);
@@ -665,7 +684,6 @@ fn handle_node_api_request_full(
             return http_send_json(t, 422, err_body, req.keep_alive);
         }
         balancer_sync_with_config(balancer, cfg);
-        let _ = managed_services_save(mstore);
         var out: u8[>..] = [];
         out.append("{\"ok\":true,\"deleted\":true,\"id\":");
         write_json_string(out, del_id);
@@ -700,14 +718,16 @@ fn handle_node_api_request_full(
                 return http_send_json(t, 400, "{\"error\":{\"code\":\"invalid_json\",\"message\":\"malformed revision weights payload\"}}", req.keep_alive);
             }
             let rarr = json::member(root, "revisions");
-            if !rarr {
+            if !rarr || !platform_array(rarr) || !rarr.first {
                 return http_send_json(t, 422, "{\"error\":{\"code\":\"invalid_revisions\",\"message\":\"missing revisions array\"}}", req.keep_alive);
             }
             var rc_n = rarr.first;
-            while rc_n && rev_cnt < 8 {
+            while rc_n {
                 let rn, rnok = json::as_string(json::member(rc_n, "name"));
                 let rp, rpok = json::as_i64(json::member(rc_n, "traffic_percent"));
-                if rnok && rpok && rn.len > 0 {
+                if !rnok || !rpok || rn.len == 0 || rev_cnt >= 8 {
+                    return http_send_json(t, 422, "{\"error\":{\"code\":\"invalid_revisions\",\"message\":\"invalid or excessive revision entries\"}}", req.keep_alive);
+                } else {
                     rev_names[rev_cnt] = arena_push(rev_buf, rn);
                     rev_pcts[rev_cnt] = rp;
                     rev_cnt++;

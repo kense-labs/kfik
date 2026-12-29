@@ -124,6 +124,7 @@ struct H2RequestAccounting {
     extra_headers: Span,
     tpm_key: Span,
     tpm_reserved: i64 = 0,
+    tpm_at: i64 = 0,
     inference_pool_service: i64 = -1,
     managed_inference: ManagedInferenceRelayAccounting,
     platform: PlatformRelayAccounting,
@@ -915,9 +916,9 @@ fn h2_grpc_backend_current(cfg: GatewayConfig&, balancer: BalancerPool&, stream:
         balancer.services[service].backends[stream.backend].generation == stream.backend_generation;
 }
 
-fn h2_grpc_fail_backend(balancer: BalancerPool&, service: i64, backend: i64) {
-    balancer_release(balancer, service, backend, false);
-    balancer.services[service].backends[backend].healthy = false;
+fn h2_grpc_fail_backend(cfg: GatewayConfig&, balancer: BalancerPool&, service: i64, backend: i64) {
+    balancer_release_ex(balancer, service, backend, false, cfg.services[service].passive_eject_ms, now_unix_us());
+    forward_eject_failed_backend(cfg, balancer, service, backend);
 }
 
 fn h2_free_grpc_request(state: H2ConnState&, req: H2GrpcRequest&) {
@@ -937,7 +938,7 @@ fn h2_continue_grpc_connect(idle: channel::Channel<H2HttpWorkerSlot>, state: H2C
         if backend < 0 { break; }
         let use_tls, host, port, base_path = parse_url_parts(cfg_str(cfg, cfg.services[service].servers[backend].url));
         if port <= 0 || host.len == 0 {
-            h2_grpc_fail_backend(balancer, service, backend);
+            h2_grpc_fail_backend(cfg, balancer, service, backend);
             continue;
         }
         if h2_open_grpc_attempt(idle, state, stream, h2_upstream_dial(cfg, service, use_tls, host, port), base_path) {
@@ -964,12 +965,9 @@ fn h2_open_grpc_attempt(idle: channel::Channel<H2HttpWorkerSlot>, state: H2ConnS
     }
     let bytes = state.request_bytes.items;
     var authority: u8[>..] = [];
-    authority.append(dial.host);
-    authority.push(':');
-    format(authority, dial.port);
+    append_upstream_authority(dial.host, dial.port, authority);
     var target: u8[>..] = [];
-    if base_path.len > 1 && !ends_with(base_path, "/") { target.append(base_path); }
-    target.append(span_slice(bytes, plan.target));
+    append_upstream_target(base_path, span_slice(bytes, plan.target), target);
     var request_head: u8[>..] = [];
     grpc_append_request_pseudo(span_slice(bytes, plan.method), target, authority, dial.use_tls, request_head);
     request_head.append(span_slice(bytes, plan.headers));
@@ -1187,11 +1185,19 @@ fn h2_direct_grpc_close(state: H2ConnState&, dg: H2DirectGrpc&) {
     h2_direct_grpc_fail_all(state, dg, 502, HTTP_EXCHANGE_READ);
 }
 
+fn h2_direct_grpc_return_credit(dg: H2DirectGrpc&) {
+    // GOAWAY still permits flow control for accepted streams.
+    if h2_window_update_should_send(dg.recv_consumed, 16384, dg.goaway_received && dg.active_count == 0) {
+        h2_direct_grpc_append_wu(dg.tx, 0, dg.recv_consumed);
+        dg.recv_consumed = 0;
+    }
+}
+
 fn h2_direct_grpc_flush_streams(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&) -> bool {
-    if dg.fd <= 0 || dg.goaway_received { return true; }
+    if dg.fd <= 0 { return true; }
     for i in dg.streams.len {
         let s: H2DirectGrpcStream& = dg.streams[i];
-        if !s.active || s.done { continue; }
+        if !s.active { continue; }
         let ridx = h2_find_relay_stream(conn, s.client_sid);
         if ridx >= 0 {
             let rs: H2RelayStream& = conn.relay_streams[ridx];
@@ -1209,6 +1215,7 @@ fn h2_direct_grpc_flush_streams(t: Transport, conn: H2Connection&, dg: H2DirectG
                 }
             }
         }
+        if s.done || (dg.goaway_received && (!s.headers_sent || s.origin_sid > dg.goaway_last_stream)) { continue; }
         if !s.headers_sent {
             if dg.next_stream_id >= 1000000000 { continue; }
             s.origin_sid = dg.next_stream_id;
@@ -1286,10 +1293,7 @@ fn h2_direct_grpc_flush_streams(t: Transport, conn: H2Connection&, dg: H2DirectG
             }
         }
     }
-    if dg.recv_consumed >= 16384 && !dg.goaway_received {
-        h2_direct_grpc_append_wu(dg.tx, 0, dg.recv_consumed);
-        dg.recv_consumed = 0;
-    }
+    h2_direct_grpc_return_credit(dg);
     return true;
 }
 
@@ -1356,17 +1360,14 @@ fn h2_direct_grpc_start_one(conn: H2Connection&, dg: H2DirectGrpc&, stream: H2Re
 
     let bytes = conn.state.request_bytes.items;
     dg.scratch_target.clear();
-    if base_path.len > 1 && !ends_with(base_path, "/") { dg.scratch_target.append(base_path); }
-    dg.scratch_target.append(span_slice(bytes, plan.target));
+    append_upstream_target(base_path, span_slice(bytes, plan.target), dg.scratch_target);
     let srv_cfg = cfg.services[svc_idx].servers[backend];
     dg.scratch_req_hblock.clear();
     if srv_cfg.parsed_ok && srv_cfg.authority.len > 0 {
         grpc_append_request_pseudo(span_slice(bytes, plan.method), dg.scratch_target, cfg_str(cfg, srv_cfg.authority), false, dg.scratch_req_hblock);
     } else {
         dg.scratch_authority.clear();
-        dg.scratch_authority.append(host);
-        dg.scratch_authority.push(':');
-        format(dg.scratch_authority, port);
+        append_upstream_authority(host, port, dg.scratch_authority);
         grpc_append_request_pseudo(span_slice(bytes, plan.method), dg.scratch_target, dg.scratch_authority, false, dg.scratch_req_hblock);
     }
     dg.scratch_req_hblock.append(span_slice(bytes, plan.headers));
@@ -1654,7 +1655,7 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
                               ((payload[p + 4] as i64) << 8) | payload[p + 5];
                     if key == 3 {
                         saw_max_streams = true;
-                        dg.peer_max_concurrent_streams = h2_peer_max_streams_clamped(min(val, 2147483647), 64);
+                        dg.peer_max_concurrent_streams = if val == 0 { 0 } else { h2_peer_max_streams_clamped(min(val, 2147483647), 64) };
                     } else if key == 4 {
                         if val > H2_MAX_WINDOW_SIZE { proto_err = true; break; }
                         let delta = val - dg.peer_init_stream_window;
@@ -1668,8 +1669,10 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
                     }
                     p += 6;
                 }
-                if !saw_max_streams && flen >= 12 { dg.peer_max_concurrent_streams = 64; }
-                if flen == 0 { dg.no_reuse = true; }
+                if !dg.received_settings {
+                    if !saw_max_streams && flen >= 12 { dg.peer_max_concurrent_streams = 64; }
+                    if flen == 0 { dg.no_reuse = true; }
+                }
                 if proto_err { break; }
                 dg.received_settings = true;
                 h2_append_wire_frame(dg.tx, H2_FRAME_SETTINGS, H2_FLAG_ACK, 0, "");
@@ -1836,10 +1839,7 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
                 } else {
                     dg.recv_consumed += flen;
                 }
-                if h2_window_update_should_send(dg.recv_consumed, 16384, dg.goaway_received) {
-                    h2_direct_grpc_append_wu(dg.tx, 0, dg.recv_consumed);
-                    dg.recv_consumed = 0;
-                }
+                h2_direct_grpc_return_credit(dg);
                 continue;
             }
         }
@@ -1848,10 +1848,7 @@ fn h2_direct_grpc_drive(t: Transport, conn: H2Connection&, dg: H2DirectGrpc&, wi
             h2_direct_grpc_close(conn.state, dg);
             return true;
         }
-        if any_ended && h2_window_update_should_send(dg.recv_consumed, 16384, dg.goaway_received) {
-            h2_direct_grpc_append_wu(dg.tx, 0, dg.recv_consumed);
-            dg.recv_consumed = 0;
-        }
+        if any_ended { h2_direct_grpc_return_credit(dg); }
         if !h2_direct_grpc_flush_streams(t, conn, dg) { return false; }
         if !h2_direct_grpc_flush_tx(dg) {
             h2_direct_grpc_close(conn.state, dg);
@@ -1898,6 +1895,15 @@ fn h2_direct_grpc_take_result(conn: H2Connection&, dg: H2DirectGrpc&, stream: H2
     stream.direct_grpc_slot = -1;
     if dslot < 0 || dslot >= dg.streams.len || !dg.streams[dslot].active {
         return H2RelayResult { status: 502, .. };
+    }
+    // The last buffered bytes can drain after the origin has sent trailers.
+    // On cancellation any discarded bytes also free connection window.
+    if dg.fd > 0 {
+        dg.recv_consumed += stream.response_connection_credit + (stream.response.end - stream.response.start);
+        stream.response_connection_credit = 0;
+        stream.response_stream_credit = 0;
+        h2_direct_grpc_return_credit(dg);
+        if dg.tx_off < dg.tx.len && !h2_direct_grpc_flush_tx(dg) { h2_direct_grpc_close(conn.state, dg); }
     }
     let ds = dg.streams[dslot];
     if stream.cancelled && !ds.done && ds.headers_sent && dg.fd > 0 {
@@ -2776,9 +2782,11 @@ fn h2_retry_http_exchange(t: Transport, state: H2ConnState&, stream: H2RelayStre
     let upstream = stream.http_upstream;
     let plan: H2HttpRequest& = stream.http_request;
     let current = http_upstream_backend_current(cfg, balancer, upstream);
-    let can_retry = !plan.options.managed_inference && (!plan.managed_platform_request ||
-        (!stream.http_reused && result.failed_phase == UPSTREAM_EXCHANGE_CONNECT));
-    let same_backend = current && stream.http_reused && result.status != 504 && !plan.managed_platform_request && !plan.options.managed_inference;
+    let before_write = result.failed_phase == UPSTREAM_EXCHANGE_CONNECT;
+    let replay_safe = before_write || is_idempotent_http_method(span_slice(state.request_bytes.items, plan.method));
+    let can_retry = replay_safe && !plan.options.managed_inference &&
+        (!plan.managed_platform_request || (!stream.http_reused && before_write));
+    let same_backend = current && can_retry && stream.http_reused && result.status != 504;
     if same_backend {
         // A stale idle socket does not release or penalize the backend lease.
         upstream_close_raw(upstream.transport, upstream.tls_ctx);
@@ -2804,7 +2812,7 @@ fn h2_retry_grpc_connect(idle: channel::Channel<H2HttpWorkerSlot>, t: Transport,
 ) -> bool {
     let service = stream.account.service;
     if h2_grpc_backend_current(cfg, balancer, stream) {
-        h2_grpc_fail_backend(balancer, service, stream.backend);
+        h2_grpc_fail_backend(cfg, balancer, service, stream.backend);
     }
     stream.backend = -1;
     var response = HttpMessage { .. };
@@ -2826,12 +2834,13 @@ fn h2_queue_exchange_error(t: Transport, state: H2ConnState&, stream: H2RelayStr
     extra_headers.append(span_slice(state.request_bytes.items, stream.account.extra_headers));
     extra_headers.append(additions);
     var headers: u8[>..] = [];
-    hpack_encode_response(response, extra_headers, headers, true);
-    let body = msg_str(response, response.body);
-    if !h2_relay_buffer_append(state, stream.response, body) { return false; }
+    let head = bytes_eq(span_slice(state.request_bytes.items, stream.account.method), "HEAD");
+    hpack_encode_response(response, extra_headers, headers, !head);
+    if !head && !h2_relay_buffer_append(state, stream.response, msg_str(response, response.body)) { return false; }
     stream.deadline = timeout_deadline_ns(clock_ns(), timeout_ms);
-    if !h2_write_header_block(t, stream.id, state.peer_max_frame_size, headers, false, stream.deadline) { return false; }
+    if !h2_write_header_block(t, stream.id, state.peer_max_frame_size, headers, head, stream.deadline) { return false; }
     stream.response_headers_sent = true;
+    stream.response_end_sent = head;
     stream.response_ending = true;
     return true;
 }
@@ -2844,18 +2853,20 @@ fn h2_relay_finish(conn: H2Connection&, slot: i64, cfg: GatewayConfig&,
     let account: const H2RequestAccounting& = stream.account;
     let bytes = conn.state.request_bytes.items;
     let ok = result.ok && !stream.cancelled;
-    let cancelled_dial = stream.cancelled && result.failed_phase == UPSTREAM_EXCHANGE_CONNECT;
+    // Downstream cancellation frees a lease. Treat only an origin reset as
+    // an upstream failure, even when a client cancels after receiving headers.
+    let abandoned = stream.cancelled && !stream.upstream_reset;
     let is_http = stream.http_request.service >= 0;
     if is_http {
         if stream.http_upstream.service >= 0 {
             if stream.http_reused && (result.ok || stream.response_headers_sent) { stats.upstream_pool_hits += 1; }
-            finish_http_upstream(cfg, balancer, pool, stream.http_upstream, ok, result.keep_alive, cancelled_dial);
+            finish_http_upstream(cfg, balancer, pool, stream.http_upstream, ok, result.keep_alive, abandoned);
         }
     } else if h2_grpc_backend_current(cfg, balancer, stream) {
-        if cancelled_dial { h2_abandon_backend_lease(balancer, account.service, stream.backend); }
+        if abandoned { h2_abandon_backend_lease(balancer, account.service, stream.backend); }
         else { balancer_release(balancer, account.service, stream.backend, ok); }
     }
-    if account.circuit_breaker >= 0 {
+    if !abandoned && account.circuit_breaker >= 0 {
         let name = cfg_str(cfg, cfg.middlewares[account.circuit_breaker].name);
         cb_record_outcome(mw_state, name, result.status < 500, account.circuit_threshold,
             account.circuit_recovery_ms, now_unix_us());
@@ -2880,15 +2891,13 @@ fn h2_relay_finish(conn: H2Connection&, slot: i64, cfg: GatewayConfig&,
             span_slice(bytes, inference.target_id), span_slice(bytes, inference.attempt_id),
             account.start_us, result.status, result.status, managed_disconnected,
             result.usage_found, result.prompt_tokens, result.completion_tokens, result.failed_power_stream, inference.attempt_started);
-        var unused = 0;
-        let _ = inference_grant_budget(mw_state.rl_db, span_slice(bytes, inference.budget_key), inference.grant,
-            inference.reservation, actual, true, unused);
+        inference_settle(mw_state, span_slice(bytes, inference.budget_key), inference.grant, inference.reservation, actual);
         if inference.pool_key.len > 0 { inference_pool_release(mw_state, span_slice(bytes, inference.pool_key)); }
         if inference.prefill >= 0 { h2_abandon_backend_lease(balancer, account.service, inference.prefill); }
         if inference.decode >= 0 { h2_abandon_backend_lease(balancer, account.service, inference.decode); }
     } else {
         settle_maas_tokens(mw_state, stats, span_slice(bytes, account.tpm_key), account.tpm_reserved, result.status,
-            result.prompt_tokens, result.completion_tokens);
+            result.prompt_tokens, result.completion_tokens, account.tpm_at);
         record_relay_outcome(cfg, mw_state, spool, stats, cfg_str(cfg, cfg.services[account.service].name),
             cfg_str(cfg, cfg.routers[account.route].name), account.start_us,
             account.concurrency_acquired, result.status, bytes_sent, ok, span_slice(bytes, account.method),
@@ -2991,7 +3000,8 @@ fn h2_direct_http_drive(t: Transport, state: H2ConnState&, stream: H2RelayStream
             let body_len = if no_body { 0 } else { resp.content_length };
             let keep_alive = resp.status_code != 101 && resp.keep_alive &&
                 (if no_body { initial == 0 } else { initial == resp.content_length });
-            hpack_encode_response(resp, extra_hdrs, hblock, true, body_len);
+            hpack_encode_response(resp, extra_hdrs, hblock, !no_body,
+                if resp.status_code == 204 { -1 } else { resp.content_length });
             let empty_body = body_len == 0;
             if hblock.len <= state.peer_max_frame_size {
                 let hflags = H2_FLAG_END_HEADERS | (if empty_body { H2_FLAG_END_STREAM } else { 0 });

@@ -7,6 +7,8 @@ const EDGE_DUPLEX_IDLE_NS: i64 = 600000000000;
 
 struct EdgeDuplexFlow {
     offset: i64 = 0,
+    eof: bool = false,
+    write_closed: bool = false,
     read_events: u8 = 0,
     write_events: u8 = 0,
     write_deadline: i64 = 0,
@@ -30,7 +32,8 @@ fn edge_duplex_read(src: Transport, flow: EdgeDuplexFlow&, bytes: u8[>..]&, now:
         return 0;
     }
     flow.read_events = 0;
-    if count <= 0 { return -1; }
+    if count < 0 { return -1; }
+    if count == 0 { flow.eof = true; return 0; }
     flow.write_deadline = now + HTTP1_RELAY_WRITE_TIMEOUT_NS;
     return 1;
 }
@@ -53,6 +56,24 @@ fn edge_duplex_write(dst: Transport, flow: EdgeDuplexFlow&, bytes: u8[>..]&, now
         flow.write_deadline = 0;
     }
     return 1;
+}
+
+// Propagate FIN only after the buffered writes have drained. A TLS
+// close_notify closes one direction; the peer can still send a response.
+fn edge_duplex_finish_write(dst: Transport, flow: EdgeDuplexFlow&, now: i64) -> bool {
+    if flow.write_closed { return true; }
+    let status = if dst.tls_ssl != 0 { tls_shutdown_write(dst.tls_ssl) }
+        else if net_shutdown_write(dst.net_fd) { 1 } else { -1 };
+    if status == -2 || status == -3 {
+        if flow.write_deadline == 0 { flow.write_deadline = now + HTTP1_RELAY_WRITE_TIMEOUT_NS; }
+        flow.write_events = if status == -2 { 1 } else { 2 };
+        return true;
+    }
+    if status != 1 { return false; }
+    flow.write_events = 0;
+    flow.write_deadline = 0;
+    flow.write_closed = true;
+    return true;
 }
 
 fn http1_drive_websocket(relay: Http1Relay&, client: Transport, close_only: bool) -> i32 {
@@ -103,13 +124,13 @@ fn edge_drive_duplex(relay: Http1Relay&, client: Transport) -> i32 {
         } else { 0 };
         if wrote_client < 0 || wrote_origin < 0 { return -1; }
 
-        let read_client = if relay.send.len == 0 && down.write_events != 1 {
+        let read_client = if !up.eof && relay.send.len == 0 && down.write_events != 1 {
             edge_duplex_read(client, up, relay.send, now)
         } else { 0 };
-        let read_origin = if relay.output.len == 0 && up.write_events != 1 {
+        let read_origin = if !down.eof && relay.output.len == 0 && up.write_events != 1 {
             edge_duplex_read(origin, down, relay.output, now)
         } else { 0 };
-        if read_client < 0 || read_origin < 0 { return 1; }
+        if read_client < 0 || read_origin < 0 { return -1; }
 
         let flush_origin = if read_client > 0 && relay.send.len > 0 && down.read_events != 2 {
             edge_duplex_write(origin, up, relay.send, now)
@@ -119,6 +140,14 @@ fn edge_drive_duplex(relay: Http1Relay&, client: Transport) -> i32 {
         } else { 0 };
         if flush_origin < 0 || flush_client < 0 { return -1; }
 
+        if up.eof || down.eof {
+            if relay.state.tcp.phase != EDGE_TCP_FORWARD { return 1; }
+            if up.eof && relay.send.len == 0 && down.read_events != 2 &&
+                !edge_duplex_finish_write(origin, up, now) { return -1; }
+            if down.eof && relay.output.len == 0 && up.read_events != 2 &&
+                !edge_duplex_finish_write(client, down, now) { return -1; }
+            if up.write_closed && down.write_closed { return 1; }
+        }
         if wrote_client + wrote_origin + read_client + read_origin + flush_origin + flush_client > 0 {
             duplex.idle_deadline = now + EDGE_DUPLEX_IDLE_NS;
             continue;

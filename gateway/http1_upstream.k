@@ -193,11 +193,8 @@ fn http1_release_origin(relay: Http1Relay&, cfg: GatewayConfig&, balancer: Balan
     if relay.h3_retired {
         upstream_close_raw(origin.transport, origin.tls_ctx);
     } else {
-        // QUIC streams share one live balancer. Restoring a stream's snapshot
-        // would erase concurrent leases acquired after this one.
-        if relay.h3_stream == 0 && http_upstream_backend_current(cfg, balancer, origin) {
-            balancer.services[origin.service].backends[origin.backend] = relay.state.backend_state;
-        }
+        // A parked relay owns one reservation. Other requests may have acquired
+        // or released the same backend since it parked.
         finish_http_upstream(cfg, balancer, pool, origin, success, reuse, cancelled);
     }
     relay.state.origin = HttpUpstreamLease { .. };
@@ -218,7 +215,6 @@ fn http1_prepare_backend(relay: Http1Relay&, cfg: GatewayConfig&, balancer: Bala
     let runtime = balancer.services[service].backends[backend];
     relay.state.origin = HttpUpstreamLease { service: service, backend: backend, url_hash: uhash,
         generation: runtime.generation, .. };
-    relay.state.backend_state = runtime;
     http.status = 502;
     if port <= 0 {
         http.failed_phase = HTTP_EXCHANGE_BAD_URL;
@@ -280,7 +276,10 @@ fn http1_origin_io_failed(relay: Http1Relay&, cfg: GatewayConfig&, balancer: Bal
     let http .= relay.state.http;
     http.status = status;
     http.failed_phase = phase;
-    if relay.h3_retired || http.platform_request || http.options.managed_inference {
+    // A write or read failure does not prove the origin discarded the request.
+    // Only a failed connection before writing is safe to fail over unconditionally.
+    if relay.h3_retired || http.platform_request || http.options.managed_inference ||
+        !is_idempotent_http_method(span_slice(relay.metadata, http.method)) {
         http1_release_origin(relay, cfg, balancer, pool, false, false);
         http.attempts = 0;
         http.phase = HTTP1_UPSTREAM_BACKEND;
@@ -292,7 +291,6 @@ fn http1_origin_io_failed(relay: Http1Relay&, cfg: GatewayConfig&, balancer: Bal
         origin.transport = Transport { .. };
         origin.tls_ctx = 0;
         let backend = origin.backend;
-        if relay.h3_stream == 0 { balancer.services[http.service].backends[backend] = relay.state.backend_state; }
         if http1_prepare_backend(relay, cfg, balancer, pool, backend, false) { return; }
     }
     http1_backend_failed(relay, cfg, balancer, pool);
@@ -317,7 +315,7 @@ fn http1_format_client_response(relay: Http1Relay&, resp: HttpMessage&, headers:
     if relay.h3_stream != 0 {
         h3_format_response(resp, headers, relay.state.http.head_only, relay.send, relay.output);
     } else {
-        format_http_response(resp, headers, relay.state.keep_alive, relay.output);
+        format_http_response(resp, headers, relay.state.keep_alive, relay.output, relay.state.http.head_only);
     }
 }
 
@@ -629,11 +627,11 @@ fn http1_drive_upstream(relay: Http1Relay&, client: Transport, cfg: GatewayConfi
             var decoded = Span { .. };
             let step = stream_body_next(relay.state.body, relay.wire, relay.state.eof, decoded);
             if step == STREAM_BODY_DATA {
-                relay.send.append(span_slice(relay.wire, decoded));
-                if relay.state.body.remaining < 0 && relay.send.len > 64 * 1024 * 1024 {
-                    // The buffered close-delimited response has reached the existing read limit.
-                    relay.state.eof = true;
+                if decoded.len > HTTP_BUFFERED_BODY_LIMIT - relay.send.len {
+                    http1_origin_io_failed(relay, cfg, balancer, pool, 502, HTTP_EXCHANGE_READ);
+                    continue;
                 }
+                relay.send.append(span_slice(relay.wire, decoded));
                 continue;
             }
             if step == STREAM_BODY_END {

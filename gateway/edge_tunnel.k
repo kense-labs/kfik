@@ -80,6 +80,27 @@ fn tunnel_handoff(tunnels: const TunnelInbox[:], idle: const EdgeIdleConn&, rela
     return tunnel_enqueue(inbox, to_bytes(image));
 }
 
+// The image is the initial handoff snapshot. Refresh live scheduling state
+// before publishing it to another worker, without modifying the source image.
+fn tunnel_migration_image(payload: const u8[:], conn: const TunnelSocket&) -> EdgeIdleConn[>..] {
+    let items, valid = from_bytes<EdgeIdleConn[>..]>(payload);
+    var image: EdgeIdleConn[>..] = [];
+    if !valid || items.len != 1 { return image; }
+    for item in items {
+        var next = copy(item);
+        next.job.wake_at_ns = conn.expires;
+        next.tunnel_up_large = conn.up.large;
+        next.tunnel_down_large = conn.down.large;
+        image.push(copy(next));
+    }
+    return image;
+}
+
+fn tunnel_expired(c: const TunnelSocket&, now: i64) -> bool {
+    return now >= c.expires || (c.up.deadline > 0 && now >= c.up.deadline) ||
+        (c.down.deadline > 0 && now >= c.down.deadline) || dial_cancel_requested(c.cancel);
+}
+
 fn tunnel_watch(read: TunnelFlow&, write: TunnelFlow&) -> u8 {
     let input: u8 = if !read.eof && read.pending.len == 0 && read.pipe_pending == 0 { 1 } else { 0 };
     return if write.pending.len > 0 || write.pipe_pending > 0 { input | 2 } else { input };
@@ -326,7 +347,9 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
                     if item.job.relay_fd > 0 { let _ = net_raw_set_nodelay((item.job.relay_fd - 1) as! u64, true); }
                     let saved = tunnel_save(pool, scratch);
                     let sock = TunnelSocket { active: true, image: saved, client_fd: item.job.client_fd, relay_fd: item.job.relay_fd,
-                        cancel: item.job.cancel, is_tcp: item.job.is_tcp, expires: item.job.wake_at_ns, .. };
+                        cancel: item.job.cancel, is_tcp: item.job.is_tcp, expires: item.job.wake_at_ns,
+                        up: TunnelFlow { large: item.tunnel_up_large, .. },
+                        down: TunnelFlow { large: item.tunnel_down_large, .. }, .. };
                     if !item.job.is_tcp { ws_count++; }
                     var slot: i64 = -1;
                     if free_slots.len > 0 {
@@ -465,7 +488,8 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
                                             let payload = pool.items[saved.off..saved.off + saved.len];
                                             if s.client_mask != 255 { let _ = epoll_ctl(ep, 3, s.client_fd, 0, 0); }
                                             if s.relay_mask != 255 { let _ = epoll_ctl(ep, 3, s.relay_fd, 0, 0); }
-                                            if tunnel_enqueue(target, payload) {
+                                            let image = tunnel_migration_image(payload, s);
+                                            if image.len == 1 && tunnel_enqueue(target, to_bytes(image)) {
                                                 tunnel_free(pool, saved);
                                                 sockets[slot] = TunnelSocket { .. };
                                                 free_slots.push(slot);
@@ -519,8 +543,7 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
                 for si in sockets.len {
                     if !sockets[si].active { continue; }
                     let c .= sockets[si];
-                    let dead = closed || now >= c.expires || (c.up.deadline > 0 && now >= c.up.deadline) ||
-                        (c.down.deadline > 0 && now >= c.down.deadline) || dial_cancel_requested(c.cancel);
+                    let dead = closed || tunnel_expired(c, now);
                     if dead {
                         if !sockets[si].is_tcp && ws_count > 0 { ws_count--; }
                         tunnel_retire(pool, ep, inbox, sockets[si]);
@@ -555,7 +578,8 @@ thread_fn tunnel_worker(init: TunnelWorkerInit) {
             let cr: u8 = if ready[wi] != 0 { 3 } else { 0 };
             let orr: u8 = if ready[wi + 1] != 0 { 3 } else { 0 };
             wi += 2;
-            if !closed && polled >= 0 && tunnel_step(pool, sockets[si], cr, orr, fwd_buf, scratch, now) { continue; }
+            if !closed && polled >= 0 && !tunnel_expired(sockets[si], now) &&
+                tunnel_step(pool, sockets[si], cr, orr, fwd_buf, scratch, now) { continue; }
             if !sockets[si].is_tcp && ws_count > 0 { ws_count--; }
             tunnel_retire(pool, ep, inbox, sockets[si]);
             free_slots.push(si);

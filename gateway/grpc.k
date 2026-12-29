@@ -475,8 +475,7 @@ fn grpc_open_upstream(
     var up_ctx: u64 = 0;
     var picked_b: i64 = -1;
     var scheme_s: u8[>..] = [];
-    var host_s: u8[>..] = [];
-    var port_i: i32 = 0;
+    var auth_buf: u8[>..] = [];
     var bp_s: u8[>..] = [];
 
     for _ in max_attempts {
@@ -488,24 +487,19 @@ fn grpc_open_upstream(
         let url = cfg_str(cfg, cfg.services[svc_idx].servers[b_idx].url);
         let use_tls, u_host, u_port, base_path = parse_url_parts(url);
         if u_port <= 0 || u_host.len == 0 {
-            balancer_release(balancer, svc_idx, b_idx, false);
-            balancer.services[svc_idx].backends[b_idx].healthy = false;
+            h2_grpc_fail_backend(cfg, balancer, svc_idx, b_idx);
             continue;
         }
         let cok, connect_status = open_upstream_conn(cfg, svc_idx, use_tls, u_host, u_port, up_t, up_ctx, first_deadline, true);
         if !cok {
-            balancer_release(balancer, svc_idx, b_idx, false);
-            balancer.services[svc_idx].backends[b_idx].healthy = false;
+            h2_grpc_fail_backend(cfg, balancer, svc_idx, b_idx);
             // A connect deadline applies to this backend. Continue with the
             // remaining healthy backends before returning service unavailable.
             continue;
         }
         scheme_s.clear();
         scheme_s.append(if use_tls { "https" } else { "http" });
-        host_s.clear();
-        host_s.append(u_host);
-        host_s.push(':'); // authority includes host:port
-        port_i = u_port;
+        append_upstream_authority(u_host, u_port, auth_buf);
         bp_s.clear();
         bp_s.append(base_path);
         picked_b = b_idx;
@@ -516,18 +510,8 @@ fn grpc_open_upstream(
         grpc_upstream_unavailable(out_resp, out_status);
         return false;
     }
-    var auth_buf: u8[>..] = [];
-    auth_buf.append(host_s);
-    // host_s currently ends with ':' -> append port
-    var tmp_p: u8[>..] = [];
-    format(tmp_p, port_i);
-    auth_buf.append(tmp_p);
-
     var target_path: u8[>..] = [];
-    if bp_s.len > 1 && !ends_with(bp_s, "/") {
-        target_path.append(bp_s);
-    }
-    target_path.append(rewritten_path);
+    append_upstream_target(bp_s, rewritten_path, target_path);
     let q = msg_str(req, req.query);
     if q.len > 0 {
         target_path.push('?');

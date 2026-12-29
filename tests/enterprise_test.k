@@ -402,6 +402,8 @@ fn test_circuit_breaker_retry_jwt_and_tcp() {
 
     let tpeer = kgateway::Transport { net_fd: tcp_peer_fd, tls_ssl: 0 };
     assert(kgateway::transport_write_all(tpeer, "PING"));
+    // Signal request EOF. The reverse half must stay open for the echo.
+    assert(kgateway::net_shutdown_write(tcp_peer_fd));
     let tsrv = kgateway::Transport { net_fd: tcp_srv_fd, tls_ssl: 0 };
     var relay = kgateway::Http1Relay { .. };
     var pool = kgateway::UpstreamPool { .. };

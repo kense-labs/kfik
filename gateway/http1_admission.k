@@ -93,9 +93,11 @@ fn http1_restore_queued_request(image: const u8[:], req: HttpMessage&) -> bool {
     return true;
 }
 
-fn http1_cancel_admission(relay: Http1Relay&, cfg: GatewayConfig&, mw: MiddlewareState&) {
+fn http1_cancel_admission(relay: Http1Relay&, cfg: GatewayConfig&, mw: MiddlewareState&, promoted: bool = false) {
     let admission = relay.state.admission;
-    if admission.mode != EDGE_WAIT_SERVICE {
+    if admission.mode == EDGE_WAIT_SERVICE {
+        if !promoted { service_wait_leave(mw, span_slice(relay.metadata, admission.pool)); }
+    } else {
         inference_pool_release_queue(mw, span_slice(relay.metadata, admission.pool));
     }
     if admission.mode != EDGE_WAIT_MANAGED_INFERENCE {
@@ -119,7 +121,8 @@ fn http1_resume_admission(relay: Http1Relay&, client: Transport, req: HttpMessag
     let expired = now >= admission.deadline;
     let service = admission.mode == EDGE_WAIT_SERVICE;
     let admitted = !expired && (if service {
-        concurrency_try_acquire(mw, key, admission.concurrency, now_unix_us())
+        let svc = cfg.services[admission.forwarding.service];
+        concurrency_try_acquire(mw, key, service_concurrency_capacity(mw, cfg, svc), now_unix_us(), true, admission.deadline)
     } else { inference_pool_try_active(mw, key, admission.concurrency) });
     if !admitted && !expired {
         relay.state.wake_at = min(admission.deadline, now + 10000000);
@@ -129,11 +132,12 @@ fn http1_resume_admission(relay: Http1Relay&, client: Transport, req: HttpMessag
     if !http1_restore_queued_request(relay.wire, req) {
         if admitted && service { concurrency_release(mw, key, now_unix_us()); }
         if admitted && !service { inference_pool_release(mw, key); }
-        http1_cancel_admission(relay, cfg, mw);
+        http1_cancel_admission(relay, cfg, mw, admitted && service);
         http1_reset_relay(relay);
         return -1;
     }
     if !service { inference_pool_release_queue(mw, key); }
+    else if !admitted { service_wait_leave(mw, key); }
     var pool_key: u8[>..] = [];
     pool_key.append(key);
     var headers: u8[>..] = [];

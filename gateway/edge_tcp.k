@@ -89,7 +89,6 @@ fn edge_drive_tcp(relay: Http1Relay&, client: Transport, cfg: GatewayConfig&, ba
             let runtime = balancer.services[service].backends[backend];
             relay.state.origin = HttpUpstreamLease { service: service, backend: backend,
                 url_hash: fnv1a_64(url), generation: runtime.generation, .. };
-            relay.state.backend_state = runtime;
             tcp.deadline = timeout_deadline_ns(clock_ns(), cfg.services[service].request_timeout_ms);
             if port <= 0 || host.len == 0 ||
                 !edge_start_origin_dial(relay.state.dial, h2_upstream_dial(cfg, service, use_tls && !tcp.passthrough, host, port),

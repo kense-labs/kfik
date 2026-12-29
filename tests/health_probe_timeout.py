@@ -22,6 +22,9 @@ class ProbeServer(ThreadingHTTPServer):
         self.frozen = Event()
         self.release = Event()
         self.initial_probe = Event()
+        self.blocked = Event()
+        self.blocked_at = None
+        self.observed_at = None
         self.healthy_probe_after_freeze = Event()
         self._lock = Lock()
         self.request_count = 0
@@ -41,10 +44,15 @@ class ProbeHandler(BaseHTTPRequestHandler):
             if server.kind == "blackhole":
                 server.initial_probe.set()
                 if server.frozen.is_set():
+                    with server._lock:
+                        if not server.blocked.is_set():
+                            server.blocked_at = time.monotonic()
+                            server.blocked.set()
                     server.release.wait(5)
                     self.close_connection = True
                     return
-            elif server.frozen.is_set():
+            elif server.blocked.is_set() and not server.healthy_probe_after_freeze.is_set():
+                server.observed_at = time.monotonic()
                 server.healthy_probe_after_freeze.set()
             self.send_response(200)
             self.send_header("Content-Length", "2")
@@ -93,13 +101,14 @@ def verify(binary):
     with tempfile.TemporaryDirectory(prefix="kfik-health-probe-") as directory, ExitStack() as stack:
         blackhole = ProbeServer("blackhole")
         healthy = ProbeServer("healthy")
+        healthy.blocked = blackhole.blocked
         stack.callback(blackhole.server_close)
         stack.callback(healthy.server_close)
         for server in (blackhole, healthy):
             thread = __import__("threading").Thread(target=server.serve_forever, daemon=True)
             thread.start()
-            stack.callback(server.shutdown)
             stack.callback(thread.join, 2)
+            stack.callback(server.shutdown)
 
         edge_port = free_port()
         config = Path(directory) / "gateway.acl"
@@ -133,9 +142,9 @@ routers "freeze" {{ rule = "PathPrefix(`/`)" service = "freeze" }}
         wait_for(lambda: _can_connect(edge_port), "gateway did not listen")
         wait_for(blackhole.initial_probe.is_set, "blackhole did not receive its initial health probe")
 
-        frozen_at = time.monotonic()
+        stack.callback(blackhole.release.set)
         blackhole.frozen.set()
-        healthy.frozen.set()
+        wait_for(blackhole.blocked.is_set, "no probe entered the frozen backend")
         try:
             wait_for(healthy.healthy_probe_after_freeze.is_set,
                      "healthy probe was serialized behind the frozen backend", timeout=4)
@@ -143,7 +152,9 @@ routers "freeze" {{ rule = "PathPrefix(`/`)" service = "freeze" }}
             print(f"probe counts blackhole={blackhole.request_count} healthy={healthy.request_count}", file=sys.stderr)
             print(log.read_text(), file=sys.stderr)
             raise
-        probe_recovery_ms = (time.monotonic() - frozen_at) * 1000
+        assert not blackhole.release.is_set()
+        probe_recovery_ms = (healthy.observed_at - blackhole.blocked_at) * 1000
+        assert probe_recovery_ms >= 0
 
         results = []
         deadline = time.monotonic() + 1.2
