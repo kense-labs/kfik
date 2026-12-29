@@ -50,6 +50,7 @@ jobs:
           python3 -B tests/k3d/test_restore.py
           python3 -B tests/failure_metrics_test.py
           python3 -B tests/csi_recovery_config_test.py
+          python3 -B tests/long_soak_contract.py
           shellcheck scripts/drill-witness.sh scripts/drill-pvc.sh scripts/drill-pvc-csi.sh scripts/drill-failures.sh scripts/drill-kubernetes.sh
           mkdir -p "$RUNNER_TEMP/tools"
           cd "$RUNNER_TEMP/tools"

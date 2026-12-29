@@ -99,6 +99,21 @@ def main() -> int:
         ),
         errors,
     )
+    require(
+        ".github/workflows/long-soak.yml",
+        (
+            "name: Dedicated hardware long soak",
+            "kfik-dedicated-soak",
+            "soak_seconds",
+            "KFI_SOAK_HARDWARE_ID",
+            "KFI_SOAK_KFIK_SHA256",
+            "dedicated-hardware-long-soak",
+            "scripts/extended-metrics-soak.py",
+            "timeout-minutes: 1470",
+            "dedicated-long-soak-${{ github.run_id }}",
+        ),
+        errors,
+    )
     forbid(".github/workflows/release.yml", ("provenance: false",), errors)
     forbid(".github/workflows/release.yml", ("cosign download sbom",), errors)
     require(
