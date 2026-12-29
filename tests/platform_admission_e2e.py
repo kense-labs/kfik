@@ -3,15 +3,17 @@
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import sqlite3
 from pathlib import Path
 import secrets
 import socket
 import ssl
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 from uuid import uuid4
 
 from cryptography import x509
@@ -86,18 +88,23 @@ def verify_token(token, verifier):
     return json.loads(decode(claims))
 
 
-def verify(writer, reader, directory):
+def verify(writer, reader, directory, fault=None):
     tls, ca, identity = fixture_tls(directory)
     signer = Ed25519PrivateKey.generate()
     private = directory / "signing.key"
     private.write_bytes(key_bytes(signer))
     private.chmod(0o600)
     seen = []
+    arrived, closed = Event(), Event()
     urn = "urn:plat:directory:catalog"
 
     class Backend(BaseHTTPRequestHandler):
         def do_GET(self):
             seen.append(dict(self.headers))
+            if fault == "kill":
+                arrived.set()
+                closed.wait(5)
+                return
             self.send_response(200)
             self.send_header("Content-Length", "2")
             self.end_headers()
@@ -113,7 +120,7 @@ def verify(writer, reader, directory):
         thread = Thread(target=upstream.serve_forever, daemon=True)
         thread.start()
         try:
-            verify_gateway(writer, reader, directory, upstream.server_port, ca, identity, private, urn, seen)
+            verify_gateway(writer, reader, directory, upstream.server_port, ca, identity, private, urn, seen, fault, arrived, closed)
         finally:
             upstream.shutdown()
             thread.join()
@@ -128,7 +135,7 @@ def verify(writer, reader, directory):
     print(f"PASS {writer} -> {reader} signed platform admission and three-tier allowance")
 
 
-def verify_gateway(writer, reader, directory, backend, ca, identity, signing, urn, seen):
+def verify_gateway(writer, reader, directory, backend, ca, identity, signing, urn, seen, fault, arrived, closed):
     gateway_id = str(uuid4())
     node_port, edge_port = free_port(), free_port()
     node = f"http://127.0.0.1:{node_port}"
@@ -236,7 +243,13 @@ platform_policy {{ json = {json.dumps(json.dumps(policy))} }}
         if budget.exists():
             assert not json.loads(budget.read_text()).get("spent")
 
-    with gateway(writer, config, node, directory / "platform-writer.log"):
+    def events():
+        return [json.loads(base64.b64decode(record["payload_base64"]))
+                for f in (directory / "usage").glob("*.jsonl")
+                for line in f.read_text().splitlines() if "payload_base64" in (record := json.loads(line))]
+
+    with ExitStack() as stack:
+        process = stack.enter_context(gateway(writer, config, node, directory / "platform-writer.log", with_process=True))
         assert api("/snapshots/apply", snapshot)["ready"]
         assert invoke() == 503 and not seen
         update = {
@@ -247,15 +260,124 @@ platform_policy {{ json = {json.dumps(json.dumps(policy))} }}
         assert api("/platform/revocations", update)["fresh"]
         verify_protocol_rejections()
         assert request(edge + "/directory", token="Bearer invalid")[0] == 401
-        with ThreadPoolExecutor(2) as pool:
-            statuses = list(pool.map(invoke, range(2)))
-        assert sorted(statuses) == [200, 429], statuses
+        if writer == reader:
+            # Exercise the local writer in isolation. Unavailable spool space
+            # must leave all three tier balances untouched.
+            database = Path(str(budget) + ".runtime.sqlite")
+            assert database.is_file()
+            with sqlite3.connect(database) as db:
+                original = db.execute("SELECT capacity FROM managed_usage_writer").fetchone()[0]
+                db.execute("UPDATE managed_usage_writer SET capacity=retained_bytes")
+                db.commit()
+                assert invoke() == 503 and not seen
+                assert not json.loads(budget.read_text())["spent"]
+                db.execute("UPDATE managed_usage_writer SET capacity=?", (original,))
+                db.commit()
+                if fault in ("missing", "appended"):
+                    # Fail before appending the terminal, or after the append
+                    # but before SQLite has committed its new writer offset.
+                    clause = ("BEFORE DELETE ON platform_pending_usage" if fault == "missing" else
+                              "AFTER UPDATE ON managed_usage_writer WHEN NEW.reserved_bytes < OLD.reserved_bytes")
+                    db.execute(f"CREATE TRIGGER stop_terminal {clause} BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+                    db.commit()
+                if fault in ("start", "commit"):
+                    # Updating the writer offset and its pending row must fail
+                    # together without publishing an orphan start.
+                    failure = "SELECT RAISE(ABORT, 'fixture')"
+                    if fault == "commit":
+                        # A deferred constraint lets UPDATE and the file append
+                        # succeed, then fails COMMIT just before the debit.
+                        db.execute("CREATE TABLE fixture_parent(id INTEGER PRIMARY KEY)")
+                        db.execute("CREATE TABLE fixture_child(id INTEGER REFERENCES fixture_parent(id) "
+                                   "DEFERRABLE INITIALLY DEFERRED)")
+                        failure = "INSERT INTO fixture_child VALUES (1)"
+                    db.execute("CREATE TRIGGER stop_start AFTER UPDATE ON managed_usage_writer "
+                               "WHEN NEW.reserved_bytes > OLD.reserved_bytes "
+                               f"BEGIN {failure}; END")
+                    db.commit()
+                    assert invoke() == 503 and not seen
+                    assert not json.loads(budget.read_text())["spent"]
+                    db.execute("DROP TRIGGER stop_start")
+                    db.commit()
+            if fault in ("start", "commit"):
+                process.kill()
+                process.wait(timeout=3)
+                if fault == "commit":
+                    # Preserve evidence when the old writer cannot be read.
+                    with sqlite3.connect(database) as db:
+                        db.execute("ALTER TABLE managed_usage_writer RENAME COLUMN next_sequence TO fixture_next")
+                    invalid = directory / "unreadable-writer.log"
+                    try:
+                        with gateway(reader, config, node, invalid):
+                            raise RuntimeError("unreadable writer was discarded")
+                    except AssertionError:
+                        assert "could not recover managed usage spool" in invalid.read_text()
+                    with sqlite3.connect(database) as db:
+                        db.execute("ALTER TABLE managed_usage_writer RENAME COLUMN fixture_next TO next_sequence")
+                        db.execute("UPDATE managed_usage_writer SET segment='/prior-mount'||segment")
+                    print("PASS GW-24 rejected unreadable writer, retrying from remounted volume")
+                stack.enter_context(gateway(reader, config, node, directory / "platform-retry.log"))
+                kinds = [event["kind"] for event in events()]
+                assert not kinds, f"uncommitted start survived restart: {kinds}"
+                with sqlite3.connect(database) as db:
+                    assert db.execute("SELECT COUNT(*) FROM platform_pending_usage").fetchone()[0] == 0
+                assert not json.loads(budget.read_text())["spent"] and not seen
+                print(f"PASS GW-24 fault={fault} left no orphan start, pending usage or debit after restart")
+            history = json.loads(budget.read_text())
+            for _ in range(50):
+                old = dict(tenant, id=str(uuid4()), expires_at=(now - timedelta(days=2)).isoformat())
+                history["spent"][old["id"]] = {"lease": old, "requests": 1}
+            budget.write_text(json.dumps(history))
+            print("PASS GW-24 full usage queue left all tiers unchanged")
+        if fault == "kill":
+            with ThreadPoolExecutor(1) as pool:
+                res = pool.submit(invoke)
+                try:
+                    assert arrived.wait(3) and len(events()) == 1
+                    process.kill()
+                    process.wait(timeout=3)
+                finally:
+                    closed.set()
+                assert res.exception() is not None
+        else:
+            with ThreadPoolExecutor(2) as pool:
+                statuses = list(pool.map(invoke, range(2)))
+            assert sorted(statuses) == [200, 429], statuses
         first = json.loads(budget.read_text())["spent"]
         assert set(first) == {tenant["id"], project["id"], environment["id"]}
         assert all(item["requests"] == 1 for item in first.values())
+        if writer == reader:
+            print("PASS GW-07 expired windows reclaimed, active grants retained")
+
+    if writer == reader:
+        if fault in ("missing", "appended", "kill"):
+            with sqlite3.connect(database) as db:
+                if fault != "kill":
+                    db.execute("DROP TRIGGER stop_terminal")
+                assert db.execute("SELECT COUNT(*) FROM platform_pending_usage").fetchone()[0] == 1
+            assert len(events()) == (2 if fault == "appended" else 1)
+        # Repopulate a nearly full on-disk ledger *after* shutdown. A new
+        # revocation must still fit before any request can reclaim space.
+        history = json.loads(budget.read_text())
+        old = dict(tenant, id=str(uuid4()), expires_at=(now - timedelta(days=2)).isoformat())
+        history["spent"][old["id"]] = {"lease": old, "requests": 1, "padding": ""}
+        encode = lambda: json.dumps(history, separators=(",", ":")).encode()
+        limit = 16 * 1024 * 1024
+        history["spent"][old["id"]]["padding"] = "x" * (limit - 2 - len(encode()))
+        budget.write_bytes(encode())
+        assert budget.stat().st_size == limit - 2
 
     with gateway(reader, config, node, directory / "platform-reader.log"):
         assert invoke() == 429 and len(seen) == 1
+        if writer == reader:
+            starts = [e for e in events() if e["kind"] == "request-started"]
+            ends = [e for e in events() if e["kind"] == "request-terminal"]
+            assert len(starts) == len(ends) == 1
+            assert ends[0]["billing_parent"] == starts[0]["request_id"]
+            assert ends[0]["outcome"] == ("disconnected" if fault in ("kill", "missing") else "succeeded")
+            with sqlite3.connect(database) as db:
+                assert db.execute("SELECT COUNT(*) FROM platform_pending_usage").fetchone()[0] == 0
+            print(f"PASS GW-24 restart, fault={fault}, exactly one debit, one upstream call and one matched terminal")
         update.update(
             sequence=2,
             issued_at=datetime.now(UTC).isoformat(),
@@ -263,6 +385,10 @@ platform_policy {{ json = {json.dumps(json.dumps(policy))} }}
             changes=[{"subject": "subject-test", "through_generation": 1}],
         )
         assert api("/platform/revocations", update)["fresh"]
+        if writer == reader:
+            assert budget.stat().st_size < 16384
+            assert json.loads(budget.read_text())["spent"] == first
+            print("PASS GW-07 first revocation after restart reclaimed a near-16 MiB ledger, preserving active spending")
         assert invoke() == 401 and len(seen) == 1
 
 
@@ -271,5 +397,7 @@ if __name__ == "__main__":
     parser.add_argument("writer", type=Path)
     parser.add_argument("reader", type=Path)
     args = parser.parse_args()
-    with TemporaryDirectory(prefix="kgateway-platform-admission-") as scratch:
-        verify(args.writer.resolve(strict=True), args.reader.resolve(strict=True), Path(scratch))
+    writer, reader = args.writer.resolve(strict=True), args.reader.resolve(strict=True)
+    for fault in ([None, "start", "commit", "missing", "appended", "kill"] if writer == reader else [None]):
+        with TemporaryDirectory(prefix="kgateway-platform-admission-") as scratch:
+            verify(writer, reader, Path(scratch), fault)

@@ -201,9 +201,92 @@ fn platform_usage_debit_fields(invocation: PlatformInvocation&, debit: PlatformB
     }
 }
 
+// Reserve the right to close each started request in the same writer
+// transaction as its durable start. An upload may acknowledge that start
+// before the request returns, so this row must outlive spool compaction.
+fn platform_pending_update(db: u64, gateway_id: const u8[:], request_id: const u8[:],
+    request_fields: const u8[:], debit_fields: const u8[:], starting: bool, required: bool,
+) -> bool {
+    let stmt = stmt_prepare(db, if starting {
+        "INSERT INTO platform_pending_usage(gateway,request,fields,debit) VALUES (?1,?2,?3,?4);"
+    } else {
+        "DELETE FROM platform_pending_usage WHERE gateway=?1 AND request=?2;"
+    });
+    if stmt == 0 { return false; }
+    defer stmt_finalize(stmt);
+    return stmt_bind_text(stmt, 1, gateway_id) && stmt_bind_text(stmt, 2, request_id) &&
+        (!starting || (stmt_bind_text(stmt, 3, request_fields) && stmt_bind_text(stmt, 4, debit_fields))) &&
+        stmt_step(stmt) == 0 && (!required || db_changes(db) == 1);
+}
+
+fn platform_pending_next(db: u64, gateway_id: const u8[:], request_id: u8[>..]&,
+    fields: u8[>..]&, debit: u8[>..]&,
+) -> i32 {
+    let stmt = stmt_prepare(db, "SELECT request,fields,debit FROM platform_pending_usage WHERE gateway=?1 LIMIT 1;");
+    if stmt == 0 { return -1; }
+    defer stmt_finalize(stmt);
+    if !stmt_bind_text(stmt, 1, gateway_id) { return -1; }
+    let status = stmt_step(stmt);
+    if status != 1 { return status; }
+    return if stmt_col_text(stmt, 0, request_id) && stmt_col_text(stmt, 1, fields) &&
+        stmt_col_text(stmt, 2, debit) { 1 } else { -1 };
+}
+
+// A crash between file append and SQLite commit can leave a complete
+// terminal at EOF. The writer refuses another append on offset mismatch.
+// Recover that case before generating any missing terminals.
+fn platform_reconcile_tails(db: u64, cfg: GatewayConfig&, gateway_id: const u8[:]) -> bool {
+    let dir = cfg_str(cfg, cfg.usage_dir);
+    var manifest = ManagedUsageManifest { .. };
+    if !managed_usage_read_manifest(dir, gateway_id, manifest) { return false; }
+    for epoch in manifest.epochs {
+        var raw: u8[>..] = [];
+        if read_private_state(managed_usage_path(dir, epoch.file), cfg.managed_usage_max_bytes, raw) != 1 ||
+            raw.len == 0 || raw[raw.len - 1] != '\n' { return false; }
+        var start = raw.len - 1;
+        while start > 0 && raw[start - 1] != '\n' { start--; }
+        if start == 0 { continue; }
+        var doc: json::Node[>..] = []; var decoded: u8[>..] = [];
+        let record, _ = json::parse(raw[start..raw.len - 1], doc, decoded);
+        let encoded, ok = json::as_string(json::member(record, "payload_base64"));
+        var payload: u8[>..] = [];
+        if !ok || !b64_decode(encoded, payload) { return false; }
+        var items: json::Node[>..] = []; var text: u8[>..] = [];
+        let event, _ = json::parse(payload, items, text);
+        let kind, _ = json::as_string(json::member(event, "kind"));
+        if bytes_eq(kind, "request-terminal") {
+            let parent, known = json::as_string(json::member(event, "billing_parent"));
+            if !known || !platform_pending_update(db, gateway_id, parent, "", "", false, false) { return false; }
+        }
+    }
+    return true;
+}
+
+fn platform_recover_usage(db: u64, cfg: GatewayConfig&) -> bool {
+    var gateway_id: u8[>..] = [];
+    if !snapshot_uuid(cfg_str(cfg, cfg.gateway_id), gateway_id) ||
+        !db_exec(db, "CREATE TABLE IF NOT EXISTS platform_pending_usage(gateway TEXT NOT NULL,request TEXT NOT NULL,fields TEXT NOT NULL,debit TEXT NOT NULL,PRIMARY KEY(gateway,request));") {
+        return false;
+    }
+    var checked = false;
+    loop {
+        var id: u8[>..] = []; var fields: u8[>..] = []; var debit: u8[>..] = [];
+        let pending = platform_pending_next(db, gateway_id, id, fields, debit);
+        if pending != 1 { return pending == 0; }
+        if !checked {
+            if !platform_reconcile_tails(db, cfg, gateway_id) { return false; }
+            checked = true;
+            continue;
+        }
+        // Never replay the operation or the debit. Its outcome after process
+        // loss is unknown. The new epoch has no live byte reservation to release.
+        if !platform_commit_usage(db, gateway_id, id, fields, debit, 0, "disconnected", 0, 0, true) { return false; }
+    }
+}
+
 fn platform_commit_usage(db: u64, gateway_id: const u8[:], request_id: const u8[:],
     request_fields: const u8[:], debit_fields: const u8[:], charged_at: i64,
-    outcome: const u8[:], status: i32, transferred: i64,
+    outcome: const u8[:], status: i32, transferred: i64, recovering: bool = false,
 ) -> bool {
     var event_id: u8[>..] = [];
     let terminal = outcome.len > 0;
@@ -235,8 +318,11 @@ fn platform_commit_usage(db: u64, gateway_id: const u8[:], request_id: const u8[
         format(payload, transferred);
     }
     payload.push('}');
+    // The corresponding terminal adds status, outcome, byte count and parent.
+    if !terminal && payload.len > 65536 - 256 { return false; }
     return managed_usage_write_events(db, gateway_id, event_id, payload, "", "",
-        if terminal { -PLATFORM_TERMINAL_RESERVATION } else { PLATFORM_TERMINAL_RESERVATION });
+        if recovering { 0 } else if terminal { -PLATFORM_TERMINAL_RESERVATION } else { PLATFORM_TERMINAL_RESERVATION },
+        request_id, request_fields, debit_fields);
 }
 
 fn platform_write_usage(db: u64, gateway_id: const u8[:], invocation: PlatformInvocation&,
@@ -450,20 +536,19 @@ fn platform_dispatch(
     }
     var debit = PlatformBudgetReceipt { .. };
     let charged = platform_budget_debit(cfg, id, credential, invocation.operation, json::member(policy, "leases"),
-        invocation.cost, debit);
+        invocation.cost, debit, mw.rl_db, invocation);
     if charged != 200 {
         if charged == 503 { write_stderr("kgateway: platform budget debit unavailable\n"); }
         return platform_reject(client, capture, req, response, charged, stats, started);
-    }
-    if !platform_write_usage(mw.rl_db, id, invocation, debit, "", 0, 0) {
-        write_stderr("kgateway: could not persist platform usage start\n");
-        return platform_reject(client, capture, req, response, 503, stats, started);
     }
     let audit, _ = json::as_bool(json::member(operation, "requires_audit_receipt"));
     if audit {
         let provider, _ = json::as_string(json::member(operation, "vault_provider"));
         if !platform_confirm_audit(cfg, id, invocation, debit, provider) {
-            let _ = platform_write_usage(mw.rl_db, id, invocation, debit, "failed", 503, 0);
+            if !platform_write_usage(mw.rl_db, id, invocation, debit, "failed", 503, 0) {
+                write_stderr("kgateway: platform terminal event unavailable\n");
+                return platform_reject(client, capture, req, response, 503, stats, started);
+            }
             return platform_reject(client, capture, req, response, 503, stats, started);
         }
     }
@@ -475,11 +560,17 @@ fn platform_dispatch(
     if active != 200 ||
         !platform_sign_invocation(json::member(policy, "signer"), pa.signing_priv_pem, invocation, token_out) {
         let status = if active != 200 { active } else { 503 };
-        let _ = platform_write_usage(mw.rl_db, id, invocation, debit, "failed", status, 0);
+        if !platform_write_usage(mw.rl_db, id, invocation, debit, "failed", status, 0) {
+            write_stderr("kgateway: platform terminal event unavailable\n");
+            return platform_reject(client, capture, req, response, 503, stats, started);
+        }
         return platform_reject(client, capture, req, response, status, stats, started);
     }
     if local.len > 0 {
-        let _ = platform_write_usage(mw.rl_db, id, invocation, debit, "succeeded", 200, local.len);
+        if !platform_write_usage(mw.rl_db, id, invocation, debit, "succeeded", 200, local.len) {
+            write_stderr("kgateway: platform terminal event unavailable\n");
+            return platform_reject(client, capture, req, response, 503, stats, started);
+        }
         var sent: i32 = 0;
         return respond_edge_json_metric(client, capture, req.keep_alive, 200, local, response, sent, stats, started);
     }

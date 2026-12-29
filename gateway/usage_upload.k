@@ -253,8 +253,10 @@ fn usage_commit_ack(
         let _ = db_exec(db, "UPDATE managed_usage_writer SET writable = 0 WHERE id = 1;");
         return false;
     }
+    // Compaction replaces the file. The next append must use the new EOF.
+    if cleanup { current.offset = stat_size(current.segment, false); }
     current.retained_bytes = managed_usage_disk_bytes(directory, manifest);
-    if current.retained_bytes < 0 || !managed_usage_active_write(db, current) || !db_exec(db, "COMMIT;") {
+    if current.offset <= 0 || current.retained_bytes < 0 || !managed_usage_active_write(db, current) || !db_exec(db, "COMMIT;") {
         let _ = db_exec(db, "ROLLBACK;");
         let _ = db_exec(db, "UPDATE managed_usage_writer SET writable = 0 WHERE id = 1;");
         return false;

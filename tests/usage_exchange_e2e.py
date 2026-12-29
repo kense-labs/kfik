@@ -153,6 +153,11 @@ async def verify_upload(writer, reader, suite, directory):
                 await asyncio.sleep(0.05)
         assert "oldest_retained_cursor" not in health
         assert health["acknowledged_through"]["sequence"] == 4
+        if writer == reader:
+            active = directory / f"epoch-{health['boot_epoch']}.jsonl"
+            lines = active.read_bytes().splitlines()
+            assert len(lines) == 1 and json.loads(lines[0])["first_sequence"] == 5
+            print("PASS GW-36 acknowledged active segment compacted through sequence 4")
 
     async with await asyncio.start_server(collector, "127.0.0.1", 0) as server:
         endpoint = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/collect"
@@ -194,6 +199,22 @@ async def verify_recovery(writer, reader, suite, directory):
     assert not (directory / old["file"]).exists()
     assert not staging.exists() and source_file.read_bytes() == content
     print(f"PASS {writer} -> {reader} recovered retiring and compacting usage epochs")
+
+    if writer == reader:
+        # Interrupt after the GC checkpoint but before deletion. The epoch
+        # acknowledged in a single batch was never partially compacted.
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest["acknowledged_through"] = {"boot_epoch": third, "sequence": "0000000000000004"}
+        for epoch in manifest["epochs"]:
+            epoch["phase"] = "gc"
+        manifest["epochs"][-1]["compacted_last_sequence"] = "0000000000000004"
+        manifest_path.write_text(json.dumps(manifest))
+        latest = await exercise(reader, suite, directory, 4)
+        after = json.loads(manifest_path.read_bytes())
+        assert after["acknowledged_through"] == manifest["acknowledged_through"]
+        assert [e["boot_epoch"] for e in after["epochs"]] == [latest]
+        assert all(not (directory / e["file"]).exists() for e in manifest["epochs"])
+        print("PASS whole-segment ACK resumed interrupted GC and preserved the last confirmed cursor")
 
 
 def validate(directory, boots):

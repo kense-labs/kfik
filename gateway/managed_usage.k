@@ -141,8 +141,9 @@ fn managed_usage_read_manifest(directory: const u8[:], gateway_id: const u8[:], 
         if (first && !managed_usage_parse_sequence(first, epoch.first_sequence)) ||
             (last && !managed_usage_parse_sequence(last, epoch.compacted_last_sequence)) ||
             epoch.first_sequence == 0 || epoch.first_sequence == 18446744073709551615 ||
-            (epoch.first_sequence == 1 && (epoch.compacted_last_sequence != 0 || epoch.phase == USAGE_EPOCH_COMPACTING)) ||
-            (epoch.first_sequence > 1 && (epoch.compacted_last_sequence < epoch.first_sequence ||
+            (epoch.first_sequence == 1 && (epoch.phase == USAGE_EPOCH_COMPACTING ||
+                (epoch.compacted_last_sequence != 0 && epoch.phase != USAGE_EPOCH_RETIRING))) ||
+            (epoch.first_sequence > 1 && (epoch.compacted_last_sequence < epoch.first_sequence - 1 ||
             epoch.compacted_last_sequence == 18446744073709551615)) { return false; }
         for previous in manifest.epochs {
             if bytes_eq(previous.id, canonical) { return false; }
@@ -155,7 +156,9 @@ fn managed_usage_read_manifest(directory: const u8[:], gateway_id: const u8[:], 
     let acknowledged = managed_usage_ack_position(manifest);
     for i in manifest.epochs.len {
         let epoch .= manifest.epochs[i];
-        if epoch.first_sequence <= 1 { continue; }
+        // Whole-segment ACK can retire a never-compacted epoch at sequence 1.
+        // Its checkpoint still carries the final sequence until GC completes.
+        if epoch.first_sequence == 1 && epoch.compacted_last_sequence == 0 { continue; }
         if epoch.phase == USAGE_EPOCH_RETIRING {
             if acknowledged < 0 || i > acknowledged ||
                 (i == acknowledged && manifest.acknowledged_sequence != epoch.compacted_last_sequence) { return false; }
@@ -254,8 +257,10 @@ fn managed_usage_prepare_cleanup(
     var changed = false;
     for i in manifest.epochs.len {
         let epoch .= manifest.epochs[i];
-        if bytes_eq(epoch.id, active) { continue; }
-        if i < acknowledged || (active.len == 0 && epoch.last_sequence == 0) {
+        // The uploader owns BEGIN IMMEDIATE while compacting, including the writer's
+        // segment. Keep its header and next sequence even after a complete ACK.
+        let writing = bytes_eq(epoch.id, active);
+        if i < acknowledged || (active.len == 0 && epoch.last_sequence == epoch.first_sequence - 1) {
             epoch.phase = USAGE_EPOCH_RETIRING;
             changed = true;
             continue;
@@ -280,9 +285,11 @@ fn managed_usage_prepare_cleanup(
             sequence++;
             offset = end + 1;
         }
-        if manifest.acknowledged_sequence == sequence - 1 {
+        if manifest.acknowledged_sequence == sequence - 1 && !writing {
+            epoch.compacted_last_sequence = sequence - 1;
             epoch.phase = USAGE_EPOCH_RETIRING;
         } else {
+            if manifest.acknowledged_sequence == sequence - 1 { boundary = raw.len; }
             if boundary < 0 { return false, false; }
             epoch.first_sequence = manifest.acknowledged_sequence + 1;
             epoch.compacted_last_sequence = sequence - 1;
@@ -412,7 +419,9 @@ fn managed_usage_recover(
             offset = end + 1;
         }
         epoch.last_sequence = sequence - 1;
-        if epoch.compacted_last_sequence != 0 && epoch.last_sequence != epoch.compacted_last_sequence { return false; }
+        if epoch.compacted_last_sequence != 0 &&
+            (epoch.last_sequence < epoch.compacted_last_sequence ||
+            (epoch.phase == USAGE_EPOCH_COMPACTING && epoch.last_sequence != epoch.compacted_last_sequence)) { return false; }
         if i == active_ack_epoch && (manifest.acknowledged_sequence + 1 < epoch.first_sequence ||
             manifest.acknowledged_sequence >= sequence) { return false; }
         if epoch.phase != USAGE_EPOCH_READY {
@@ -434,6 +443,73 @@ fn managed_usage_recover(
     return true;
 }
 
+// A start cannot reach the budget ledger until the writer transaction commits.
+// If the process died after appending it, the previous cursor still points to
+// its first byte. Remove only that exact, complete, unacknowledged start.
+// Never undo a terminal here: a durable terminal closes its pending request.
+fn managed_usage_recover_start(cfg: GatewayConfig&, manifest: ManagedUsageManifest&) -> bool {
+    if !cfg.managed_platform_configured || manifest.epochs.len == 0 { return true; }
+    let budget = cfg_str(cfg, cfg.budget_state_file);
+    if budget.len == 0 { return true; }
+    let path = str(budget, ".runtime.sqlite");
+    if !file_exists(path) { return true; }
+    let db = db_open(path);
+    if db == 0 { return false; }
+    defer db_close(db);
+    // A first boot or interrupted table recreation may legitimately lack
+    // either table. A present but unreadable writer must not be discarded.
+    let exists = stmt_prepare(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('platform_pending_usage','managed_usage_writer') HAVING count(*)=2;");
+    if exists == 0 { return false; }
+    let found = stmt_step(exists);
+    stmt_finalize(exists);
+    if found != 1 { return found == 0; }
+    let query = stmt_prepare(db, "SELECT boot_epoch,segment,offset,next_sequence FROM managed_usage_writer WHERE id=1;");
+    if query == 0 { return false; }
+    defer stmt_finalize(query);
+    let status = stmt_step(query);
+    if status != 1 { return status == 0; }
+    var epoch: u8[>..] = []; var segment: u8[>..] = [];
+    if !stmt_col_text(query, 0, epoch) || !stmt_col_text(query, 1, segment) { return false; }
+    let offset = stmt_col_i64(query, 2);
+    let sequence = stmt_col_i64(query, 3);
+    if offset <= 0 || sequence <= 0 { return false; }
+    for item in manifest.epochs {
+        if item.phase != USAGE_EPOCH_READY || !bytes_eq(epoch, item.id) { continue; }
+        let file = managed_usage_path(cfg_str(cfg, cfg.usage_dir), item.file);
+        // State and volume paths may change on restore. Match the epoch
+        // filename, but only ever open the file in the current manifest.
+        if !ends_with(segment, str("/", item.file)) { return false; }
+        if stat_size(file, false) <= offset ||
+            (bytes_eq(epoch, manifest.acknowledged_epoch) && manifest.acknowledged_sequence >= sequence as! u64) {
+            return true;
+        }
+        var raw: u8[>..] = [];
+        if read_private_state(file, cfg.managed_usage_max_bytes, raw) != 1 || raw.len <= offset { return false; }
+        if raw[offset - 1] != '\n' || find_byte(raw, '\n', offset) != raw.len - 1 { return true; }
+        let line = raw[offset..raw.len - 1];
+        if !managed_usage_verify_record(line, manifest.gateway_id, epoch, sequence as! u64) { return true; }
+        var doc: json::Node[>..] = []; var decoded: u8[>..] = [];
+        let record, _ = json::parse(line, doc, decoded);
+        let encoded, _ = json::as_string(json::member(record, "payload_base64"));
+        var payload: u8[>..] = [];
+        if !b64_decode(encoded, payload) { return false; }
+        var items: json::Node[>..] = []; var text: u8[>..] = [];
+        let event, _ = json::parse(payload, items, text);
+        let kind, _ = json::as_string(json::member(event, "kind"));
+        let schema, _ = json::as_string(json::member(event, "schema"));
+        if !bytes_eq(schema, PLATFORM_USAGE_SCHEMA) || !bytes_eq(kind, "request-started") { return true; }
+        let id, ok = json::as_string(json::member(event, "request_id"));
+        let pending = stmt_prepare(db, "SELECT 1 FROM platform_pending_usage WHERE gateway=?1 AND request=?2;");
+        if pending == 0 { return false; }
+        defer stmt_finalize(pending);
+        if !ok || !stmt_bind_text(pending, 1, manifest.gateway_id) || !stmt_bind_text(pending, 2, id) { return false; }
+        let present = stmt_step(pending);
+        if present != 0 { return present == 1; }
+        return write_private_state(file, raw[..offset]) == 1;
+    }
+    return true;
+}
+
 fn managed_usage_open(cfg: GatewayConfig&, spool: UsageSpool&) -> bool {
     let dir = cfg_str(cfg, cfg.usage_dir);
     if dir.len == 0 { return true; }
@@ -451,6 +527,7 @@ fn managed_usage_open(cfg: GatewayConfig&, spool: UsageSpool&) -> bool {
     var id: u8[>..] = [];
     var manifest = ManagedUsageManifest { .. };
     if !snapshot_uuid(cfg_str(cfg, cfg.gateway_id), id) || !managed_usage_read_manifest(dir, id, manifest) ||
+        !managed_usage_recover_start(cfg, manifest) ||
         !managed_usage_recover(dir, manifest, cfg.managed_usage_max_bytes, spool) { return false; }
     let can_cleanup, cleanup = managed_usage_prepare_cleanup(dir, manifest, "", cfg.managed_usage_max_bytes);
     if !can_cleanup || (cleanup && !managed_usage_persist_checkpoint(dir, manifest, true)) { return false; }
@@ -490,10 +567,24 @@ fn managed_usage_open(cfg: GatewayConfig&, spool: UsageSpool&) -> bool {
     return true;
 }
 
+fn managed_usage_status_read(db: u64, current: ManagedUsageActive&) -> bool {
+    if !managed_usage_active_read(db, current) { return false; }
+    if current.writable { return true; }
+    // Append and compaction change the segment before committing its new offset.
+    // Recheck a negative result under the same writer lock, keeping healthy
+    // probes read-only and still reporting persistent file/offset mismatches.
+    if !db_exec(db, "BEGIN IMMEDIATE;") { return false; }
+    current.boot_epoch.clear();
+    current.segment.clear();
+    current.ack_epoch.clear();
+    current.oldest_epoch.clear();
+    let ok = managed_usage_active_read(db, current);
+    return db_exec(db, "ROLLBACK;") && ok;
+}
+
 fn managed_usage_status_json(spool: UsageSpool&, gateway_id: const u8[:], db: u64, out: u8[>..]&) {
     var current = ManagedUsageActive { .. };
-    let writable = managed_usage_active_read(db, current) && current.writable;
-    let current_epoch = bytes_eq(current.boot_epoch, spool.managed_boot_epoch);
+    let current_epoch = managed_usage_status_read(db, current) && bytes_eq(current.boot_epoch, spool.managed_boot_epoch);
     out.append("{\"gateway_id\":");
     write_json_string(out, gateway_id);
     out.append(",\"boot_epoch\":");
@@ -524,7 +615,7 @@ fn managed_usage_status_json(spool: UsageSpool&, gateway_id: const u8[:], db: u6
     format(out, if current_epoch { current.reserved_bytes } else { 0 });
     out.append(",\"capacity_bytes\":");
     format(out, spool.managed_capacity);
-    out.append(if writable && current_epoch { ",\"writable\":true}" }
+    out.append(if current.writable && current_epoch { ",\"writable\":true}" }
         else { ",\"writable\":false,\"reason\":\"Managed usage event writes are unavailable\"}" });
 }
 
@@ -565,7 +656,7 @@ fn managed_usage_prepare_runtime(db: u64, spool: UsageSpool&) -> bool {
         stmt_bind_i64(stmt, 4, spool.managed_retained_bytes) && stmt_bind_i64(stmt, 5, spool.managed_retained_records) &&
         stmt_bind_i64(stmt, 6, spool.managed_capacity) && stmt_bind_text(stmt, 7, spool.managed_ack_epoch) &&
         stmt_bind_text(stmt, 8, str(spool.managed_ack_sequence)) && stmt_bind_text(stmt, 9, spool.managed_oldest_epoch) &&
-        stmt_bind_text(stmt, 10, str(spool.managed_oldest_sequence)) && stmt_step(stmt) == 0;
+        stmt_bind_text(stmt, 10, str(spool.managed_oldest_sequence)) && stmt_step(stmt) == 0 && db_changes(db) == 1;
 }
 
 fn managed_usage_active_read(db: u64, current: ManagedUsageActive&) -> bool {
@@ -615,7 +706,7 @@ fn managed_usage_active_write(db: u64, current: ManagedUsageActive&) -> bool {
         stmt_bind_i64(stmt, 5, current.reserved_bytes) &&
         stmt_bind_i64(stmt, 6, if current.writable { 1 } else { 0 }) && stmt_bind_text(stmt, 7, current.ack_epoch) &&
         stmt_bind_text(stmt, 8, str(current.ack_sequence)) && stmt_bind_text(stmt, 9, current.oldest_epoch) &&
-        stmt_bind_text(stmt, 10, str(current.oldest_sequence)) && stmt_step(stmt) == 0;
+        stmt_bind_text(stmt, 10, str(current.oldest_sequence)) && stmt_step(stmt) == 0 && db_changes(db) == 1;
 }
 
 fn managed_usage_encode_record(
@@ -648,6 +739,7 @@ fn managed_usage_encode_record(
 fn managed_usage_write_events(
     db: u64, gateway_id: const u8[:], first_id: const u8[:], first: const u8[:],
     second_id: const u8[:], second: const u8[:], reservation_delta: i64,
+    platform_id: const u8[:] = "", request_fields: const u8[:] = "", debit_fields: const u8[:] = "",
 ) -> bool {
     if db == 0 || !db_exec(db, "BEGIN IMMEDIATE;") { return false; }
     var committed = false;
@@ -672,14 +764,9 @@ fn managed_usage_write_events(
         count = 2;
     }
     if body.len > remaining - next_reserved { return false; }
-    let saved = append_private_state(current.segment, current.offset, body);
-    if saved != 1 {
-        if saved < 0 {
-            current.writable = false;
-            if managed_usage_active_write(db, current) { committed = db_exec(db, "COMMIT;"); }
-        }
-        return false;
-    }
+    if platform_id.len > 0 && !platform_pending_update(db, gateway_id, platform_id, request_fields, debit_fields,
+        reservation_delta > 0, true) { return false; }
+    let offset = current.offset;
     current.offset += body.len;
     if current.retained_records == 0 {
         current.oldest_epoch.append(current.boot_epoch);
@@ -689,7 +776,21 @@ fn managed_usage_write_events(
     current.retained_bytes += body.len;
     current.retained_records += count;
     current.reserved_bytes = next_reserved;
-    if !managed_usage_active_write(db, current) || !db_exec(db, "COMMIT;") { return false; }
+    // Check start-side database writes before touching the file. The SQLite
+    // transaction stays open until the append itself is durable.
+    let starting = platform_id.len > 0 && reservation_delta > 0;
+    if starting && !managed_usage_active_write(db, current) { return false; }
+    let saved = append_private_state(current.segment, offset, body);
+    if saved != 1 {
+        if saved < 0 {
+            // The journal change must not commit without the file append.
+            let _ = db_exec(db, "ROLLBACK;");
+            committed = true;
+            let _ = db_exec(db, "UPDATE managed_usage_writer SET writable=0 WHERE id=1;");
+        }
+        return false;
+    }
+    if (!starting && !managed_usage_active_write(db, current)) || !db_exec(db, "COMMIT;") { return false; }
     committed = true;
     return true;
 }

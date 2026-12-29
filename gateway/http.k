@@ -5,6 +5,8 @@ import net;
 import os;
 import channel;
 
+const HTTP_BUFFERED_BODY_LIMIT: i64 = 64 * 1024 * 1024;
+
 struct Transport {
     net_fd: i64 = -1,
     tls_ssl: u64 = 0,
@@ -1275,15 +1277,18 @@ fn http_client_request_timeout(
     body_limit: i64 = -1,
     tls_unverified: bool = false,
     absolute_deadline: bool = false,
+    cancel_on_shutdown: u64 = 0,
 ) -> bool {
     let use_tls, host, port, path = parse_url_parts(url);
     if port <= 0 || host.len == 0 { return false; }
 
     // A zero absolute timeout leaves the provider operation open until completion or process shutdown.
-    let stop_on_signal = absolute_deadline && timeout_ms == 0;
-    let t = if stop_on_signal { 0 } else { clamp(timeout_ms, 100, 300000) };
-    let deadline = if absolute_deadline && !stop_on_signal { timeout_deadline_ns(clock_ns(), t) } else { 0 };
-    let fd = if stop_on_signal { tcp_connect_interruptible(host, port) }
+    let unbounded = absolute_deadline && timeout_ms == 0;
+    let stop_on_signal = unbounded || cancel_on_shutdown != 0;
+    let t = if unbounded { 0 } else { clamp(timeout_ms, 100, 300000) };
+    let deadline = if absolute_deadline && !unbounded { timeout_deadline_ns(clock_ns(), t) } else { 0 };
+    let fd = if unbounded { tcp_connect_interruptible(host, port) }
+        else if cancel_on_shutdown != 0 { tcp_connect_cancellable(host, port, min(t, 5000), deadline, cancel_on_shutdown) }
         else { tcp_connect_until(host, port, min(t, 5000), deadline) };
     if fd <= 0 { return false; }
     if !absolute_deadline && !net_raw_set_nonblock((fd - 1) as! u64, false) {

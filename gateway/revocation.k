@@ -313,7 +313,9 @@ fn revocation_access(
             revoked[existing].through_generation = change.through_generation;
         }
     }
-    if !revocation_write_ledger(pa.managed_budget_path, spent, update, revoked) {
+    var compacted: u8[>..] = [];
+    if !platform_budget_compact(spent, now, compacted) ||
+        !revocation_write_ledger(pa.managed_budget_path, compacted, update, revoked) {
         platform_budget_disable();
         return 503;
     }

@@ -106,9 +106,61 @@ fn platform_budget_same_lease(old: json::Node?, next: json::Node?) -> bool {
     return old_known && known && old_requests == requests;
 }
 
+// Both revocation refreshes and debits rewrite the same ledger. Reclaim
+// expired windows on either path, including the first refresh after restart.
+fn platform_budget_copy_history(
+    spending: const u8[:], spent: json::Node?, receipt: PlatformBudgetReceipt&, now: i64,
+    out: u8[>..]&, entries: i64&,
+) -> bool {
+    if !spent { return false; }
+    out.push('{');
+    var reader = json::reader(spending);
+    entries = 0;
+    // The parsed children and the raw byte ranges follow the same input order.
+    // Advance them together so expiry checks stay linear in ledger size.
+    var item = spent.first;
+    json::each_member(reader) { id =>
+        let _ = json::peek(reader);
+        let begin = reader.pos;
+        json::skip(reader);
+        var replaced = false;
+        for lease in receipt.leases {
+            if bytes_eq(id, lease.id) { replaced = true; }
+        }
+        if !replaced {
+            // Keep unknown formats and a full day of history for clock skew and
+            // restart. Leases outside this grace period cannot pass admission.
+            var expiry: i64 = 0;
+            let prior = json::member(item, "lease");
+            if platform_json_timestamp(json::member(prior, "expires_at"), expiry) &&
+                expiry > 0 && expiry <= now - 86400000000 { replaced = true; }
+        }
+        if item { item .= item.next; }
+        if !replaced {
+            if entries > 0 { out.push(','); }
+            entries++;
+            write_json_string(out, id);
+            out.push(':');
+            out.append(spending[begin..reader.pos]);
+        }
+    };
+    return json::finish(reader);
+}
+
+fn platform_budget_compact(spending: const u8[:], now: i64, out: u8[>..]&) -> bool {
+    var doc: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let spent, _ = json::parse(spending, doc, decoded);
+    var empty = PlatformBudgetReceipt { .. };
+    var entries = 0;
+    if !platform_object(spent) || !platform_budget_copy_history(spending, spent, empty, now, out, entries) { return false; }
+    out.push('}');
+    return true;
+}
+
 fn platform_budget_prepare_spending(
     spending: const u8[:], lease_json: const u8[:], receipt: PlatformBudgetReceipt&,
-    cost: i64, out: u8[>..]&,
+    cost: i64, out: u8[>..]&, now: i64,
 ) -> i32 {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
@@ -129,26 +181,8 @@ fn platform_budget_prepare_spending(
         if cost > lease.requests - lease.used { return 429; }
         lease.used += cost;
     }
-    out.push('{');
-    var reader = json::reader(spending);
     var entries = 0;
-    json::each_member(reader) { id =>
-        let _ = json::peek(reader);
-        let begin = reader.pos;
-        json::skip(reader);
-        var replaced = false;
-        for lease in receipt.leases {
-            if bytes_eq(id, lease.id) { replaced = true; }
-        }
-        if !replaced {
-            if entries > 0 { out.push(','); }
-            entries++;
-            write_json_string(out, id);
-            out.push(':');
-            out.append(spending[begin..reader.pos]);
-        }
-    };
-    if !json::finish(reader) { return 503; }
+    if !platform_budget_copy_history(spending, spent, receipt, now, out, entries) { return 503; }
     for lease in receipt.leases {
         if entries > 0 { out.push(','); }
         entries++;
@@ -174,7 +208,7 @@ fn platform_check_revocation(last: RevocationUpdate&, revoked: RevocationChange[
 
 fn platform_budget_debit(
     cfg: GatewayConfig&, gateway_id: const u8[:], credential: json::Node&, operation: const u8[:],
-    leases: json::Node?, cost: i64, out: PlatformBudgetReceipt&,
+    leases: json::Node?, cost: i64, out: PlatformBudgetReceipt&, db: u64, invocation: PlatformInvocation&,
 ) -> i32 {
     platform_budget_enter();
     defer platform_budget_leave();
@@ -198,17 +232,23 @@ fn platform_budget_debit(
         return 503;
     }
     var next: u8[>..] = [];
-    let debit = platform_budget_prepare_spending(spent, raw_leases, out, cost, next);
+    let debit = platform_budget_prepare_spending(spent, raw_leases, out, cost, next, now);
     if debit != 200 { return debit; }
-    if !revocation_write_ledger(path, next, last, revoked) {
-        platform_budget_disable();
-        return 503;
-    }
     out.charged_at = now;
     out.expires_at = out.leases[0].expires_at;
     for lease in out.leases {
         out.starts_at = max(out.starts_at, lease.starts_at);
         out.expires_at = min(out.expires_at, lease.expires_at);
+    }
+    // Serialize the durable start and terminal space reservation with the
+    // debit. A full or unavailable usage writer must leave the ledger untouched.
+    if !platform_write_usage(db, gateway_id, invocation, out, "", 0, 0) { return 503; }
+    if !revocation_write_ledger(path, next, last, revoked) {
+        platform_budget_disable();
+        if !platform_write_usage(db, gateway_id, invocation, out, "failed", 503, 0) {
+            write_stderr("kgateway: could not record failed platform debit\n");
+        }
+        return 503;
     }
     return 200;
 }
