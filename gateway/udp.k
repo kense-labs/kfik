@@ -304,7 +304,7 @@ thread_fn udp_proxy_worker(args: UdpProxyArgs) {
         handles.clear();
         for session in sessions.items { handles.push(session.upstream_fd); }
         ready.resize(handles.len, 0);
-        while drain_udp_tail_open(started, clock_ns()) && drain_relay_open(true, stream_drain_deadline(), clock_ns()) {
+        while drain_udp_tail_open(started, stream_drain_deadline(), clock_ns(), UDP_DRAIN_BUDGET_NS) {
             if socket_poll_read_ready(handles, ready, 10) < 0 { break; }
             for si in sessions.items.len {
                 if ready[si] != 0 {

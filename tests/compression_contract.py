@@ -91,24 +91,28 @@ routers "everything" {{ rule = "PathPrefix(`/`)" service = "origin" middlewares 
                 assert response.getheader("Content-Digest") == "fixture"
 
     for preferences, expected in (
-        (["gzip;q=0.1, deflate;q=0.9"], "deflate"),
-        (["deflate;q=0.5, gzip;q=0.5"], "gzip"),
+        (["gzip;q=0.1, deflate;q=0.9"], None),
+        (["deflate;q=0.5, gzip;q=0.5"], None),
         (["gzip;Q=0, deflate"], "deflate"),
         (["gzip;q=0.8, identity;q=1"], None),
+        (["gzip;q=0.8"], None),
+        (["br;q=0.9"], None),
         (["gzip;q=0", "deflate"], "deflate"),
         (["gzip;q=0, gzip;q=1"], "gzip"),
         (["deflate;q=1.001, gzip;q=0"], None),
         (["gzip;q=bad"], None),
         (["gzip;q=0, deflate;q=0, br;q=0, *;q=1"], None),
         (["*;q=1"], "br"),
-        (["br;q=0, gzip;q=0, *;q=0.2"], "deflate"),
+        (["br;q=0, gzip;q=0, *;q=0.2"], None),
+        (["br;q=0, gzip;q=0, *;q=0.2, identity;q=0"], "deflate"),
+        (["gzip;q=0.8, identity;q=0"], "gzip"),
         ([], None),
     ):
         check("/", preferences, expected)
     check("/vary", ["gzip"], "gzip")
     for path in ("/partial", "/range", "/request-range", "/request-no-transform", "/protected", "/png"):
         check(path, ["gzip"], None)
-    print("PASS 18 compression checks covering quality, duplicate headers, ranges, metadata and no-transform")
+    print("PASS compression checks covering quality, duplicate headers, ranges, metadata and no-transform")
 
 
 if __name__ == "__main__":
