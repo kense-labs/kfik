@@ -64,6 +64,7 @@ jobs:
           [[ "$SOAK_SECONDS" =~ ^[0-9]+$ ]] && (( SOAK_SECONDS >= 86400 ))
           [[ "$KFI_SOAK_MAX_RSS_DRIFT_KIB" =~ ^[0-9]+$ ]]
           [[ "$KFI_SOAK_MAX_FD_DRIFT" =~ ^[0-9]+$ ]]
+          (( $(nproc) >= 8 ))
           test -n "$KFI_SOAK_HARDWARE_ID"
           for digest in "$KFI_SOAK_KFIK_SHA256" "$KFI_SOAK_UPSTREAM_SHA256" \
               "$KFI_SOAK_LOAD_SHA256" "$KFI_SOAK_OHA_SHA256"; do
