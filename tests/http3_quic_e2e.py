@@ -14,6 +14,7 @@ Exercises real curl --http3-only (OpenSSL 3.5+ / nghttp3) against live kfik inst
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import base64
 import gzip
 import hashlib
 import json
@@ -475,6 +476,14 @@ def main():
         root = Path(td)
         cert_def, key_def = gen_cert(root, "default", "default.local")
         cert_alpha, key_alpha = gen_cert(root, "alpha", "alpha.local")
+        static_body = b"precompressed static body\n" * 20
+        static_root = root / "static"
+        static_root.mkdir()
+        (static_root / "pre.txt").write_bytes(static_body)
+        (static_root / "pre.txt.gz").write_bytes(gzip.compress(static_body, mtime=0))
+        (static_root / "pre.txt.br").write_bytes(base64.b64decode(
+            "HwcCAMRj7DvL3mJz9SCPcEKbrjBN5c5IcRezZKhUfVA="
+        ))
 
         # 8. Fail-closed CLI validation: protocol = "http3" without TLS rejected
         bad_cfg = root / "bad_h3.acl"
@@ -545,6 +554,11 @@ services "llm_svc" {{
   }}
 }}
 
+services "static_files" {{
+  static_root = "{static_root}"
+  static_precompressed = true
+}}
+
 middlewares "zip" {{
   type = "compress"
   min_size = 64
@@ -563,6 +577,12 @@ routers "compressed" {{
   rule = "Path(`/compressed`)"
   service = "be1"
   middlewares = ["zip"]
+  entrypoints = ["web"]
+}}
+
+routers "static_pre" {{
+  rule = "Path(`/pre.txt`)"
+  service = "static_files"
   entrypoints = ["web"]
 }}
 
@@ -655,6 +675,51 @@ routers "llm" {{
             check_compressed("br;q=1, gzip;q=0, identity;q=0", "br")
             check_compressed("gzip;q=0.2, br;q=0.9, identity;q=0", "br")
             check_compressed("br;q=0.2, gzip;q=0.9, identity;q=0", "gzip")
+
+            def check_static_precompressed(accept_encoding, expected_encoding):
+                r = run_curl([
+                    "--http3-only", "-D", "-",
+                    "-H", f"Accept-Encoding: {accept_encoding}",
+                    f"https://127.0.0.1:{dual_port}/pre.txt",
+                ])
+                assert r.returncode == 0, f"H3 static compression request failed: {r.stderr.decode()}"
+                headers, body = parse_h3_response(r.stdout)
+                assert headers.get("content-encoding") == [expected_encoding], headers
+                assert "accept-encoding" in ",".join(headers.get("vary", [])).lower(), headers
+                if expected_encoding == "gzip":
+                    decoded = gzip.decompress(body)
+                else:
+                    decoded = subprocess.run(
+                        ["brotli", "--decompress", "--stdout"],
+                        input=body,
+                        stdout=subprocess.PIPE,
+                        check=True,
+                    ).stdout
+                assert decoded == static_body
+
+            check_static_precompressed("br;q=0.9, gzip;q=0.2, identity;q=0", "br")
+            check_static_precompressed("br;q=0, gzip;q=0.9, identity;q=0", "gzip")
+            r_static_plain = run_curl([
+                "--http3-only", "-D", "-",
+                "-H", "Accept-Encoding: br, gzip",
+                "-H", "Cache-Control: no-transform",
+                f"https://127.0.0.1:{dual_port}/pre.txt",
+            ])
+            assert r_static_plain.returncode == 0, r_static_plain.stderr.decode()
+            plain_headers, plain_body = parse_h3_response(r_static_plain.stdout)
+            assert "content-encoding" not in plain_headers and plain_body == static_body, plain_headers
+            r_static_range = run_curl([
+                "--http3-only", "-D", "-",
+                "-H", "Accept-Encoding: br, gzip",
+                "-H", "Range: bytes=0-7",
+                f"https://127.0.0.1:{dual_port}/pre.txt",
+            ])
+            assert r_static_range.returncode == 0, r_static_range.stderr.decode()
+            range_headers, range_body = parse_h3_response(r_static_range.stdout)
+            assert r_static_range.stdout.startswith(b"HTTP/3 206")
+            assert "content-encoding" not in range_headers
+            assert range_headers.get("content-range") == ["bytes 0-7/520"]
+            assert range_body == static_body[:8]
 
             for request_header in ("Range: bytes=0-10", "Cache-Control: no-transform"):
                 r_skip = run_curl([
