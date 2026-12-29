@@ -199,6 +199,9 @@ jobs:
     name: GitHub Release
     needs: [build, publish-oci]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -222,6 +225,37 @@ jobs:
           cd release
           cat ./*.sha256 > SHA256SUMS
           sha256sum --check --strict SHA256SUMS
+
+      - name: Install cosign for release asset signatures
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        with:
+          cosign-release: v3.1.7
+
+      - name: Sign and verify release assets
+        run: |
+          set -euo pipefail
+          identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}"
+          flags=(--certificate-identity "$identity" --certificate-oidc-issuer https://token.actions.githubusercontent.com)
+          mkdir -p evidence
+          printf '%s\n' "$identity" > evidence/release-asset-signing-identity.txt
+          for asset in release/*.tar.gz release/*.sha256 release/SHA256SUMS; do
+            bundle="$asset.sigstore.json"
+            cosign sign-blob --yes --bundle "$bundle" "$asset"
+            cosign verify-blob --bundle "$bundle" "${flags[@]}" "$asset" > /dev/null
+            test -s "$bundle"
+            printf '%s\n' "$asset" >> evidence/release-assets-signed.txt
+          done
+
+      - name: Upload release asset signature evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-asset-signatures-${{ github.ref_name }}
+          path: |
+            evidence/release-asset-signing-identity.txt
+            evidence/release-assets-signed.txt
+            release/*.sigstore.json
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Generate release notes
         run: |
