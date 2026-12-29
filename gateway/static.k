@@ -429,14 +429,19 @@ fn static_serve_request_ex(
         let identity_q = compression_quality_for(req, COMPRESSION_IDENTITY);
         let br_path = str(base_path, ".br");
         let gzip_path = str(base_path, ".gz");
-        if br_q > 0 && br_q >= gzip_q && br_q >= identity_q && file_exists(br_path) {
+        let gzip_available = gzip_q > 0 && file_exists(gzip_path);
+        if br_q > 0 && (!gzip_available || br_q >= gzip_q) && br_q >= identity_q && file_exists(br_path) {
             selected_path.clear();
             selected_path.append(br_path);
             selected_encoding.append("br");
-        } else if gzip_q > 0 && gzip_q >= identity_q && file_exists(gzip_path) {
+        } else if gzip_available && gzip_q >= identity_q {
             selected_path.clear();
             selected_path.append(gzip_path);
             selected_encoding.append("gzip");
+        } else if identity_q == 0 {
+            out_resp.status_code = 406;
+            static_push_hdr(out_resp, "vary", "Accept-Encoding");
+            return 406;
         }
     }
     let using_precompressed = selected_encoding.len > 0;

@@ -118,6 +118,15 @@ fn box_refresh_backends(cfg: GatewayConfig&, pool: BalancerPool&, db: u64, idx: 
 
 fn box_set_backends(cfg: GatewayConfig&, pool: BalancerPool&, idx: i64, endpoints: const u8[:]) -> bool {
     if bytes_eq(endpoints, cfg_str(cfg, cfg.services[idx].box_endpoints)) { return false; }
+    // One bounded, reusable region per dynamic service. Server URLs refer
+    // directly to subspans of this region instead of growing the config arena.
+    if endpoints.len > 65536 { return false; }
+    if !cfg.services[idx].box_storage_allocated {
+        cfg.services[idx].box_endpoints.off = cfg.buf.len;
+        var space: u8[>..] = []; space.resize(65536, 0); cfg.buf.append(space);
+        cfg.services[idx].box_storage_allocated = true;
+    }
+    let base = cfg.services[idx].box_endpoints.off;
     let configured = cfg.services[idx].box_static_server_count;
     let previous_count = cfg.services[idx].server_count;
     var count = configured;
@@ -133,15 +142,16 @@ fn box_set_backends(cfg: GatewayConfig&, pool: BalancerPool&, idx: i64, endpoint
         }
         if duplicate { continue; }
         if count >= previous_count || !bytes_eq(candidate, cfg_str(cfg, cfg.services[idx].servers[count].url)) {
-            cfg.services[idx].servers[count] = ServerCfg { url: arena_push(cfg.buf, candidate), weight: 1 };
             box_reset_backend(pool, idx, count);
         }
+        cfg.services[idx].servers[count] = ServerCfg { url: Span { off: base + end - candidate.len, len: candidate.len }, weight: 1 };
         count++;
     }
     cfg.services[idx].server_count = count;
     pool.all_single_backend = false;
     pool.worker_dirty = true;
-    cfg.services[idx].box_endpoints = arena_push(cfg.buf, endpoints);
+    copy_from(cfg.buf[base..base + endpoints.len], endpoints);
+    cfg.services[idx].box_endpoints.len = endpoints.len;
     for i in count..previous_count {
         box_reset_backend(pool, idx, i);
     }
@@ -404,10 +414,11 @@ fn scale_reconcile_service(
 
     var inflight: i64 = 0;
     var last_active_us: i64 = 0;
-    concurrency_snapshot(ms, sname, inflight, last_active_us);
+    var queued: i64 = 0;
+    if !service_load_snapshot(ms, sname, inflight, queued, last_active_us) { return false; }
     let pol = service_scaling_policy(svc);
     let cooldown_from = if k8s { last_scale_up_us } else { max(last_scale_up_us, last_active_us) };
-    let dec = autoscaler_compute_desired(pol, inflight, 0, cur_obs.replicas, last_active_us, cooldown_from, now_us);
+    let dec = autoscaler_compute_desired(pol, inflight, queued, cur_obs.replicas, last_active_us, cooldown_from, now_us);
 
     if dec.desired_replicas == cur_obs.replicas {
         box_copy_state(cur_obs, out_obs);
@@ -619,6 +630,29 @@ fn providers_strip_dynamic_blocks(raw_cfg: const u8[:], out: u8[>..]&) {
     acl_replace_marked_block(tmp, docker_begin_mark(), docker_end_mark(), "", out);
 }
 
+// On restart compare polls with the last published blocks, including the
+// case where the first successful result is empty and withdraws a route.
+fn providers_restore_blocks(cfg: GatewayConfig&, raw: const u8[:], discovery: u8[>..]&, docker: u8[>..]&) {
+    discovery.clear();
+    docker.clear();
+    if cfg.discovery_enabled || cfg.kubernetes_enabled {
+        let _ = acl_extract_marked_block(raw, disc_begin_mark(), disc_end_mark(), discovery);
+    }
+    if cfg.docker_enabled {
+        let _ = acl_extract_marked_block(raw, docker_begin_mark(), docker_end_mark(), docker);
+    }
+}
+
+fn scale_replace_text(buf: u8[>..]&, spans: Span[16]&, slot: i64, text: const u8[:]) {
+    var next: u8[>..] = [];
+    for i in 16 {
+        let value = if i == slot { text } else { span_slice(buf, spans[i]) };
+        spans[i] = arena_push(next, value);
+    }
+    buf.clear();
+    buf.append(next);
+}
+
 fn providers_emit_scale_update(
     svc_name: const u8[:],
     replicas: i64,
@@ -661,12 +695,14 @@ thread_fn providers_worker(args: ProvidersWorkerArgs) {
     var last_disc_block: u8[>..] = [];
     var last_disc_us: i64 = 0;
     var last_kube_block: u8[>..] = [];
-    if cfg.kubernetes_enabled {
-        let _ = acl_extract_marked_block(args.cfg_text, disc_begin_mark(), disc_end_mark(), last_kube_block);
-    }
     var last_kube_us: i64 = 0;
     var last_docker_block: u8[>..] = [];
     var last_docker_us: i64 = 0;
+    if cfg.kubernetes_enabled {
+        providers_restore_blocks(cfg, args.cfg_text, last_kube_block, last_docker_block);
+    } else {
+        providers_restore_blocks(cfg, args.cfg_text, last_disc_block, last_docker_block);
+    }
 
     // Track per-service Box state across ticks (name hashes map up to 16 services)
     var box_hashes: u64[16] = [0; 16];
@@ -685,6 +721,7 @@ thread_fn providers_worker(args: ProvidersWorkerArgs) {
     while !stop_requested() {
         // Apply any config updates (keep latest)
         var got_cfg_upd = false;
+        var discovery_changed = false;
         var latest_cfg: u8[>..] = [];
         loop {
             let cu, ok = qpoll<ProviderCfgUpdate>();
@@ -699,17 +736,25 @@ thread_fn providers_worker(args: ProvidersWorkerArgs) {
             var next_cfg = GatewayConfig { .. };
             var nerr: u8[>..] = [];
             if parse_and_validate_gateway_config(stripped_cfg, next_cfg, nerr) {
+                // A provider toggle discards the combined discovery overlay
+                // during reload. Republish even when the remaining list is unchanged.
+                discovery_changed = cfg.discovery_enabled != next_cfg.discovery_enabled ||
+                    cfg.kubernetes_enabled != next_cfg.kubernetes_enabled;
+                last_disc_us = 0;
+                last_docker_us = 0;
                 gateway_config_reset(cfg);
                 var rerr: u8[>..] = [];
                 let _ = parse_and_validate_gateway_config(stripped_cfg, cfg, rerr);
                 providers_sync_db(cfg, args.runtime_db_path, worker_ms, last_db_path);
                 box_count = 0;
+                box_op_buf.clear(); box_last_eps_buf.clear();
+                box_op_spans = [Span { .. }; 16];
+                box_last_eps_spans = [Span { .. }; 16];
                 last_kube_us = 0;
             }
         }
 
         let now_us = now_unix_us();
-        var discovery_changed = false;
 
         // Discovery poll
         if cfg.discovery_seed_count > 0 {
@@ -806,7 +851,7 @@ thread_fn providers_worker(args: ProvidersWorkerArgs) {
                 if scale_reconcile_service(cfg, si, worker_ms, kube, scale_up_us, now_us, new_op, obs, scaled) {
                     box_scale_up_us[bslot] = scale_up_us;
                     if new_op.len > 0 {
-                        box_op_spans[bslot] = arena_push(box_op_buf, new_op);
+                        scale_replace_text(box_op_buf, box_op_spans, bslot, new_op);
                     }
                     let op_s = span_slice(box_op_buf, box_op_spans[bslot]);
                     let eps_s = span_slice(obs.buf, obs.endpoints_nl);
@@ -817,7 +862,7 @@ thread_fn providers_worker(args: ProvidersWorkerArgs) {
                     if scaled || obs.replicas != box_last_rep[bslot] || obs.ready_replicas != box_last_ready[bslot] || !bytes_eq(eps_s, prev_eps) {
                         box_last_rep[bslot] = obs.replicas;
                         box_last_ready[bslot] = obs.ready_replicas;
-                        box_last_eps_spans[bslot] = if eps_s.len > 0 { arena_push(box_last_eps_buf, eps_s) } else { Span { .. } };
+                        scale_replace_text(box_last_eps_buf, box_last_eps_spans, bslot, eps_s);
                         providers_emit_scale_update(sname, obs.replicas, obs.ready_replicas, rev_s, op_s, now_us);
                     }
                 }

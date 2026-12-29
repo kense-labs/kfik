@@ -117,6 +117,16 @@ def exercise(binary, temp):
         encoded, gz_wire = fetch("/fallback.txt", body=None, return_body=True,
                                  **{"Accept-Encoding": "br, gzip"})
         assert encoded["Content-Encoding"] == "gzip" and gzip.decompress(gz_wire) == pre_body
+        (assets / "pre.txt.gz").unlink()
+        encoded, selected = fetch("/pre.txt", body=None, return_body=True,
+                                  **{"Accept-Encoding": "gzip, br;q=0.8, identity;q=0"})
+        assert encoded["Content-Encoding"] == "br" and selected == br_wire
+        fetch("/pre.txt", status=406, body=None, **{"Accept-Encoding": "gzip, identity;q=0"})
+        fetch("/pre.txt", status=406, body=None, **{"Accept-Encoding": "*;q=0"})
+        fetch("/pre.txt", body=pre_body, **{"Accept-Encoding": "*;q=0, identity;q=0.1"})
+        encoded, selected = fetch("/pre.txt", body=None, return_body=True,
+                                  **{"Accept-Encoding": "*;q=0, br;q=0.5"})
+        assert encoded["Content-Encoding"] == "br" and selected == br_wire
         encoded, plain_wire = fetch("/index.txt", body=blob, return_body=True,
                                     **{"Accept-Encoding": "br"})
         assert encoded.get("Content-Encoding") is None and plain_wire == blob

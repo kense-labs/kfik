@@ -53,6 +53,9 @@ root struct MiddlewareState {
     circuits: CircuitEntry[>..] = [],
     token_windows: TokenWindow[>..] = [],
     concurrencies: ConcurrencyEntry[>..] = [],
+    pending_releases: ConcurrencyEntry[>..] = [],
+    pending_keys: u8[>..] = [],
+    pending_grants: InferenceSettlement[>..] = [],
     scale_obs_buf: u8[>..] = [],
     scale_obs: ScaleObsEntry[>..] = [],
     static_cache_db: u64 = 0,
@@ -62,9 +65,20 @@ root struct MiddlewareState {
     static_bytes: i64 = 0,
     static_seq: i64 = 0,
     revision_seq: i64 = 0,
+    mirror_sequences: i64[>..] = [],
+    next_mirror_warning: i64 = 0,
     static_hits: i64 = 0,
     static_misses: i64 = 0,
     static_evictions: i64 = 0,
+}
+
+fn mirror_sample(ms: MiddlewareState&, percentage: i64, route: i64 = 0) -> bool {
+    // Separate route sequences avoid aliasing with interleaved request patterns.
+    if route < 0 || percentage <= 0 { return false; }
+    if percentage >= 100 { return true; }
+    if ms.mirror_sequences.len <= route { ms.mirror_sequences.resize(route + 1, 0); }
+    ms.mirror_sequences[route] = (ms.mirror_sequences[route] + 37) % 100;
+    return ms.mirror_sequences[route] < percentage;
 }
 
 fn middleware_open_rl_db(ms: MiddlewareState&, db_path: const u8[:]) -> bool {
@@ -385,8 +399,10 @@ fn cb_record_outcome(
         if !db_exec(db, "BEGIN IMMEDIATE;") { return; }
         let kh_i = kh as! i64;
         if success {
-            let _ = cb_db_upsert(db, kh_i, 0, 0);
-            let _ = db_exec(db, "COMMIT;");
+            if !cb_db_upsert(db, kh_i, 0, 0) || !db_exec(db, "COMMIT;") {
+                let _ = db_exec(db, "ROLLBACK;");
+                write_stderr("kgateway: could not reset circuit breaker\n");
+            }
             return;
         }
         var fails: i64 = 0;
@@ -578,11 +594,18 @@ fn compression_clamp_quality(raw: i64) -> i64
     return raw;
 }
 
+// An explicit identity preference wins. Only a zero wildcard excludes
+// implicit identity, while a positive wildcard leaves its default q=1.
+fn compression_identity_quality(identity: i64, wildcard: i64) -> i64 {
+    if identity >= 0 { return identity; }
+    return if wildcard == 0 { 0 } else { 1000 };
+}
+
 fn compression_quality_for(req: HttpMessage&, target: i32) -> i64
     requires target >= 1 && target <= 4
 {
     var explicit: i64 = -1;
-    var wildcard: i64 = 0;
+    var wildcard: i64 = -1;
     for i in req.h_names.len {
         let key = msg_str(req, req.h_names[i]);
         if !ascii_eq_ignore_case(key, "Accept-Encoding") { continue; }
@@ -602,15 +625,13 @@ fn compression_quality_for(req: HttpMessage&, target: i32) -> i64
                 (target == 2 && ascii_eq_ignore_case(token, "deflate")) ||
                 (target == COMPRESSION_IDENTITY && ascii_eq_ignore_case(token, "identity"));
             if matches { explicit = max(explicit, q); }
-            else if bytes_eq(token, "*") && target != COMPRESSION_IDENTITY { wildcard = max(wildcard, q); }
+            else if bytes_eq(token, "*") { wildcard = max(wildcard, q); }
         }
     }
     if target == COMPRESSION_IDENTITY {
-        // Identity is implicitly acceptable at q=1 unless an explicit
-        // identity token overrides it. Wildcards do not override identity.
-        return if explicit >= 0 { explicit } else { 1000 };
+        return compression_identity_quality(explicit, wildcard);
     }
-    return if explicit >= 0 { explicit } else { wildcard };
+    return if explicit >= 0 { explicit } else { max(0, wildcard) };
 }
 
 // Zero skips the middleware. Identity still needs Vary on eligible responses.
@@ -627,7 +648,7 @@ fn choose_compression_encoding(req: HttpMessage&) -> i32
     var gzip: i64 = -1;
     var deflate: i64 = -1;
     var identity: i64 = -1;
-    var wildcard: i64 = 0;
+    var wildcard: i64 = -1;
     for i in req.h_names.len {
         let key = msg_str(req, req.h_names[i]);
         if ascii_eq_ignore_case(key, "Range") { return 0; }
@@ -650,10 +671,11 @@ fn choose_compression_encoding(req: HttpMessage&) -> i32
             else if bytes_eq(token, "*") { wildcard = max(wildcard, q); }
         }
     }
+    identity = compression_identity_quality(identity, wildcard);
+    wildcard = max(0, wildcard);
     if br < 0 { br = wildcard; }
     if gzip < 0 { gzip = wildcard; }
     if deflate < 0 { deflate = wildcard; }
-    if identity < 0 { identity = 1000; }
     if br > 0 && br >= gzip && br >= deflate && br >= identity { return COMPRESSION_BROTLI; }
     if gzip > 0 && gzip >= deflate && gzip >= identity { return 1; }
     if deflate > 0 && deflate >= identity { return 2; }
@@ -868,14 +890,14 @@ fn token_limit_reserve(
     let db = middleware_lock_policy_db(ms);
     defer middleware_unlock_policy_db(ms);
     if db != 0 {
-        if !db_exec(db, "BEGIN IMMEDIATE;") { return true; }
+        if !db_exec(db, "BEGIN IMMEDIATE;") { return false; }
         let kh_i = kh as! i64;
         var db_win: i64 = 0;
         var db_toks: i64 = 0;
         let qrc = tpm_db_query(db, kh_i, db_win, db_toks);
         if qrc < 0 {
             let _ = db_exec(db, "ROLLBACK;");
-            return true;
+            return false;
         }
         let cur = if qrc == 0 || db_win != win { 0 } else { db_toks };
         if cur >= max_tpm || (cur + eff_est > max_tpm) {
@@ -884,7 +906,7 @@ fn token_limit_reserve(
         }
         if !tpm_db_upsert(db, kh_i, win, cur + eff_est) || !db_exec(db, "COMMIT;") {
             let _ = db_exec(db, "ROLLBACK;");
-            return true;
+            return false;
         }
         return true;
     }
@@ -915,7 +937,7 @@ fn token_limit_reconcile(ms: MiddlewareState&, key: const u8[:], delta_tokens: i
         var db_win: i64 = 0;
         var db_toks: i64 = 0;
         let qrc = tpm_db_query(db, kh_i, db_win, db_toks);
-        if qrc < 0 {
+        if qrc <= 0 || db_win != win {
             let _ = db_exec(db, "ROLLBACK;");
             return;
         }
@@ -928,14 +950,12 @@ fn token_limit_reconcile(ms: MiddlewareState&, key: const u8[:], delta_tokens: i
     }
     for i in ms.token_windows.len {
         if ms.token_windows[i].key_hash == kh {
-            let cur = if ms.token_windows[i].window_min != win { 0 } else { ms.token_windows[i].tokens };
+            if ms.token_windows[i].window_min != win { return; }
+            let cur = ms.token_windows[i].tokens;
             ms.token_windows[i].window_min = win;
             ms.token_windows[i].tokens = max(0, cur + delta_tokens);
             return;
         }
     }
-    if delta_tokens > 0 {
-        if ms.token_windows.len > 4096 { ms.token_windows.clear(); }
-        ms.token_windows.push(TokenWindow { key_hash: kh, window_min: win, tokens: delta_tokens });
-    }
+
 }

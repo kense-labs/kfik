@@ -309,10 +309,37 @@ fn kube_scale_response(response: HttpMessage&, state: BoxReplicaState&) -> bool 
         return false;
     }
     state.replicas = replicas;
-    state.ready_replicas = replicas;
+    // Scale.spec is desired capacity. Only report explicit ready counts.
+    let ready_node = json::member(json::member(data, "status"), "readyReplicas");
+    // A nonempty deployment can have no ready pods, or readiness may be
+    // inaccessible. Preserve that distinction through the status API.
+    let actual, known = json::as_i64(json::member(json::member(data, "status"), "replicas"));
+    state.ready_replicas = if known && actual == 0 { 0 } else { -1 };
+    if ready_node {
+        let ready, valid = json::as_i64(ready_node);
+        if !valid || ready < 0 || ready > 2147483647 { return false; }
+        state.ready_replicas = ready;
+    }
     state.has_revision = true;
     state.revision = arena_push(state.buf, revision);
     return true;
+}
+
+fn kube_observe_ready(client: KubernetesClient&, scale_path: const u8[:], timeout: i64, state: BoxReplicaState&) {
+    // Scale.status.replicas also includes unready pods. Deployment.status
+    // supplies the ready count when the service account can read it.
+    if state.ready_replicas >= 0 { return; }
+    var response = HttpMessage { .. };
+    if !kube_request(client, "GET", scale_path[..scale_path.len - 6], "", timeout, response) ||
+        response.status_code != 200 || response.body.len > 1048576 { return; }
+    var doc: json::Node[>..] = []; var strings: u8[>..] = [];
+    let item, _ = json::parse(msg_str(response, response.body), doc, strings);
+    let status = json::member(item, "status");
+    if !platform_object(status) { return; }
+    let count = json::member(status, "readyReplicas");
+    if !count { state.ready_replicas = 0; return; }
+    let ready, ok = json::as_i64(count);
+    if ok && ready >= 0 && ready <= 2147483647 { state.ready_replicas = ready; }
 }
 
 fn kube_scale_get(
@@ -321,8 +348,9 @@ fn kube_scale_get(
     var response = HttpMessage { .. };
     var path: u8[>..] = [];
     kube_scale_path(ns, service, path);
-    return kube_request(client, "GET", path, "", timeout, response) &&
-        kube_scale_response(response, state);
+    if !kube_request(client, "GET", path, "", timeout, response) || !kube_scale_response(response, state) { return false; }
+    kube_observe_ready(client, path, timeout, state);
+    return true;
 }
 
 fn kube_scale_patch(
@@ -339,8 +367,10 @@ fn kube_scale_patch(
     var response = HttpMessage { .. };
     var path: u8[>..] = [];
     kube_scale_path(ns, service, path);
-    return kube_request(client, "PATCH", path, patch, timeout, response) &&
-        kube_scale_response(response, observed) && observed.replicas == desired;
+    if !kube_request(client, "PATCH", path, patch, timeout, response) ||
+        !kube_scale_response(response, observed) || observed.replicas != desired { return false; }
+    kube_observe_ready(client, path, timeout, observed);
+    return true;
 }
 
 fn kube_namespace(cfg: GatewayConfig&) -> const u8[:] {

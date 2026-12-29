@@ -273,6 +273,8 @@ fn admission_check_and_reserve(
     let project = span_slice(pa.buf, rec.project);
     let env_name = span_slice(pa.buf, rec.env_name);
 
+    var generated_id: u8[>..] = [];
+    if !uuid_v4(generated_id) { out_err.append("reservation identifier unavailable"); return 503, -1; }
     // Check 3-tier budgets before mutating (transactional SQLite when budget_db is attached)
     if pa.budgets.len > 0 && pa.policy_reader != 0 && pa.budget_db == 0 {
         out_err.append("budget store unavailable");
@@ -346,7 +348,7 @@ fn admission_check_and_reserve(
             out_err.append("budget store commit failed");
             return 503, -1;
         }
-        let _ = uuid_v4(out_res_id);
+        out_res_id.append(generated_id);
         return 200, found_idx;
     }
 
@@ -378,7 +380,7 @@ fn admission_check_and_reserve(
             pa.budgets[i].used_requests += 1;
         }
     }
-    let _ = uuid_v4(out_res_id);
+    out_res_id.append(generated_id);
     return 200, found_idx;
 }
 

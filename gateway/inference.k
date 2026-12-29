@@ -86,6 +86,7 @@ fn openai_fast_scan_large_body(
         let kend = json_skip_string(body, p);
         if kend < 0 { return 0; }
         let key = body[p + 1..kend - 1];
+        if find_byte(key, '\\') >= 0 { return 0; }
         p = json_skip_ws(body, kend);
         if p >= body.len || body[p] != ':' { return 0; }
         p = json_skip_ws(body, p + 1);

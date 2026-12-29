@@ -60,7 +60,7 @@ def request(url, *, body=None, token=None, method=None, extra_headers=None):
 
 
 @contextlib.contextmanager
-def gateway(binary, config, node_address, log_path):
+def gateway(binary, config, node_address, log_path, *, with_process=False):
     with log_path.open("wb") as log:
         process = subprocess.Popen(
             [str(binary), "--config", str(config)],
@@ -86,7 +86,7 @@ def gateway(binary, config, node_address, log_path):
                 assert health["mode"] == "cloud-managed", health
                 for counter in ("uptime_secs", "active_connections", "total_requests"):
                     assert isinstance(health[counter], int) and health[counter] >= 0
-                yield health
+                yield process if with_process else health
                 return
             raise AssertionError(f"{binary} exited with {process.returncode}")
         except Exception as error:
@@ -237,7 +237,7 @@ routers "test" {{ rule = "Path(`{path}`)" service = "test" }}
         assert json.loads(state.read_text())["phase"] == "applied"
         # The full unsigned revision range is part of the persisted wire contract.
         latest = envelope(
-            gateway_id, (1 << 64) - 1, winner["revision"], acl("/expired"),
+            gateway_id, (1 << 64) - (2 if writer == reader else 1), winner["revision"], acl("/expired"),
             duration=timedelta(seconds=3),
         )
         assert api("/snapshots/apply", body=latest)["ready"]
@@ -247,6 +247,15 @@ routers "test" {{ rule = "Path(`{path}`)" service = "test" }}
             assert time.monotonic() < deadline
             time.sleep(0.05)
         assert request(edge + "/expired")[0] == 503
+    if writer == reader:
+        with gateway(reader, config, node, directory / "expired-restart.log"):
+            assert api(select(latest))["state"] == "expired"
+            assert request(edge + "/expired")[0] == 503
+            assert api("/snapshots/apply", body=latest, expected=422)["ready"] is False
+            replacement = envelope(gateway_id, latest["revision"] + 1, latest["revision"], acl("/replacement"))
+            assert api("/snapshots/apply", body=replacement)["ready"]
+            assert request(edge + "/replacement") == (200, b"managed route active")
+            print("PASS GW-34 expired snapshot restart accepted a higher revision")
     print(f"PASS {writer} -> {reader} managed snapshot API and journal exchange")
 
 

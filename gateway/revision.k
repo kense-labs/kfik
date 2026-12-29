@@ -92,6 +92,14 @@ fn revision_update_acl_weights(
         return false;
     }
 
+    if rev_count < 1 || rev_count > 8 { out_err.append("expected 1 to 8 revision weights"); return false; }
+    for i in rev_count {
+        for j in i {
+            if bytes_eq(span_slice(rev_buf, rev_names[i]), span_slice(rev_buf, rev_names[j])) {
+                out_err.append("duplicate revision weight"); return false;
+            }
+        }
+    }
     let svc .= cfg.services[svc_idx];
     var next_pcts: i64[8] = [0; 8];
     var total_w: i64 = 0;
@@ -104,8 +112,8 @@ fn revision_update_acl_weights(
                 break;
             }
         }
-        if w < 0 {
-            out_err.append("traffic_percent must be non-negative");
+        if w < 0 || w > 100 {
+            out_err.append("traffic_percent must be in [0,100]");
             return false;
         }
         next_pcts[ri] = w;

@@ -142,7 +142,7 @@ fn snapshot_digest_error(digest: const u8[:]) -> const u8[:] {
     return "";
 }
 
-fn snapshot_envelope_error(envelope: ManagedSnapshotEnvelope&, now: i64, err: u8[>..]&) {
+fn snapshot_envelope_error(envelope: ManagedSnapshotEnvelope&, now: i64, err: u8[>..]&, recovering: bool = false) {
     let meta .= envelope.meta;
     if !bytes_eq(envelope.schema, SNAPSHOT_SCHEMA) && !bytes_eq(envelope.schema, "kfik.managed-snapshot.v1") && !bytes_eq(envelope.schema, SNAPSHOT_LEGACY_SCHEMA) {
         err.append("Unsupported managed snapshot schema ");
@@ -167,7 +167,7 @@ fn snapshot_envelope_error(envelope: ManagedSnapshotEnvelope&, now: i64, err: u8
             err.append("Managed snapshot validity must not exceed 24 hours");
         } else if meta.issued_at > now + SNAPSHOT_CLOCK_SKEW_US {
             err.append("Managed snapshot issue time exceeds the 5-minute clock-skew allowance");
-        } else if meta.expires_at <= now {
+        } else if !recovering && meta.expires_at <= now {
             err.append("Managed snapshot has expired");
         }
     }
@@ -408,7 +408,7 @@ fn snapshot_entrypoints_match(current: GatewayConfig&, candidate: GatewayConfig&
         for field in old_fields.len {
             if !bytes_eq(cfg_str(current, old_fields[field]), cfg_str(candidate, new_fields[field])) { return false; }
         }
-        if old.require_client_cert != new.require_client_cert || old.tls13 != new.tls13 || old.acme != new.acme ||
+        if old.http3 != new.http3 || old.require_client_cert != new.require_client_cert || old.tls13 != new.tls13 || old.acme != new.acme ||
             old.acme_staging != new.acme_staging || old.sni_cert_count != new.sni_cert_count ||
             old.allowed_ip_count != new.allowed_ip_count || old.max_connections != new.max_connections { return false; }
         for j in old.sni_cert_count {
@@ -688,7 +688,7 @@ fn snapshot_initialize_v1(store: ManagedSnapshotStore&, cfg: GatewayConfig&, err
         return false;
     }
     let now = now_unix_us();
-    snapshot_envelope_error(envelope, now, err);
+    snapshot_envelope_error(envelope, now, err, true);
     if err.len > 0 { return false; }
     if applied_phase && (applied_at < envelope.meta.issued_at || applied_at > now + SNAPSHOT_CLOCK_SKEW_US) {
         err.append("Invalid managed snapshot journal applied_at");
@@ -697,7 +697,7 @@ fn snapshot_initialize_v1(store: ManagedSnapshotStore&, cfg: GatewayConfig&, err
     var candidate = GatewayConfig { .. };
     if snapshot_validate_config(envelope, cfg, candidate, err) != 200 { return false; }
     if !snapshot_commit_v1(store, cfg, envelope, applied_at, err) { return false; }
-    if prepared_phase { store.prepared_schema.append(envelope.schema); }
+    if prepared_phase && envelope.meta.expires_at > now { store.prepared_schema.append(envelope.schema); }
     return true;
 }
 

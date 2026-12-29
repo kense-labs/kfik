@@ -112,3 +112,29 @@ fn inference_grant_budget(
     committed = true;
     return decision;
 }
+
+// One entry per outstanding completion. Pop only after the transaction commits.
+struct InferenceSettlement {
+    key: Span,
+    grant: ManagedInferenceGrant,
+    reservation: i64,
+    actual: i64,
+}
+
+fn inference_retry_settlements(ms: MiddlewareState&) {
+    while ms.pending_grants.len > 0 {
+        let due .= ms.pending_grants[ms.pending_grants.len - 1];
+        var unused: i64 = 0;
+        if inference_grant_budget(ms.rl_db, span_slice(ms.pending_keys, due.key), due.grant, due.reservation, due.actual, true, unused) != 200 { return; }
+        while ms.pending_keys.len > due.key.off { ms.pending_keys.pop(); }
+        ms.pending_grants.pop();
+    }
+}
+
+fn inference_settle(ms: MiddlewareState&, key: const u8[:], grant: ManagedInferenceGrant&, reservation: i64, actual: i64) {
+    var unused: i64 = 0;
+    if inference_grant_budget(ms.rl_db, key, grant, reservation, actual, true, unused) == 200 { return; }
+    var due = InferenceSettlement { key: arena_push(ms.pending_keys, key), grant: grant, reservation: reservation, actual: actual, .. };
+    ms.pending_grants.push(due);
+    write_stderr("kgateway: deferring inference settlement until database recovery\n");
+}

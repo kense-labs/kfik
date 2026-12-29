@@ -1869,6 +1869,7 @@ fn execute_edge_forward(client: Transport, capture_only: bool, req: HttpMessage&
     if !distributed_fallback && forwarding.phase <= EDGE_WAIT_SERVICE {
         if cfg.services[svc_idx].container_concurrency > 0 && !conc_acquired {
             let svc = cfg.services[svc_idx];
+            let capacity = service_concurrency_capacity(mw_state, cfg, svc);
             var acquired = false;
             if h2_conn {
                 acquired = forwarding.phase == 0 && concurrency_try_acquire(mw_state, svc_name, svc.container_concurrency, now_unix_us());
@@ -1884,7 +1885,7 @@ fn execute_edge_forward(client: Transport, capture_only: bool, req: HttpMessage&
                     return true;
                 }
             } else {
-                acquired = concurrency_acquire_wait(mw_state, svc_name, svc.container_concurrency, svc.max_queue_ms, now_unix_us());
+                acquired = concurrency_acquire_wait(mw_state, svc_name, capacity, cfg, svc, now_unix_us());
             }
             if !acquired {
                 if tpm_reserved > 0 { token_limit_reconcile(mw_state, tpm_key, -tpm_reserved, now_unix_us()); }

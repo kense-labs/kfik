@@ -103,6 +103,8 @@ routers "everything" {{ rule = "PathPrefix(`/`)" service = "origin" middlewares 
         (["gzip;q=bad"], None),
         (["gzip;q=0, deflate;q=0, br;q=0, *;q=1"], None),
         (["*;q=1"], "br"),
+        (["*;q=0, gzip;q=0.5"], "gzip"),
+        (["*;q=0, gzip;q=0.5, identity;q=1"], None),
         (["br;q=0, gzip;q=0, *;q=0.2"], None),
         (["br;q=0, gzip;q=0, *;q=0.2, identity;q=0"], "deflate"),
         (["gzip;q=0.8, identity;q=0"], "gzip"),

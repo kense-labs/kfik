@@ -20,33 +20,47 @@ root struct ManagedServiceStore {
     items: ManagedServiceBinding[>..] = [],
 }
 
-fn managed_services_save(store: ManagedServiceStore&) -> bool {
+fn managed_services_copy(store: ManagedServiceStore&, other: ManagedServiceStore&) {
+    other.state_file = copy(store.state_file);
+    other.buf = copy(store.buf);
+    other.items = copy(store.items);
+}
+
+fn managed_services_publish(
+    store: ManagedServiceStore&, staged: ManagedServiceStore&, snap: ManagedSnapshotStore&,
+    cfg: GatewayConfig&, err: u8[>..]&,
+) -> bool {
+    var acl: u8[>..] = [];
+    managed_services_render_acl(staged, snap.acl_text, acl);
+    var candidate = GatewayConfig { .. };
+    if !snapshot_validate_cas(snap, cfg, snap.generation, acl, candidate, err) { return false; }
+    // A restart between the two atomic writes must still see the bindings
+    // belonging to the durable snapshot. Keep exactly one rollback image.
+    var previous: u8[>..] = [];
+    if snap.state_file.len > 0 { managed_services_list_json(store, previous); }
+    if !managed_services_save(staged, snap.generation + 1, previous) {
+        err.append("could not save managed services"); return false;
+    }
+    if !snapshot_commit_cas(snap, cfg, candidate, acl, err) {
+        if !managed_services_save(store) { err.append(" and failed to restore managed service state"); }
+        return false;
+    }
+    managed_services_copy(staged, store);
+    return true;
+}
+
+fn managed_services_save(store: ManagedServiceStore&, generation: i64 = 0, previous: const u8[:] = "") -> bool {
     if store.state_file.len == 0 { return true; }
     var raw: u8[>..] = [];
-    raw.append("{\"bindings\":[");
-    var first = true;
-    for i in store.items.len {
-        let b .= store.items[i];
-        if !b.active { continue; }
-        if !first { raw.push(','); }
-        first = false;
-        raw.append("{\"id\":");
-        write_json_string(raw, span_slice(store.buf, b.id));
-        raw.append(",\"path_prefix\":");
-        write_json_string(raw, span_slice(store.buf, b.path_prefix));
-        raw.append(",\"upstream\":");
-        write_json_string(raw, span_slice(store.buf, b.upstream));
-        if b.canary_weight > 0 {
-            raw.append(",\"canary_upstream\":");
-            write_json_string(raw, span_slice(store.buf, b.canary_upstream));
-            raw.append(",\"canary_weight\":");
-            format(raw, b.canary_weight);
-        }
-        raw.append(",\"strip_prefix\":");
-        raw.append(if b.strip_prefix { "true" } else { "false" });
+    managed_services_list_json(store, raw);
+    if previous.len > 0 {
+        raw.pop();
+        raw.append(",\"snapshot_generation\":");
+        format(raw, generation);
+        raw.append(",\"previous\":");
+        raw.append(previous);
         raw.push('}');
     }
-    raw.append("]}");
     var pretty: u8[>..] = [];
     if !pretty_json(raw, pretty) { return false; }
     if !write_file_atomic(store.state_file, pretty) { return false; }
@@ -54,7 +68,7 @@ fn managed_services_save(store: ManagedServiceStore&) -> bool {
     return true;
 }
 
-fn managed_services_init(store: ManagedServiceStore&, state_path: const u8[:]) -> bool {
+fn managed_services_init(store: ManagedServiceStore&, state_path: const u8[:], generation: i64 = -1) -> bool {
     store.state_file.clear();
     store.state_file.append(state_path);
     store.buf.clear();
@@ -66,8 +80,11 @@ fn managed_services_init(store: ManagedServiceStore&, state_path: const u8[:]) -
     var dec: u8[>..] = [];
     let root, _ = json::parse(content, doc, dec);
     if !root { return false; }
-    let arr = json::member(root, "bindings");
-    if !arr { return true; }
+    let target, versioned = json::as_i64(json::member(root, "snapshot_generation"));
+    let rollback = versioned && generation >= 0 && generation < target;
+    let bindings = if rollback { json::member(root, "previous") } else { root };
+    let arr = json::member(bindings, "bindings");
+    if !arr || !platform_array(arr) { return false; }
     var ch = arr.first;
     while ch {
         let id, iok = json::as_string(json::member(ch, "id"));
@@ -90,7 +107,9 @@ fn managed_services_init(store: ManagedServiceStore&, state_path: const u8[:]) -
         }
         ch .= ch.next;
     }
-    return true;
+    // Remove an abandoned candidate before any unrelated revision can
+    // advance the snapshot to its generation.
+    return !rollback || managed_services_save(store);
 }
 
 fn managed_services_upsert_canary(

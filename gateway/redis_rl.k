@@ -4,14 +4,21 @@ import std;
 import net;
 
 // Parses redis://[user:pass@]host[:port][/db].
-fn parse_redis_url(
+fn parse_redis_url(url: const u8[:], out_host: u8[>..]&, out_port: i32&, out_pass: u8[>..]&, out_db: i64&) -> bool {
+    var user: u8[>..] = [];
+    return parse_redis_endpoint(url, out_host, out_port, user, out_pass, out_db);
+}
+
+fn parse_redis_endpoint(
     url: const u8[:],
     out_host: u8[>..]&,
     out_port: i32&,
+    out_user: u8[>..]&,
     out_pass: u8[>..]&,
     out_db: i64&,
 ) -> bool {
     out_host.clear();
+    out_user.clear();
     out_pass.clear();
     out_port = 6379;
     out_db = 0;
@@ -38,6 +45,7 @@ fn parse_redis_url(
         let auth = auth_host[..at];
         let colon = find_byte(auth, ':');
         if colon >= 0 {
+            out_user.append(auth[..colon]);
             out_pass.append(auth[colon + 1..]);
         } else {
             out_pass.append(auth);
@@ -127,7 +135,8 @@ fn redis_rate_limit_check(
     var pass: u8[>..] = [];
     var port: i32 = 6379;
     var db_num: i64 = 0;
-    if !parse_redis_url(redis_url, host, port, pass, db_num) {
+    var user: u8[>..] = [];
+    if !parse_redis_endpoint(redis_url, host, port, user, pass, db_num) {
         return if fail_open { 200 } else { 503 };
     }
 
@@ -143,10 +152,11 @@ fn redis_rate_limit_check(
     var roff: i64 = 0;
     var rline: u8[>..] = [];
 
-    if pass.len > 0 {
+    if user.len > 0 || pass.len > 0 {
         var acmd: u8[>..] = [];
-        acmd.append("*2\r\n");
+        acmd.append(if user.len > 0 { "*3\r\n" } else { "*2\r\n" });
         resp_append_bulk(acmd, "AUTH");
+        if user.len > 0 { resp_append_bulk(acmd, user); }
         resp_append_bulk(acmd, pass);
         if !transport_write_all(t, acmd) || !resp_read_line(t, rbuf, roff, rline) || rline.len == 0 || rline[0] == '-' {
             return if fail_open { 200 } else { 503 };

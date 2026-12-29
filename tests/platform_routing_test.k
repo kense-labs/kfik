@@ -229,6 +229,7 @@ thread_fn mock_redis_resp2(args: RedisMockArgs) {
             let n = kgateway::transport_read(t, buf, 4096);
             if n <= 0 { break; }
             if kgateway::find_bytes(buf, "$4\r\nAUTH\r\n") >= 0 && kgateway::find_bytes(buf, "$4\r\nEVAL\r\n") < 0 {
+                assert(kgateway::find_bytes(buf, "*3\r\n$4\r\nAUTH\r\n$6\r\nsample\r\n") >= 0);
                 assert(kgateway::find_bytes(buf, "$7\r\nsecpass\r\n") >= 0);
                 let _ = kgateway::transport_write_all(t, "+OK\r\n");
                 buf.clear();
@@ -261,6 +262,11 @@ fn test_redis_resp2_rate_limiter() {
     assert(kgateway::parse_redis_url("redis://default:secpass@127.0.0.1:6379/2", host, port, pass, db_num));
     assert(kgateway::bytes_eq(host, "127.0.0.1") && port == 6379 && kgateway::bytes_eq(pass, "secpass") && db_num == 2);
 
+    var named: u8[>..] = [];
+    assert(kgateway::parse_redis_endpoint("redis://sample:fixture@localhost/1", host, port, named, pass, db_num));
+    assert(kgateway::bytes_eq(named, "sample"));
+    assert(kgateway::parse_redis_endpoint("redis://:fixture@localhost/1", host, port, named, pass, db_num));
+    assert(named.len == 0);
     let rl_l = net::listen_tcp("127.0.0.1", 0);
     let be_l = net::listen_tcp("127.0.0.1", 0);
     assert(rl_l > 0 && be_l > 0);
@@ -273,7 +279,7 @@ fn test_redis_resp2_rate_limiter() {
     var acl: u8[>..] = [];
     acl.append("middlewares \"rl-red\" {\n");
     acl.append("  kind = \"rate_limit_redis\"\n");
-    acl.append("  redis_url = \"redis://:secpass@127.0.0.1:");
+    acl.append("  redis_url = \"redis://sample:secpass@127.0.0.1:");
     format(acl, rport);
     acl.append("/1\"\n");
     acl.append("  rate = 2\n  burst = 2\n  key_prefix = \"e2e:\"\n  redis_fail_open = false\n");

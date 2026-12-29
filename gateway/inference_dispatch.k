@@ -348,14 +348,14 @@ fn managed_inference_admit(
         format(key, limit);
     }
     var retry = 0;
+    inference_retry_settlements(mw);
     let permitted = inference_grant_budget(mw.rl_db, key, grant, reservation, -1, false, retry);
     if permitted != 200 {
         return managed_inference_error(client, capture, req, response, permitted, extra_resp, stats, started, retry);
     }
     var actual = -1;
     defer if !deferred_to_relay {
-        var unused = 0;
-        let _ = inference_grant_budget(mw.rl_db, key, grant, reservation, actual, true, unused);
+        inference_settle(mw, key, grant, reservation, actual);
     };
     var status: i32 = 0;
     if endpoint == 1 {
