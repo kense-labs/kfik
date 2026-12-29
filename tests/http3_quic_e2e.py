@@ -580,7 +580,7 @@ routers "llm" {{
 
             # 2b. HTTP/3 must preserve gRPC-style response trailers after DATA.
             r_grpc = run_curl([
-                "--http3-only", "--trailers", "-D", "-",
+                "--http3-only", "-D", "-",
                 f"https://127.0.0.1:{dual_port}/grpc/status",
             ])
             assert r_grpc.returncode == 0, f"H3 gRPC trailer request failed: {r_grpc.stderr.decode()}"
