@@ -124,7 +124,10 @@ A client on the surviving node issues one fresh GET to each Service every
 while other calls are pending. The preferred route must have matching node
 hints. The default route must exercise both endpoints during the outage.
 
-Inspect failures/requests.jsonl and failures/traffic.json. Detection starts
+Inspect failures/requests.jsonl and failures/traffic.json. The report also
+contains an `optimization` object with `loss_rate_before_pct`,
+`loss_rate_after_pct`, `recovery_time_before_seconds` and
+`recovery_time_after_seconds`. Detection starts
 just before the worker freeze and includes the three-second propagation wait
 after both endpoint lists converge. Loss is the fraction of failed requests
 started in that window. Recovery is measured from the freeze marker to the

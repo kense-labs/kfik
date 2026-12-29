@@ -138,6 +138,7 @@ e2e e2e-native:
 	python3 tests/edge_idle_connections.py $(E2E_BIN)
 	python3 tests/http1_edge_readiness.py $(E2E_BIN)
 	python3 tests/http1_edge_readiness.py $(E2E_BIN) --tls
+	python3 tests/health_probe_timeout.py $(E2E_BIN)
 	python3 tests/tunnel_flow.py $(E2E_BIN)
 	python3 tests/http1_active_connections.py $(E2E_BIN)
 	python3 tests/h2_idle_connections.py $(E2E_BIN)

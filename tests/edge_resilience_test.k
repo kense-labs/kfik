@@ -110,6 +110,13 @@ fn test_config_and_validation() {
     assert(cfg.entrypoints[0].allowed_ip_count == 1);
     assert(kgateway::bytes_eq(kgateway::cfg_str(cfg, cfg.services[1].failover_service), "backup"));
     assert(cfg.services[1].buffer_enabled && cfg.services[1].buffer_size == 1 && cfg.services[1].buffer_timeout_secs == 1);
+    assert(kgateway::health_probe_timeout_ms(cfg.services[0]) == 2500);
+    var short_probe = kgateway::ServiceCfg { connect_timeout_ms: 8000, health_interval_ms: 200, .. };
+    assert(kgateway::health_probe_timeout_ms(short_probe) == 100);
+    var connect_bound_probe = kgateway::ServiceCfg { connect_timeout_ms: 400, health_interval_ms: 5000, .. };
+    assert(kgateway::health_probe_timeout_ms(connect_bound_probe) == 400);
+    var cap_probe = kgateway::ServiceCfg { connect_timeout_ms: 10000, health_interval_ms: 10000, .. };
+    assert(kgateway::health_probe_timeout_ms(cap_probe) == 2500);
 
     // Unknown failover service -> validation failure
     var bad1: u8[>..] = [];
