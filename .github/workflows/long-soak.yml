@@ -1,0 +1,143 @@
+name: Dedicated hardware long soak
+
+on:
+  workflow_dispatch:
+    inputs:
+      architecture:
+        description: Dedicated runner architecture
+        required: true
+        default: amd64
+        type: choice
+        options:
+          - amd64
+          - arm64
+      soak_seconds:
+        description: Soak duration in seconds, at least 86400
+        required: true
+        default: '86400'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dedicated-long-soak-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    name: Dedicated ${{ inputs.architecture }} long soak
+    runs-on: [self-hosted, linux, kfik-dedicated-soak]
+    timeout-minutes: 1470
+    env:
+      EXPECTED_ARCHITECTURE: ${{ inputs.architecture }}
+      SOAK_SECONDS: ${{ inputs.soak_seconds }}
+      KFI_SOAK_HARDWARE_ID: ${{ secrets.KFI_SOAK_HARDWARE_ID }}
+      KFI_SOAK_KFIK_SHA256: ${{ secrets.KFI_SOAK_KFIK_SHA256 }}
+      KFI_SOAK_UPSTREAM_SHA256: ${{ secrets.KFI_SOAK_UPSTREAM_SHA256 }}
+      KFI_SOAK_LOAD_SHA256: ${{ secrets.KFI_SOAK_LOAD_SHA256 }}
+      KFI_SOAK_OHA_SHA256: ${{ secrets.KFI_SOAK_OHA_SHA256 }}
+      KFI_SOAK_KFIK: /opt/kfik-soak/kfik
+      KFI_SOAK_UPSTREAM: /opt/kfik-soak/protocol_benchmark_upstream
+      KFI_SOAK_LOAD: /opt/kfik-soak/tcp_load
+      KFI_SOAK_OHA: /opt/kfik-soak/oha
+      KFI_SOAK_MAX_RSS_DRIFT_KIB: '4096'
+      KFI_SOAK_MAX_FD_DRIFT: '32'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify dedicated runner and immutable test inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = self-hosted
+          case "$EXPECTED_ARCHITECTURE:$RUNNER_ARCH" in
+            amd64:X64|arm64:ARM64) ;;
+            *)
+              echo "runner architecture mismatch: expected=$EXPECTED_ARCHITECTURE actual=${RUNNER_ARCH:-missing}" >&2
+              exit 1
+              ;;
+          esac
+          [[ "$SOAK_SECONDS" =~ ^[0-9]+$ ]] && (( SOAK_SECONDS >= 86400 ))
+          [[ "$KFI_SOAK_MAX_RSS_DRIFT_KIB" =~ ^[0-9]+$ ]]
+          [[ "$KFI_SOAK_MAX_FD_DRIFT" =~ ^[0-9]+$ ]]
+          (( $(nproc) >= 8 ))
+          for command_name in python3 taskset sha256sum nproc; do
+            command -v "$command_name" >/dev/null
+          done
+          test -n "$KFI_SOAK_HARDWARE_ID"
+          for digest in "$KFI_SOAK_KFIK_SHA256" "$KFI_SOAK_UPSTREAM_SHA256" \
+              "$KFI_SOAK_LOAD_SHA256" "$KFI_SOAK_OHA_SHA256"; do
+            [[ "$digest" =~ ^[0-9a-fA-F]{64}$ ]]
+          done
+          for binary in "$KFI_SOAK_KFIK" "$KFI_SOAK_UPSTREAM" "$KFI_SOAK_LOAD" "$KFI_SOAK_OHA"; do
+            test -x "$binary"
+          done
+          printf '%s\n' "$KFI_SOAK_KFIK_SHA256  $KFI_SOAK_KFIK" | sha256sum --check
+          printf '%s\n' "$KFI_SOAK_UPSTREAM_SHA256  $KFI_SOAK_UPSTREAM" | sha256sum --check
+          printf '%s\n' "$KFI_SOAK_LOAD_SHA256  $KFI_SOAK_LOAD" | sha256sum --check
+          printf '%s\n' "$KFI_SOAK_OHA_SHA256  $KFI_SOAK_OHA" | sha256sum --check
+
+      - name: Capture dedicated hardware identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/kfik-long-soak"
+          printf '%s\n' "$EXPECTED_ARCHITECTURE" > "$RUNNER_TEMP/kfik-long-soak/architecture.txt"
+          printf '%s\n' "$RUNNER_ARCH" > "$RUNNER_TEMP/kfik-long-soak/runner-arch.txt"
+          printf '%s\n' "$KFI_SOAK_HARDWARE_ID" | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/kfik-long-soak/hardware-id.sha256"
+          uname -a > "$RUNNER_TEMP/kfik-long-soak/uname.txt"
+          nproc > "$RUNNER_TEMP/kfik-long-soak/cpu-count.txt"
+          sha256sum "$KFI_SOAK_KFIK" "$KFI_SOAK_UPSTREAM" "$KFI_SOAK_LOAD" "$KFI_SOAK_OHA" \
+            > "$RUNNER_TEMP/kfik-long-soak/input-sha256sums.txt"
+
+      - name: Run 24 hour metrics and soak envelope
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/extended-metrics-soak.py \
+            --kfik "$KFI_SOAK_KFIK" \
+            --upstream "$KFI_SOAK_UPSTREAM" \
+            --load "$KFI_SOAK_LOAD" \
+            --oha "$KFI_SOAK_OHA" \
+            --soak-seconds "$SOAK_SECONDS" \
+            --envelope-status dedicated-hardware-long-soak \
+            --hardware-id "$KFI_SOAK_HARDWARE_ID" \
+            --max-rss-drift-kib "$KFI_SOAK_MAX_RSS_DRIFT_KIB" \
+            --max-fd-drift "$KFI_SOAK_MAX_FD_DRIFT" \
+            --output "$RUNNER_TEMP/kfik-long-soak/extended-metrics-soak.json"
+          python3 -B - "$RUNNER_TEMP/kfik-long-soak/extended-metrics-soak.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          assert report["envelope_status"] == "dedicated-hardware-long-soak"
+          assert report["soak"]["duration_s"] >= 86400
+          assert report["soak"]["errors"] == 0
+          assert abs(report["soak"]["rss_drift_kib"]) <= report["max_rss_drift_kib"]
+          assert report["soak"]["fd_drift"] <= report["max_fd_drift"]
+          PY
+
+      - name: Seal soak evidence checksums
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if test -d "$RUNNER_TEMP/kfik-long-soak"; then
+            find "$RUNNER_TEMP/kfik-long-soak" -type f ! -name SHA256SUMS -print0 \
+              | sort -z \
+              | xargs -0 -r sha256sum > "$RUNNER_TEMP/kfik-long-soak/SHA256SUMS"
+          fi
+
+      - name: Upload dedicated soak evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dedicated-long-soak-${{ github.run_id }}
+          path: ${{ runner.temp }}/kfik-long-soak/
+          if-no-files-found: error
+          retention-days: 90

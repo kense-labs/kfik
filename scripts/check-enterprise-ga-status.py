@@ -62,6 +62,73 @@ def parse_checklist_gates(text: str) -> dict[str, str]:
     return gates
 
 
+def verify_external_attestations(
+    release: dict, root: Path, gates: dict[str, str], errors: list[str]
+) -> None:
+    """Require auditable external evidence whenever an external gate is closed."""
+    landed = [gate for gate in REQUIRED_EXTERNAL_GATES if gates.get(gate) == "Landed"]
+    if not landed:
+        return
+
+    attestations = release.get("external_attestations")
+    if not isinstance(attestations, dict):
+        errors.append("release.json external_attestations must be an object when an external gate is Landed")
+        return
+
+    for gate in landed:
+        entry = attestations.get(gate)
+        if not isinstance(entry, dict):
+            errors.append(f"external_attestations.{gate} must be an object when the gate is Landed")
+            continue
+        evidence = entry.get("evidence")
+        if (
+            not isinstance(evidence, list)
+            or not evidence
+            or not all(isinstance(path, str) for path in evidence)
+        ):
+            errors.append(f"external_attestations.{gate}.evidence must be a non-empty list of paths")
+        else:
+            for rel in evidence:
+                relative = Path(rel)
+                if (
+                    not rel
+                    or relative.is_absolute()
+                    or rel.startswith(("/", "\\"))
+                    or ".." in relative.parts
+                ):
+                    errors.append(f"external attestation evidence path must stay inside the repository for {gate}: {rel}")
+                    continue
+                candidate = (root / relative).resolve()
+                try:
+                    candidate.relative_to(root.resolve())
+                except ValueError:
+                    errors.append(f"external attestation evidence path must stay inside the repository for {gate}: {rel}")
+                    continue
+                if not candidate.is_file():
+                    errors.append(f"missing external attestation evidence for {gate}: {rel}")
+
+        signer = entry.get("signer")
+        if not isinstance(signer, str) or not signer.strip():
+            errors.append(f"external_attestations.{gate}.signer must be a non-empty string")
+
+        if gate == "published-long-soak":
+            if entry.get("status") != "signed":
+                errors.append("published-long-soak attestation status must be signed")
+            if entry.get("dedicated_hardware") is not True:
+                errors.append("published-long-soak attestation must set dedicated_hardware=true")
+            duration_hours = entry.get("duration_hours")
+            if (
+                not isinstance(duration_hours, (int, float))
+                or isinstance(duration_hours, bool)
+                or duration_hours < 24
+            ):
+                errors.append("published-long-soak attestation duration_hours must be at least 24")
+        elif gate == "independent-security-review" and entry.get("status") != "signed":
+            errors.append("independent-security-review attestation status must be signed")
+        elif gate == "production-adoption" and entry.get("status") != "complete":
+            errors.append("production-adoption attestation status must be complete")
+
+
 def verify_repo(root: Path) -> list[str]:
     errors: list[str] = []
     release_path = root / "release.json"
@@ -124,6 +191,8 @@ def verify_repo(root: Path) -> list[str]:
         errors.append("independent-security-review cannot be Landed while review_status != signed")
     if gates.get("production-adoption") == "Landed" and ado_status != "complete":
         errors.append("production-adoption cannot be Landed while adoption_status != complete")
+
+    verify_external_attestations(release, root, gates, errors)
 
     any_open = any(st == "Open" for st in gates.values()) or bool(open_gates)
     if any_open and maturity == "enterprise-ga":

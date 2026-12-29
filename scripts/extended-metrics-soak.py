@@ -9,12 +9,15 @@ Collects:
 - Connection capacity scaling: 256 / 512 / 1024 concurrent connections
 - Multi-minute lab soak (RSS & FD drift tracking); tagged envelope_status='lab-soak'
   (never impersonates the >=24h dedicated-hardware published-long-soak gate).
+- An explicitly authorized dedicated-hardware envelope can be tagged only when the
+  run lasts at least 24 hours and has a hardware identity plus bounded RSS and FD drift.
 """
 
 from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import signal
@@ -227,8 +230,28 @@ def main() -> int:
     parser.add_argument("--load", required=True)
     parser.add_argument("--oha", required=True)
     parser.add_argument("--soak-seconds", type=int, default=60)
+    parser.add_argument(
+        "--envelope-status",
+        choices=("lab-soak", "dedicated-hardware-long-soak"),
+        default="lab-soak",
+    )
+    parser.add_argument("--hardware-id", default="")
+    parser.add_argument("--max-rss-drift-kib", type=int, default=4096)
+    parser.add_argument("--max-fd-drift", type=int, default=32)
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
+
+    if args.soak_seconds < 1:
+        parser.error("--soak-seconds must be positive")
+    if args.max_rss_drift_kib < 0 or args.max_fd_drift < 0:
+        parser.error("drift bounds must be non-negative")
+    if args.envelope_status == "dedicated-hardware-long-soak":
+        if args.soak_seconds < 86400:
+            parser.error("dedicated-hardware-long-soak requires --soak-seconds >= 86400")
+        if not args.hardware_id.strip():
+            parser.error("dedicated-hardware-long-soak requires --hardware-id")
+        if "\n" in args.hardware_id or "\r" in args.hardware_id:
+            parser.error("--hardware-id must be a single line")
 
     up_http, up_tcp = 18080, 18091
     gw_http, gw_tcp = 19080, 19081
@@ -248,8 +271,20 @@ def main() -> int:
             wait_port(up_tcp, timeout=5.0)
 
             report: dict = {
-                "envelope_status": "lab-soak",
-                "note": "Local lab soak & extended metrics; does not close dedicated-hardware 24h+ published-long-soak gate.",
+                "envelope_status": args.envelope_status,
+                "hardware_id_sha256": (
+                    hashlib.sha256(args.hardware_id.encode("utf-8")).hexdigest()
+                    if args.envelope_status == "dedicated-hardware-long-soak"
+                    else ""
+                ),
+                "max_rss_drift_kib": args.max_rss_drift_kib,
+                "max_fd_drift": args.max_fd_drift,
+                "note": (
+                    "Dedicated hardware envelope; requires independent review before closing "
+                    "the published-long-soak gate."
+                    if args.envelope_status == "dedicated-hardware-long-soak"
+                    else "Local lab soak & extended metrics; does not close dedicated-hardware 24h+ published-long-soak gate."
+                ),
                 "uname": list(os.uname()),
                 "cold_start": measure_cold_start(args.kfik, cfg_path, gw_http, runs=10),
                 "sighup_hot_reload": measure_sighup_reload(args.kfik, cfg_path, gw_http, gw_tcp, up_http, up_tcp),
@@ -349,6 +384,21 @@ def main() -> int:
                     "post_idle_rss_kib": post_idle["vm_rss_kib"],
                     "samples": samples,
                 }
+                rss_drift = report["soak"]["rss_second_half_median_kib"] - report["soak"]["rss_first_half_median_kib"]
+                fd_drift = report["soak"]["fds_max"] - report["soak"]["fds_min"]
+                report["soak"]["rss_drift_kib"] = rss_drift
+                report["soak"]["fd_drift"] = fd_drift
+                if args.envelope_status == "dedicated-hardware-long-soak":
+                    if abs(rss_drift) > args.max_rss_drift_kib:
+                        raise RuntimeError(
+                            f"RSS drift {rss_drift} KiB exceeds {args.max_rss_drift_kib} KiB"
+                        )
+                    if fd_drift > args.max_fd_drift:
+                        raise RuntimeError(
+                            f"FD drift {fd_drift} exceeds {args.max_fd_drift}"
+                        )
+                    if report["soak"]["errors"] != 0:
+                        raise RuntimeError("dedicated hardware soak recorded request errors")
             finally:
                 gw.terminate()
                 gw.wait(timeout=5)
