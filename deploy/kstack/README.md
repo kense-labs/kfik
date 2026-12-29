@@ -90,7 +90,8 @@ Preserve the snapshot, budget, usage and control-plane volumes across restart. A
 Each registration names the exact HTTP method and path, the operation and resource URNs, and its `routing.service` and `routing.entrypoints`. Its `contract` declares the protocol, metering units, quota dimensions and SLO. Add request and response media types and schemas using `request_body` and `responses`. Sensitive routes use `requires_audit_receipt` in the registration. The publisher reads bootstrap and upstream services from the snapshot ACL and inserts the registered routers.
 
 ```sh
-cargo run -- registry --config runtime/control/control.json --output runtime/registry
+make -C ../.. build-release
+../../build/kfik registry --config runtime/control/control.json --out runtime/registry
 ```
 
 The export includes `openapi.json`, `client.rs`, `client.go`, `routers.acl` and a `manifest.json` with their SHA-256 digests. The operator can also retrieve the OpenAPI document at `GET /v1/registry/openapi.json` using `CONTROL_ADMIN_TOKEN`. [Sample contract](../../contracts/openapi.json) · [OpenAPI 3.1 specification](https://spec.openapis.org/oas/v3.1.0)
@@ -135,12 +136,12 @@ Set `audit_witness` in the main control configuration with the HTTPS `endpoint` 
 
 The control plane and audit witness use WAL with SQLite versions that include the checkpoint race fix. Earlier SQLite runtimes use a rollback journal with full synchronous writes. [SQLite WAL checkpoint fix](https://sqlite.org/wal.html#the_wal_reset_bug)
 
-Prepare a replacement using the same release pair, replica identities, signing authorization, route policy, budgets and bootstrap ACL contents. Keep the independent audit witness running. Use the Rust `kfik recovery` subcommand from the matching kfik build (`cargo build --release --bin kfik`); age cryptography is performed in-process without an external age or Python runtime. The source needs only the recipients file, while the replacement uses the private decryption identity from separate custody. The checkpoint holds the SQLite state. Preserve runtime configuration, certificates, key material, gateway ledgers and kstack storage through their respective recovery procedures. [age](https://github.com/FiloSottile/age/releases/tag/v1.3.2) · [SQLite Backup API](https://www.sqlite.org/backup.html)
+Prepare a replacement using the same release pair, replica identities, signing authorization, route policy, budgets and bootstrap ACL contents. Keep the independent audit witness running. Use `kfik recovery` from the matching K build (`make -C ../.. build-release` from this directory). The `age` operation is performed in-process without an external age or Python runtime. The source needs only the recipients file, while the replacement uses the private decryption identity from separate custody. The checkpoint holds the SQLite state. Preserve runtime configuration, certificates, key material, gateway ledgers and kstack storage through their respective recovery procedures. [age](https://github.com/FiloSottile/age/releases/tag/v1.3.2) · [SQLite Backup API](https://www.sqlite.org/backup.html)
 
 Stop the old controller and keep its process stopped. Run `handoff` with its configured witness writer credential. The command checks that the writer lock is idle, synchronizes the audit heads, publishes an encrypted archive under a fresh name, and durably fences the old state. The independent witness signs the archive, policy and audit-head digests. Store the archive on separate storage. Retrying after a lost witness response uses the same archive path and the same fenced source.
 
 ```sh
-../../target/release/kfik recovery handoff \
+../../build/kfik recovery handoff \
   --config /secure/primary/control.json \
   --archive /backup/control-2026-11-25.age \
   --recipients /secure/recipients.txt
@@ -149,7 +150,7 @@ Stop the old controller and keep its process stopped. Run `handoff` with its con
 Restore into a fresh state path with the configured writer credential and a separate witness reader credential in `RECOVERY_WITNESS_READER`. The tool verifies a fresh signed checkpoint, verifies the archive and SQLite integrity, and claims the checkpoint for one destination at the witness. The local `.restore` marker preserves the destination identity across an interrupted invocation. Retry there with the same inputs. On successful restore the marker is cleared and the normal control-plane startup can use the database.
 
 ```sh
-../../target/release/kfik recovery restore \
+../../build/kfik recovery restore \
   --config /secure/replacement/control.json \
   --archive /backup/control-2026-11-25.age \
   --identity /secure/recovery.agekey \

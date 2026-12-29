@@ -1,4 +1,20 @@
+# Local standalone example. See README.md for the static Linux binary and demo upstream.
 services:
+  demo:
+    image: python:3.12-alpine
+    command: ["python3", "-B", "/demo.py"]
+    user: "10001:10001"
+    read_only: true
+    volumes:
+      - ./demo.py:/demo.py:ro
+    networks:
+      - edge
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:18081/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   witness:
     build:
       context: ..
@@ -18,7 +34,7 @@ services:
     cap_drop:
       - ALL
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9455/healthz || exit 1"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9455/healthz"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -47,6 +63,11 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9443/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     depends_on:
       witness:
         condition: service_healthy
@@ -63,19 +84,22 @@ services:
       - ./gateway.acl:/etc/kgateway/gateway.acl:ro
       - gateway_data:/var/lib/kfik
     ports:
-      - "8080:8080"
-      - "9000:9000/tcp"
-      - "9001:9001/udp"
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9000:9000/tcp"
+      - "127.0.0.1:9001:9001/udp"
     networks:
       - edge
       - control
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/healthz || exit 1"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 5s
       timeout: 3s
       retries: 10
     depends_on:
-      - control
+      control:
+        condition: service_healthy
+      demo:
+        condition: service_healthy
 
 networks:
   edge:

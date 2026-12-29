@@ -1,3 +1,6 @@
+# Render example. Provision the named gRPC, TCP and TLS Services in this
+# namespace before sending traffic. The tls listener must use TLS passthrough.
+# Only HTTPRoute targets this chart's default cleartext HTTP Service.
 gatewayApi:
   enabled: true
   routes:
@@ -12,16 +15,22 @@ gatewayApi:
       pathType: PathPrefix
     - name: kfik-grpc
       kind: GRPCRoute
+      serviceName: grpc-backend
+      servicePort: 50051
       parentRefs:
         - name: public-gateway
           sectionName: grpc
     - name: kfik-tcp
       kind: TCPRoute
+      serviceName: tcp-backend
+      servicePort: 9000
       parentRefs:
         - name: public-gateway
           sectionName: tcp
     - name: kfik-tls
       kind: TLSRoute
+      serviceName: tls-backend
+      servicePort: 443
       parentRefs:
         - name: public-gateway
           sectionName: tls

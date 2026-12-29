@@ -7,22 +7,14 @@ managed {
   state_file = "/var/lib/kfik/snapshot.json"
   usage_spool {
     directory = "/var/lib/kfik/usage"
-    cloud_ingest_endpoint = "https://control:9443/v1/api/__local/usage/ingest"
+    cloud_ingest_endpoint = "http://control:9443/v1/usage"
     cloud_ingest_token_env = "CONTROL_USAGE_TOKEN"
-    cloud_ingest_server_ca_file = "/etc/kgateway/pki/ca.crt"
-  }
-  platform {
-    signing_key_file = "/etc/kgateway/pki/svc_sign.pem"
-    signing_kid = "kense-sign-1"
-    issuer = "https://control:9443"
-    budget_state_file = "/var/lib/kfik/runtime.sqlite"
-    revocation_max_age_sec = 60
   }
 }
 
 access_log {
   enabled = true
-  file = "/var/lib/kgateway/access.jsonl"
+  file = "/var/lib/kfik/access.jsonl"
 }
 
 management {
@@ -80,7 +72,7 @@ services "maas-fallback" {
     health_check_path = "/healthz"
     health_interval_ms = 3000
     servers = [
-      { url = "http://127.0.0.1:18082" }
+      { url = "http://demo:18082" }
     ]
   }
 }
@@ -103,7 +95,7 @@ services "maas-primary" {
     health_check_path = "/healthz"
     health_interval_ms = 2000
     servers = [
-      { url = "http://127.0.0.1:18081" }
+      { url = "http://demo:18081" }
     ]
   }
 }
@@ -111,7 +103,7 @@ services "maas-primary" {
 services "tcp-backend" {
   load_balancer {
     servers = [
-      { url = "tcp://127.0.0.1:19000" }
+      { url = "tcp://demo:19000" }
     ]
   }
 }
@@ -119,7 +111,7 @@ services "tcp-backend" {
 services "udp-backend" {
   load_balancer {
     servers = [
-      { url = "udp://127.0.0.1:19001" }
+      { url = "udp://demo:19001" }
     ]
   }
 }
