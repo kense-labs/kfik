@@ -81,6 +81,8 @@ def main() -> int:
             "id-token: write",
             "cosign sign-blob --yes --bundle",
             "cosign verify-blob --bundle",
+            "for asset in release/*.tar.gz release/*.sha256 release/SHA256SUMS; do",
+            "test -s \"$bundle\"",
             "release-asset-signatures-${{ github.ref_name }}",
             "release/*.sigstore.json",
             "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25",
