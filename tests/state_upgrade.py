@@ -172,7 +172,7 @@ def exchange(writer, reader, config, target, env, count):
     return destination, {**expected, "archive_sha256": sha256(archive)}
 
 
-def run(old, new, root, versions):
+def run(old, new, root, versions, candidate=False):
     env = os.environ.copy()
     for name in ("DRILL_WRITER", "DRILL_READER", "TEST_CONTROL_OPERATOR", "TEST_CONTROL_NODE", "TEST_CONTROL_USAGE"):
         env[name] = secrets.token_urlsafe(32)
@@ -201,17 +201,26 @@ def run(old, new, root, versions):
         with running(old, config, base, env, first / "control.log") as proc:
             # A read transaction prevents an automatic checkpoint from hiding a broken WAL replay.
             with closing(sqlite3.connect(state.as_uri() + "?mode=ro", uri=True)) as reader:
-                assert reader.execute("PRAGMA journal_mode").fetchone() == ("wal",)
-                reader.execute("BEGIN")
+                mode = reader.execute("PRAGMA journal_mode").fetchone()[0]
+                if mode == "wal":
+                    reader.execute("BEGIN")
+                else:
+                    # Only the candidate job supports the rollback-journal fallback.
+                    # The released binary compatibility drill still requires WAL.
+                    assert candidate and mode == "delete", mode
                 assert reader.execute("SELECT count(*) FROM credentials").fetchone() == (0,)
                 before = sha256(state)
                 subject = mint()
                 proc.kill()
                 assert proc.wait(timeout=10) == -signal.SIGKILL
-                assert reader.execute("SELECT count(*) FROM credentials").fetchone() == (0,)
-        assert before == sha256(state) and wal.stat().st_size > 32
-        evidence = {"versions": versions, "wal_bytes": wal.stat().st_size, "wal_sha256": sha256(wal)}
-        # Only the other binary sees the uncheckpointed commit before accessing the subject.
+                expected = 0 if mode == "wal" else 1
+                assert reader.execute("SELECT count(*) FROM credentials").fetchone() == (expected,)
+        evidence = {"versions": versions, "journal_mode": mode}
+        if mode == "wal":
+            assert before == sha256(state) and wal.stat().st_size > 32
+            evidence.update(wal_bytes=wal.stat().st_size, wal_sha256=sha256(wal))
+        else:
+            assert before != sha256(state)
         with running(new, config, base, env, first / "replay.log"):
             revoke(subject)
         config, evidence["upgrade"] = exchange(old, new, config, root / "upgrade", env, 2)
@@ -239,10 +248,15 @@ def main():
     parser.add_argument("new", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--verify-restored", action="store_true")
+    parser.add_argument("--candidate", action="store_true",
+                        help="exercise the same current binary on both sides, independently of release compatibility")
     args = parser.parse_args()
     old, new, root = args.old.resolve(strict=True), args.new.resolve(strict=True), args.directory.resolve()
     versions = [version(old), version(new)]
-    if versions != ["1.5.0", "1.5.2"] or not __debug__:
+    if args.candidate:
+        if old != new or not __debug__:
+            raise SystemExit("candidate mode requires the same binary and enabled assertions")
+    elif versions != ["1.5.0", "1.5.2"] or not __debug__:
         raise SystemExit("requires 1.5.0 and 1.5.2 and enabled Python assertions")
     evidence = root / "evidence.json"
     if args.verify_restored:
@@ -254,11 +268,11 @@ def main():
         assert inspect_state(root / "rollback" / DATABASE, 4) == result["final"]
     else:
         root.mkdir(mode=0o700)
-        result = run(old, new, root, versions)
+        result = run(old, new, root, versions, args.candidate)
     verify_anchors(root, result)
     if not args.verify_restored:
         evidence.write_text(json.dumps(result, indent=2) + "\n")
-    print("PASS", "remounted control state" if args.verify_restored else "WAL replay and witnessed bidirectional handoff")
+    print("PASS", "remounted control state" if args.verify_restored else f"{result['journal_mode']} crash recovery and witnessed bidirectional handoff")
 
 
 if __name__ == "__main__":

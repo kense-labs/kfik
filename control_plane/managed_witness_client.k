@@ -138,13 +138,14 @@ struct ManagedWitnessWorkerArgs {
     db_path: u8[],
 }
 
-fn managed_witness_pending(db: u64, names: u8[>..]&, tenants: Span[>..]&, sequences: i64[>..]&) -> bool {
+fn managed_witness_pending(db: u64, names: u8[>..]&, tenants: Span[>..]&, sequences: i64[>..]&, after: const u8[:] = "") -> bool {
     let stmt = stmt_prepare(db, str(
         "SELECT tenant, sequence FROM tenant_audit_heads WHERE sequence > witnessed",
-        " ORDER BY witnessed, tenant LIMIT 32;",
+        " ORDER BY tenant <= ?1, tenant LIMIT 32;",
     ));
     if stmt == 0 { return false; }
     defer stmt_finalize(stmt);
+    if !stmt_bind_text(stmt, 1, after) { return false; }
     loop {
         let row = stmt_step(stmt);
         if row == 0 { return true; }
@@ -167,6 +168,9 @@ thread_fn managed_witness_worker(args: ManagedWitnessWorkerArgs) {
     let db = db_open(args.db_path);
     if db == 0 { return; }
     defer db_close(db);
+    // Rotate through all tenants even when the first 32 remain unavailable.
+    // Retry a failed tenant no sooner than the next configured interval.
+    var cursor: u8[>..] = [];
     while !stop_requested() {
         for _ in witness.interval * 10 {
             if stop_requested() { return; }
@@ -175,10 +179,12 @@ thread_fn managed_witness_worker(args: ManagedWitnessWorkerArgs) {
         var tenants: Span[>..] = [];
         var names: u8[>..] = [];
         var sequences: i64[>..] = [];
-        if !managed_witness_pending(db, names, tenants, sequences) { continue; }
+        if !managed_witness_pending(db, names, tenants, sequences, cursor) { continue; }
         for i in tenants.len {
             if stop_requested() { return; }
-            if !managed_witness_confirm(db, witness, span_slice(names, tenants[i]), sequences[i], "", "") { break; }
+            cursor.clear();
+            cursor.append(span_slice(names, tenants[i]));
+            let _ = managed_witness_confirm(db, witness, cursor, sequences[i], "", "");
         }
     }
 }

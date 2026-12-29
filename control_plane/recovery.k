@@ -166,7 +166,7 @@ fn recovery_restore(
         return false;
     }
 
-    let lock_path = str(dst_db_path, ".recovery.lock");
+    let lock_path = str(dst_db_path, ".lock");
     let lk = flock_open(lock_path);
     if lk < 0 {
         out_err.append("could not acquire exclusive recovery fence lock");
@@ -174,7 +174,25 @@ fn recovery_restore(
     }
     defer flock_close(lk);
 
-    let tmp_db = str(dst_db_path, ".restore.tmp");
+    // Never unlink an existing state file or any sidecar, even on an interrupted restore.
+    for suffix in ["", "-wal", "-shm", "-journal", ".restore", ".fenced"] {
+        if stat_kind(str(dst_db_path, suffix), false) != 0 {
+            out_err.append("restore requires a fresh control-plane state path");
+            return false;
+        }
+    }
+    var dir: u8[>..] = [];
+    if !make_private_temp_dir(managed_recovery_parent(dst_db_path), dir) {
+        out_err.append("failed to create staging directory");
+        return false;
+    }
+    defer { let _ = delete_dir(dir); };
+    let tmp_db = str(dir, "/state.sqlite");
+    defer {
+        let _ = delete_file(str(tmp_db, "-shm"));
+        let _ = delete_file(str(tmp_db, "-wal"));
+        let _ = delete_file(tmp_db);
+    };
     if !write_file_atomic(tmp_db, pt_db) || !chmod_private(tmp_db) {
         out_err.append("failed staging restored sqlite file");
         return false;
@@ -182,7 +200,6 @@ fn recovery_restore(
 
     let chk_db = db_open_readonly(tmp_db);
     if chk_db == 0 {
-        let _ = delete_file(tmp_db);
         out_err.append("restored file is not a valid SQLite database");
         return false;
     }
@@ -198,20 +215,15 @@ fn recovery_restore(
     }
     db_close(chk_db);
     if !ok_int {
-        let _ = delete_file(tmp_db);
         out_err.append("restored SQLite failed PRAGMA integrity_check");
         return false;
     }
 
-    // Clear stale WAL/SHM sidecars before replacing main database
-    let _ = delete_file(str(dst_db_path, "-wal"));
-    let _ = delete_file(str(dst_db_path, "-shm"));
-    if !rename_file(tmp_db, dst_db_path) {
-        let _ = delete_file(tmp_db);
-        out_err.append("failed atomic rename of restored database");
+    // The hard link publishes only if the destination is absent. The staged file
+    // and parent directory are synced by the same helper as managed recovery.
+    if !managed_recovery_publish(tmp_db, dst_db_path) {
+        out_err.append("failed to publish or sync restored database");
         return false;
     }
-    let _ = chmod_private(dst_db_path);
-    let _ = sync_path(dst_db_path);
     return true;
 }

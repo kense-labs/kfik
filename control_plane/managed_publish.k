@@ -273,7 +273,7 @@ fn managed_publish_policy(p: ManagedPublisher&, db: u64, config: const u8[:], ro
     }
 
     var policy: u8[>..] = [];
-    policy.append("{\"schema\":\"kgateway.platform-policy.v1\",\"signer\":");
+    policy.append("{\"schema\":\"kfik.platform-policy.v1\",\"signer\":");
     policy.append(p.signer);
     policy.append(",\"credentials\":");
     if !managed_control_credentials(db, config, now, policy) { return false; }
@@ -359,15 +359,31 @@ thread_fn managed_publisher(args: ManagedPublisherArgs) {
         if bytes_eq(id, args.replica) { break; }
         entry .= entry.next;
     }
-    var publisher = ManagedPublisher { window: args.window, .. };
-    if !managed_publisher_init(args.configuration_path, entry, json::member(config, "routes"), publisher) { return; }
-    let db = db_open(args.db_path);
-    if db == 0 { return; }
-    defer db_close(db);
+    while !stop_requested() {
+        // Start each attempt with empty buffers: init can fail after partially
+        // filling the previous ACL, headers and paths.
+        var publisher = ManagedPublisher { window: args.window, .. };
+        if managed_publisher_init(args.configuration_path, entry, json::member(config, "routes"), publisher) {
+            let db = db_open(args.db_path);
+            if db != 0 {
+                defer db_close(db);
+                managed_publish_loop(publisher, db, args.configuration, config);
+                return;
+            }
+        }
+        write_stderr(str("kgateway control: publisher initialization failed for ", args.replica, ", retrying in 5s\n"));
+        for _ in 50 {
+            if stop_requested() { return; }
+            sleep_ms(100);
+        }
+    }
+}
+
+fn managed_publish_loop(publisher: ManagedPublisher&, db: u64, configuration: const u8[:], config: json::Node?) {
     while !stop_requested() {
         var more = false;
         if managed_publish_revocations(publisher, db, more) && !more {
-            let _ = managed_publish_policy(publisher, db, args.configuration, config);
+            let _ = managed_publish_policy(publisher, db, configuration, config);
         }
         if more { continue; }
         for _ in 50 {

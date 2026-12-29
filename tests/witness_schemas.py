@@ -42,6 +42,21 @@ def check(binary, root):
                     "-addext", "subjectAltName=IP:127.0.0.1", "-days", "1",
                     "-keyout", key, "-out", cert], check=True)
     witness = Witness(binary, root, port, cert, cert, key, fetch, process)
+    valid_config = witness.config.read_text()
+    bad_config = json.loads(valid_config)
+    bad_config["signing_key_file"] = str(key)
+    witness.config.write_text(json.dumps(bad_config))
+    rejected = witness.start("invalid.log")
+    try:
+        assert rejected.wait(timeout=5) == 1
+        assert "signing key must be Ed25519" in (witness.directory / "invalid.log").read_text()
+        print("PASS incompatible signing key rejected before startup")
+    finally:
+        if rejected.poll() is None:
+            rejected.kill()
+            rejected.wait()
+        witness.config.write_text(valid_config)
+
     def post(record, token=witness.writer):
         return witness.call("/v1/anchors", token, data=canonical(record),
                             headers={"Content-Type": "application/json"})
@@ -67,6 +82,10 @@ def check(binary, root):
                     if child.poll() is not None or time.monotonic() > deadline:
                         raise
                     time.sleep(.05)
+            zero = records[0] | {"sequence": 0}
+            zero["digest"] = event_digest(zero)
+            assert post(zero)[0] == 400
+            print("PASS sequence zero rejected")
             for record in records:
                 for bad in (record | {"schema": "kfik.audit-anchor.v2"},
                             record | {"event": {"schema": "kfik.audit.v2"}}):

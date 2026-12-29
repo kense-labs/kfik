@@ -45,6 +45,9 @@ fn witness_append_anchor(
     if !valid_sha256_digest(payload_hash) && !valid_trace_id(payload_hash) && payload_hash.len != 64 {
         return false;
     }
+    if !db_exec(db, "BEGIN IMMEDIATE;") { return false; }
+    var committed = false;
+    defer if !committed { let _ = db_exec(db, "ROLLBACK;"); };
     var prev_hash: u8[>..] = [];
     var prev_sig: u8[>..] = [];
     var prev_ts: u8[>..] = [];
@@ -79,10 +82,17 @@ fn witness_append_anchor(
     {
         return false;
     }
-    if stmt_step(stmt) != 0 { return false; }
+    if stmt_step(stmt) != 0 || db_changes(db) != 1 { return false; }
+    let rowid = stmt_prepare(db, "SELECT last_insert_rowid();");
+    if rowid == 0 { return false; }
+    defer stmt_finalize(rowid);
+    if stmt_step(rowid) != 1 { return false; }
+    let sequence = stmt_col_i64(rowid, 0);
+    if sequence <= prev_seq || !db_exec(db, "COMMIT;") { return false; }
+    committed = true;
 
     out_json.append("{\"seq\":");
-    format(out_json, prev_seq + 1);
+    format(out_json, sequence);
     out_json.append(",\"prev_hash\":");
     write_json_string(out_json, prev_hash);
     out_json.append(",\"payload_hash\":");

@@ -87,7 +87,7 @@ fn witness_append_record(
     if !record || !event { return 400; }
     let event_schema, _ = json::as_string(json::member(event, "schema"));
     if (!bytes_eq(schema, WITNESS_ANCHOR_SCHEMA) && !bytes_eq(schema, "kfik.audit-anchor.v1")) || !valid_identifier(tenant) || !seq_ok ||
-        sequence < 0 || sequence >= 9223372036854775807 || !witness_lower_hex(digest, 64) ||
+        sequence < 1 || sequence >= 9223372036854775807 || !witness_lower_hex(digest, 64) ||
         !witness_lower_hex(previous, 64) || (!bytes_eq(event_schema, "kgateway.audit.v1") && !bytes_eq(event_schema, "kfik.audit.v1")) ||
         (sequence == 1 && !bytes_eq(previous, AUDIT_GENESIS_HASH)) { return 400; }
 
@@ -254,7 +254,8 @@ fn witness_run_config(path: const u8[:]) -> i32 {
     witness_resolve_path(path, key_path, key);
     var private_key: u8[>..] = [];
     var public_key: u8[>..] = [];
-    if !read_file(signing, private_key) || !ed25519_pubkey_from_priv_pem(private_key, public_key) {
+    if !read_file(signing, private_key) || !ed25519_pubkey_from_priv_pem(private_key, public_key) ||
+        !ed25519_validate_public_pem(public_key) {
         write_stderr("kgateway witness: signing key must be Ed25519\n");
         return 1;
     }

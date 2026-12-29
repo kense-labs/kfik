@@ -34,8 +34,21 @@ fn managed_revocations_prepare(
         var valid_until: i64 = 0;
         if !platform_json_timestamp(json::member(prior, "valid_until"), valid_until) { return false; }
         if valid_until > now + 5000000 {
+            // Preserve a pending delivery across upgrades, including its
+            // sequence and timestamps. Only its wire schema needs migration.
+            let schema = json::member(prior, "schema");
+            let name, valid = json::as_string(schema);
+            if !prior || !schema || !valid ||
+                (!bytes_eq(name, "kfik.platform-revocations.v1") && !bytes_eq(name, REVOCATION_SCHEMA)) {
+                return false;
+            }
             if !db_exec(db, "COMMIT;") { return false; }
-            out.append(pending);
+            if bytes_eq(name, REVOCATION_SCHEMA) {
+                schema.val = json::Value.Str { s: "kfik.platform-revocations.v1" };
+                write_json_node(out, prior, JsonStyle.Compact, 0);
+            } else {
+                out.append(pending);
+            }
             committed = true;
             return true;
         }
@@ -85,7 +98,7 @@ fn managed_revocations_prepare(
     snapshot_write_time(update, now);
     update.append(",\"more\":");
     update.append(if more { "true" } else { "false" });
-    update.append(",\"schema\":\"kgateway.platform-revocations.v1\",\"sequence\":");
+    update.append(",\"schema\":\"kfik.platform-revocations.v1\",\"sequence\":");
     format(update, sequence + 1);
     update.append(",\"valid_until\":");
     snapshot_write_time(update, now + 75000000);

@@ -100,15 +100,18 @@ fn test_age_v1_and_go_interop() {
 }
 
 fn test_repos_audit_recovery_and_registry() {
-    let dir = "/tmp/kgw_test_m5";
+    var scratch: u8[>..] = [];
+    assert(os::create_temp_dir("kfik-test-", scratch));
+    defer assert(os::remove_dir_all(scratch));
+    let dir = str(scratch, "/kgw_test_m5");
     let _ = make_dir(dir);
     let _ = kgateway::chmod_private(dir);
-    let db_path = "/tmp/kgw_test_m5/control.sqlite";
-    let bak_dir = "/tmp/kgw_test_m5/bundle";
-    let restored_db = "/tmp/kgw_test_m5/restored.sqlite";
+    let db_path = str(scratch, "/kgw_test_m5/control.sqlite");
+    let bak_dir = str(scratch, "/kgw_test_m5/bundle");
+    let restored_db = str(scratch, "/kgw_test_m5/restored.sqlite");
     let _ = delete_file(db_path);
-    let _ = delete_file("/tmp/kgw_test_m5/control.sqlite-wal");
-    let _ = delete_file("/tmp/kgw_test_m5/control.sqlite-shm");
+    let _ = delete_file(str(scratch, "/kgw_test_m5/control.sqlite-wal"));
+    let _ = delete_file(str(scratch, "/kgw_test_m5/control.sqlite-shm"));
     let _ = delete_file(restored_db);
 
     var priv: u8[>..] = [];
@@ -157,7 +160,56 @@ fn test_repos_audit_recovery_and_registry() {
     assert(kgateway::bech32_encode("age", pub_x, false, age_rec));
 
     assert(kgateway::recovery_handoff(db_path, bak_dir, age_rec, priv, err));
+    let lock = kgateway::flock_open(str(restored_db, ".lock"));
+    assert(lock > 0);
+    assert(!kgateway::recovery_restore(bak_dir, restored_db, age_id, pub_pem, err));
+    kgateway::flock_close(lock);
+    assert(!file_exists(restored_db));
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let sidecar = str(restored_db, suffix);
+        assert(write_file_atomic(sidecar, "retain"));
+        var sidecar_err: u8[>..] = [];
+        assert(!kgateway::recovery_restore(bak_dir, restored_db, age_id, pub_pem, sidecar_err));
+        var contents: u8[>..] = [];
+        assert(!file_exists(restored_db) && read_file(sidecar, contents) && kgateway::bytes_eq(contents, "retain"));
+        assert(delete_file(sidecar));
+    }
+    err.clear();
     assert(kgateway::recovery_restore(bak_dir, restored_db, age_id, pub_pem, err));
+    var before: u8[>..] = [];
+    var after: u8[>..] = [];
+    assert(read_file(restored_db, before));
+    assert(!kgateway::recovery_restore(bak_dir, restored_db, age_id, pub_pem, err));
+    assert(read_file(restored_db, after) && kgateway::bytes_eq(before, after));
+    print("PASS restore rejects writer lock, sidecars and existing state without overwriting");
+
+    // A competing file appearing after the check must survive publication.
+    assert(!kgateway::managed_recovery_publish(db_path, restored_db));
+    var unchanged: u8[>..] = [];
+    assert(read_file(restored_db, unchanged) && kgateway::bytes_eq(unchanged, before));
+    print("PASS failed publish leaves competing target unchanged");
+
+    // On POSIX, a write/execute-only directory permits staging and linking
+    // but prevents the final read-open for directory sync as an ordinary user.
+    if getuid() > 0 {
+        var staging: u8[>..] = [];
+        assert(kgateway::make_private_temp_dir(dir, staging));
+        defer { let _ = delete_dir(staging); };
+        let target = str(staging, "/new.sqlite");
+        defer {
+            let _ = delete_file(target);
+            let _ = delete_file(str(target, ".lock"));
+        };
+        if chmod(staging, 192) {
+            defer { let _ = chmod(staging, 448); };
+            if !kgateway::sync_path(staging) {
+                var sync_err: u8[>..] = [];
+                assert(!kgateway::recovery_restore(bak_dir, target, age_id, pub_pem, sync_err));
+                assert(file_exists(target) && kgateway::find_bytes(sync_err, "publish or sync") >= 0);
+                print("PASS publish reports final directory sync failure");
+            }
+        }
+    }
 
     let rdb = kgateway::db_open_readonly(restored_db);
     assert(rdb != 0);
@@ -172,21 +224,24 @@ fn test_repos_audit_recovery_and_registry() {
         if !env("RUST_REPO", rust_repo) || rust_repo.len == 0 { rust_repo.append("../kfik"); }
         assert(read_file(str(rust_repo, "/deploy/kstack/control.json"), ctrl_json));
     }
-    let reg_out = "/tmp/kgw_test_m5/registry_out";
+    let reg_out = str(scratch, "/kgw_test_m5/registry_out");
     assert(kgateway::registry_compile_and_write(ctrl_json, reg_out, err));
-    assert(file_exists("/tmp/kgw_test_m5/registry_out/openapi.json"));
-    assert(file_exists("/tmp/kgw_test_m5/registry_out/routers.acl"));
-    assert(file_exists("/tmp/kgw_test_m5/registry_out/client.rs"));
-    assert(file_exists("/tmp/kgw_test_m5/registry_out/client.go"));
-    assert(file_exists("/tmp/kgw_test_m5/registry_out/manifest.json"));
+    assert(file_exists(str(scratch, "/kgw_test_m5/registry_out/openapi.json")));
+    assert(file_exists(str(scratch, "/kgw_test_m5/registry_out/routers.acl")));
+    assert(file_exists(str(scratch, "/kgw_test_m5/registry_out/client.rs")));
+    assert(file_exists(str(scratch, "/kgw_test_m5/registry_out/client.go")));
+    assert(file_exists(str(scratch, "/kgw_test_m5/registry_out/manifest.json")));
 }
 
 fn test_usage_ingest_and_persistent_keys() {
-    let dir = "/tmp/kgw_test_m5_p";
+    var scratch: u8[>..] = [];
+    assert(os::create_temp_dir("kfik-test-", scratch));
+    defer assert(os::remove_dir_all(scratch));
+    let dir = str(scratch, "/kgw_test_m5_p");
     let _ = make_dir(dir);
     let _ = kgateway::chmod_private(dir);
-    let key_file = "/tmp/kgw_test_m5_p/audit.ed25519.pem";
-    let db_path = "/tmp/kgw_test_m5_p/state.sqlite";
+    let key_file = str(scratch, "/kgw_test_m5_p/audit.ed25519.pem");
+    let db_path = str(scratch, "/kgw_test_m5_p/state.sqlite");
     let _ = delete_file(key_file);
     let _ = delete_file(db_path);
 

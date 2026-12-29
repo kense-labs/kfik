@@ -81,6 +81,12 @@ fn managed_maas_usage_audit(db: u64, event: json::Node?, parent: json::Node?) ->
 }
 
 fn managed_maas_usage_ingest(db: u64, event: json::Node?, out: u8[>..]&) -> i32 {
+    let schema = json::member(event, "schema");
+    let value, valid_schema = json::as_string(schema);
+    let current = bytes_eq(value, "kfik.maas-usage.v1");
+    if !schema || !valid_schema || (!current && !bytes_eq(value, "kgateway.maas-usage.v1")) { return 400; }
+    // Preserve the on-disk representation so mixed-version retries compare equally.
+    schema.val = json::Value.Str { s: "kgateway.maas-usage.v1" };
     var fields: const u8[:][>..] = [];
     fields.append(MAAS_USAGE_CONTEXT);
     fields.append(["schema", "status", "outcome", "tokens"]);
@@ -93,7 +99,7 @@ fn managed_maas_usage_ingest(db: u64, event: json::Node?, out: u8[>..]&) -> i32 
     let reservation = managed_control_string(event, "reservation_id");
     var request_id: u8[>..] = [];
     var reservation_id: u8[>..] = [];
-    if !json_exact_object_fields(event, fields) || !bytes_eq(managed_control_string(event, "schema"), "kgateway.maas-usage.v1") ||
+    if !json_exact_object_fields(event, fields) ||
         !starts_with(managed_control_string(event, "urn"), "urn:plat:maas:model:") ||
         !(bytes_eq(operation, "maas.chat.create") || bytes_eq(operation, "maas.completions.create") ||
             bytes_eq(operation, "maas.embeddings.create")) ||
@@ -156,14 +162,16 @@ fn managed_maas_usage_ingest(db: u64, event: json::Node?, out: u8[>..]&) -> i32 
         if insert == 0 { return 503; }
         defer stmt_finalize(insert);
         if !stmt_bind_text(insert, 1, request) || !stmt_bind_text(insert, 2, reservation) ||
-            !stmt_bind_text(insert, 3, canonical) || stmt_step(insert) != 0 ||
+            !stmt_bind_text(insert, 3, canonical) || stmt_step(insert) != 0 || db_changes(db) != 1 ||
             !managed_maas_usage_audit(db, event, parent) { return 503; }
     }
     if !db_exec(db, "COMMIT;") { return 503; }
     committed = true;
     out.append("{\"request_id\":");
     write_json_string(out, request);
-    out.append(",\"schema\":\"kgateway.maas-usage-receipt.v1\"}");
+    out.append(",\"schema\":");
+    write_json_string(out, if current { "kfik.maas-usage-receipt.v1" } else { "kgateway.maas-usage-receipt.v1" });
+    out.push('}');
     return 200;
 }
 
@@ -205,6 +213,12 @@ fn managed_maas_batch_audit(db: u64, report: json::Node&, unused: i64) -> bool {
 }
 
 fn managed_maas_batch_ingest(db: u64, event: json::Node&, out: u8[>..]&) -> i32 {
+    let schema = json::member(event, "schema");
+    let value, valid_schema = json::as_string(schema);
+    let current = bytes_eq(value, "kfik.maas-batch-report.v1");
+    if !schema || !valid_schema || (!current && !bytes_eq(value, "kgateway.maas-batch-report.v1")) { return 400; }
+    // Preserve the on-disk representation so mixed-version retries compare equally.
+    schema.val = json::Value.Str { s: "kgateway.maas-batch-report.v1" };
     let status = managed_control_string(event, "status");
     let rank = managed_maas_batch_rank(status);
     if rank < 0 { return 400; }
@@ -292,7 +306,7 @@ fn managed_maas_batch_ingest(db: u64, event: json::Node&, out: u8[>..]&) -> i32 
         if save_report == 0 { return 503; }
         defer stmt_finalize(save_report);
         if !stmt_bind_text(save_report, 1, report) || !stmt_bind_text(save_report, 2, canonical) ||
-            stmt_step(save_report) != 0 { return 503; }
+            stmt_step(save_report) != 0 || db_changes(db) != 1 { return 503; }
         let save = stmt_prepare(db, str(
             "INSERT INTO maas_batches VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             " ON CONFLICT (batch_id) DO UPDATE SET revision = excluded.revision, status = excluded.status,",
@@ -308,13 +322,15 @@ fn managed_maas_batch_ingest(db: u64, event: json::Node&, out: u8[>..]&) -> i32 
             !stmt_bind_i64(save, 7, total) || !stmt_bind_i64(save, 8, reserved) ||
             !(if terminal { stmt_bind_i64(save, 9, attempts) && stmt_bind_i64(save, 10, unused) }
                 else { stmt_bind_null(save, 9) && stmt_bind_null(save, 10) }) ||
-            stmt_step(save) != 0 || !managed_maas_batch_audit(db, event, unused) { return 503; }
+            stmt_step(save) != 0 || db_changes(db) != 1 || !managed_maas_batch_audit(db, event, unused) { return 503; }
     }
     if !db_exec(db, "COMMIT;") { return 503; }
     committed = true;
     out.append("{\"report_id\":");
     write_json_string(out, report);
-    out.append(",\"schema\":\"kgateway.maas-batch-report-receipt.v1\"}");
+    out.append(",\"schema\":");
+    write_json_string(out, if current { "kfik.maas-batch-report-receipt.v1" } else { "kgateway.maas-batch-report-receipt.v1" });
+    out.push('}');
     return 200;
 }
 
@@ -329,7 +345,8 @@ fn managed_maas_usage_http(t: Transport, req: HttpMessage&, cp: ControlPlaneRunt
     let event, _ = json::parse(msg_str(req, req.body), doc, strings);
     if !event { return managed_control_reply(t, req, 400, MANAGED_CONTROL_INVALID); }
     var out: u8[>..] = [];
-    let status = if bytes_eq(managed_control_string(event, "schema"), "kgateway.maas-batch-report.v1") {
+    let status = if bytes_eq(managed_control_string(event, "schema"), "kgateway.maas-batch-report.v1") ||
+        bytes_eq(managed_control_string(event, "schema"), "kfik.maas-batch-report.v1") {
         managed_maas_batch_ingest(cp.db, event, out)
     } else {
         managed_maas_usage_ingest(cp.db, event, out)
