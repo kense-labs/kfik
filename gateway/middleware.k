@@ -569,7 +569,18 @@ fn encoding_quality(params: const u8[:]) -> i64 {
     return 1000;
 }
 
-fn compression_quality_for(req: HttpMessage&, target: i32) -> i64 {
+fn compression_clamp_quality(raw: i64) -> i64
+    requires true
+    ensures result >= 0 && result <= 1000
+{
+    if raw < 0 { return 0; }
+    if raw > 1000 { return 1000; }
+    return raw;
+}
+
+fn compression_quality_for(req: HttpMessage&, target: i32) -> i64
+    requires target >= 1 && target <= 4
+{
     var explicit: i64 = -1;
     var wildcard: i64 = 0;
     for i in req.h_names.len {
@@ -584,7 +595,8 @@ fn compression_quality_for(req: HttpMessage&, target: i32) -> i64 {
             pos = end + 1;
             let semi = find_byte(item, ';');
             let token = trim_ascii(if semi >= 0 { item[..semi] } else { item });
-            let q = if semi >= 0 { encoding_quality(item[semi + 1..]) } else { 1000 };
+            let raw_q = if semi >= 0 { encoding_quality(item[semi + 1..]) } else { 1000 };
+            let q = compression_clamp_quality(raw_q);
             let matches = (target == COMPRESSION_BROTLI && ascii_eq_ignore_case(token, "br")) ||
                 (target == 1 && ascii_eq_ignore_case(token, "gzip")) ||
                 (target == 2 && ascii_eq_ignore_case(token, "deflate")) ||
@@ -593,6 +605,11 @@ fn compression_quality_for(req: HttpMessage&, target: i32) -> i64 {
             else if bytes_eq(token, "*") && target != COMPRESSION_IDENTITY { wildcard = max(wildcard, q); }
         }
     }
+    if target == COMPRESSION_IDENTITY {
+        // Identity is implicitly acceptable at q=1 unless an explicit
+        // identity token overrides it. Wildcards do not override identity.
+        return if explicit >= 0 { explicit } else { 1000 };
+    }
     return if explicit >= 0 { explicit } else { wildcard };
 }
 
@@ -600,13 +617,16 @@ fn compression_quality_for(req: HttpMessage&, target: i32) -> i64 {
 let COMPRESSION_IDENTITY: i32 = 3;
 let COMPRESSION_BROTLI: i32 = 4;
 
-fn choose_compression_encoding(req: HttpMessage&) -> i32 {
+fn choose_compression_encoding(req: HttpMessage&) -> i32
+    requires true
+    ensures result == 0 || result == 1 || result == 2 || result == COMPRESSION_IDENTITY || result == COMPRESSION_BROTLI
+{
     let request_cache_control, has_request_cache_control = msg_header(req, "Cache-Control");
     if has_request_cache_control && header_has_token(request_cache_control, "no-transform") { return 0; }
     var br: i64 = -1;
     var gzip: i64 = -1;
     var deflate: i64 = -1;
-    var identity: i64 = 0;
+    var identity: i64 = -1;
     var wildcard: i64 = 0;
     for i in req.h_names.len {
         let key = msg_str(req, req.h_names[i]);
@@ -621,7 +641,8 @@ fn choose_compression_encoding(req: HttpMessage&) -> i32 {
             pos = end + 1;
             let semi = find_byte(item, ';');
             let token = trim_ascii(if semi >= 0 { item[..semi] } else { item });
-            let q = if semi >= 0 { encoding_quality(item[semi + 1..]) } else { 1000 };
+            let raw_q = if semi >= 0 { encoding_quality(item[semi + 1..]) } else { 1000 };
+            let q = compression_clamp_quality(raw_q);
             if ascii_eq_ignore_case(token, "br") { br = max(br, q); }
             else if ascii_eq_ignore_case(token, "gzip") { gzip = max(gzip, q); }
             else if ascii_eq_ignore_case(token, "deflate") { deflate = max(deflate, q); }
@@ -632,6 +653,7 @@ fn choose_compression_encoding(req: HttpMessage&) -> i32 {
     if br < 0 { br = wildcard; }
     if gzip < 0 { gzip = wildcard; }
     if deflate < 0 { deflate = wildcard; }
+    if identity < 0 { identity = 1000; }
     if br > 0 && br >= gzip && br >= deflate && br >= identity { return COMPRESSION_BROTLI; }
     if gzip > 0 && gzip >= deflate && gzip >= identity { return 1; }
     if deflate > 0 && deflate >= identity { return 2; }

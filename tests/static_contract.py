@@ -83,17 +83,29 @@ def exercise(binary, temp):
             fetch(Range=spec)
         fetch("/absent", 404, None)
         fetch("/./index.txt")
+        encoded, plain_wire = fetch("/pre.txt", body=pre_body, return_body=True)
+        assert encoded.get("Content-Encoding") is None and plain_wire == pre_body
+        assert "accept-encoding" in {part.strip().lower() for part in encoded.get("Vary", "").split(",")}
+        encoded, plain_wire = fetch("/pre.txt", body=pre_body, return_body=True,
+                                    **{"Accept-Encoding": "gzip;q=0.8"})
+        assert encoded.get("Content-Encoding") is None and plain_wire == pre_body
         encoded, br_wire = fetch("/pre.txt", body=None, return_body=True, **{"Accept-Encoding": "br"})
         assert encoded["Content-Encoding"] == "br"
         if shutil.which("brotli"):
             decoded = subprocess.run(["brotli", "--decompress", "--stdout"], input=br_wire,
                                      stdout=subprocess.PIPE, check=True).stdout
             assert decoded == pre_body
+        encoded, plain_wire = fetch("/pre.txt", body=pre_body, return_body=True,
+                                    **{"Accept-Encoding": "br;q=0.2, gzip;q=0.9"})
+        assert encoded.get("Content-Encoding") is None and plain_wire == pre_body
+        encoded, plain_wire = fetch("/pre.txt", body=pre_body, return_body=True,
+                                    **{"Accept-Encoding": "br;q=0.9, gzip;q=0.2"})
+        assert encoded.get("Content-Encoding") is None and plain_wire == pre_body
         encoded, gz_wire = fetch("/pre.txt", body=None, return_body=True,
-                                 **{"Accept-Encoding": "br;q=0.2, gzip;q=0.9"})
+                                 **{"Accept-Encoding": "br;q=0, gzip;q=0.9, identity;q=0"})
         assert encoded["Content-Encoding"] == "gzip" and gzip.decompress(gz_wire) == pre_body
         encoded, br_wire = fetch("/pre.txt", body=None, return_body=True,
-                                 **{"Accept-Encoding": "br;q=0.9, gzip;q=0.2"})
+                                 **{"Accept-Encoding": "br;q=0.9, gzip;q=0.2, identity;q=0"})
         assert encoded["Content-Encoding"] == "br"
         encoded, plain_wire = fetch("/pre.txt", body=pre_body, return_body=True,
                                     **{"Accept-Encoding": "br", "Cache-Control": "no-transform"})

@@ -100,7 +100,7 @@ def udp(binary):
         origin.bind((HOST, 0))
         origin.settimeout(2)
         client.settimeout(2)
-        with proxy(binary, origin.getsockname()[1], "udp") as (proc, port, web):
+        with proxy(binary, origin.getsockname()[1], "udp", timeout=1) as (proc, port, web):
             client.sendto(b"pending", (HOST, port))
             data, addr = origin.recvfrom(128)
             assert data == b"pending"
@@ -115,6 +115,61 @@ def udp(binary):
             except BlockingIOError:
                 return
             raise AssertionError(packet)
+
+
+def _assert_udp_client_datagram_not_forwarded(origin):
+    previous_timeout = origin.gettimeout()
+    origin.settimeout(.2)
+    try:
+        try:
+            packet, _ = origin.recvfrom(128)
+        except socket.timeout:
+            return
+        raise AssertionError(f"new datagram reached upstream during drain: {packet!r}")
+    finally:
+        origin.settimeout(previous_timeout)
+
+
+def _udp_delayed_reply(binary, delay, expect_reply):
+    with socket.socket(type=socket.SOCK_DGRAM) as origin, socket.socket(type=socket.SOCK_DGRAM) as client:
+        origin.bind((HOST, 0))
+        origin.settimeout(2)
+        client.settimeout(2)
+        # The one-second process deadline must be longer than the 750 ms
+        # reply case and must still close before the 1.1 s late-reply case.
+        with proxy(binary, origin.getsockname()[1], "udp", timeout=1) as (proc, port, web):
+            client.sendto(b"pending", (HOST, port))
+            data, addr = origin.recvfrom(128)
+            assert data == b"pending"
+            started = stop(proc, web)
+            client.sendto(b"late", (HOST, port))
+            _assert_udp_client_datagram_not_forwarded(origin)
+            time.sleep(delay)
+            origin.sendto(b"reply", addr)
+            if expect_reply:
+                assert client.recvfrom(128) == (b"reply", (HOST, port))
+            else:
+                client.settimeout(.4)
+                try:
+                    packet, _ = client.recvfrom(128)
+                except socket.timeout:
+                    pass
+                else:
+                    raise AssertionError(f"reply crossed shutdown deadline: {packet!r}")
+            assert proc.wait(timeout=2) == 0
+            elapsed = time.monotonic() - started
+            if expect_reply:
+                assert elapsed >= delay and elapsed < 1.8, elapsed
+            else:
+                assert elapsed >= .8 and elapsed < 2, elapsed
+
+
+def udp_delayed(binary):
+    _udp_delayed_reply(binary, .75, True)
+
+
+def udp_deadline(binary):
+    _udp_delayed_reply(binary, 1.1, False)
 
 
 def websocket(binary):
@@ -223,10 +278,11 @@ def http_drain(binary, version):
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("assertions must be enabled")
-    for case in (sys.argv[2:] or ["http1", "http2", "duplex", "websocket", "tcp", "udp"]):
+    for case in (sys.argv[2:] or ["http1", "http2", "duplex", "websocket", "tcp", "udp", "udp_delayed", "udp_deadline"]):
         binary = str(Path(sys.argv[1]).resolve())
         if case in ("http1", "http2"):
             http_drain(binary, case)
         else:
-            {"duplex": duplex, "websocket": websocket, "tcp": tcp, "udp": udp}[case](binary)
+            {"duplex": duplex, "websocket": websocket, "tcp": tcp, "udp": udp,
+             "udp_delayed": udp_delayed, "udp_deadline": udp_deadline}[case](binary)
         print("PASS graceful drain", case, flush=True)

@@ -109,6 +109,10 @@ fn main() {
     assert(kgateway::udp_effective_timeout_ms(0, 1000, 300000) == 1000);
     assert(kgateway::udp_effective_timeout_ms(500000, 1000, 300000) == 300000);
     assert(kgateway::udp_effective_timeout_ms(30000, 1000, 300000) == 30000);
+    assert(kgateway::drain_udp_tail_open(100, 0, 1000000099, 2000000000));
+    assert(!kgateway::drain_udp_tail_open(100, 0, 2000000100, 2000000000));
+    assert(!kgateway::drain_udp_tail_open(100, 1000000100, 1000000100, 2000000000));
+    assert(kgateway::drain_udp_tail_open(100, 1000000100, 1000000099, 2000000000));
     assert(kgateway::splice_pending_after_flush(65536, 16384) == 49152);
     let rem_ok, ok_debit = kgateway::budget_debit_checked(1000, 400);
     assert(ok_debit && rem_ok == 600);

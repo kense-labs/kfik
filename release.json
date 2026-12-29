@@ -63,6 +63,7 @@
       "tests/edge_idle_connections.py",
       "tests/http1_edge_readiness.py",
       "tests/health_probe_timeout.py",
+      "tests/protocol_drain.py",
       "tests/tunnel_flow.py",
       "tests/http1_active_connections.py",
       "tests/h2_idle_connections.py",

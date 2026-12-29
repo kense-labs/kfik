@@ -108,13 +108,14 @@ fn static_request_no_transform(req: HttpMessage&) -> bool {
 }
 
 fn static_precompression_vary_enabled(
-    precompressed: bool, no_transform: bool, media_eligible: bool,
-    has_accept_encoding: bool, has_range: bool,
+    precompressed: bool, no_transform: bool, media_eligible: bool, has_range: bool,
 ) -> bool
     requires true
-    ensures exact: result == (precompressed && !no_transform && media_eligible && has_accept_encoding && !has_range)
+    ensures exact: result == (precompressed && !no_transform && media_eligible && !has_range)
 {
-    return precompressed && !no_transform && media_eligible && has_accept_encoding && !has_range;
+    // The absence of Accept-Encoding is itself a representation choice, so
+    // shared caches must see Vary even when identity is served for this request.
+    return precompressed && !no_transform && media_eligible && !has_range;
 }
 
 fn static_etag_matches(if_none_match: const u8[:], etag_hex: const u8[:]) -> bool {
@@ -416,13 +417,12 @@ fn static_serve_request_ex(
     // when no sidecar exists for the requested object and identity is served.
     // Keep this signal separate from selected_encoding so 200/304 responses
     // retain the cache key's representation contract.
-    let _, has_accept_encoding = msg_header(req, "Accept-Encoding");
     let _, has_range = msg_header(req, "Range");
     let can_precompress = precompressed && !static_request_no_transform(req) &&
         compression_media_type(static_content_type(norm)) && !has_range;
     let precompression_vary = static_precompression_vary_enabled(
         precompressed, static_request_no_transform(req),
-        compression_media_type(static_content_type(norm)), has_accept_encoding, has_range);
+        compression_media_type(static_content_type(norm)), has_range);
     if can_precompress {
         let br_q = compression_quality_for(req, COMPRESSION_BROTLI);
         let gzip_q = compression_quality_for(req, 1);

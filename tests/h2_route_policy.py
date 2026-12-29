@@ -155,7 +155,7 @@ def verify(client, http, grpc):
     request(client, 25, "/offline")
     assert client.until(lambda: client.ended, timeout=3) and client.data == PLAIN, (client.data, http.attempts)
     assert b"x-kense-fallback" in client.response_headers[25][0]
-    request(client, 27, "/compress-deflate", encoding=b"gzip;q=0.2, deflate;q=0.9")
+    request(client, 27, "/compress-deflate", encoding=b"gzip;q=0.2, deflate;q=0.9, identity;q=0")
     assert client.until(lambda: client.ended) and zlib.decompress(client.data) == BODY
     assert b"deflate" in client.response_headers[27][0]
 
