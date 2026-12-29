@@ -55,17 +55,18 @@ def prove_router_bounds():
         r"entrypoints: Span\[\.\.(\d+)\],\s*entrypoint_count: i64 = 0,\s*"
         r"middlewares: Span\[\.\.(\d+)\],\s*middleware_count: i64 = 0,")
     for source, pattern in (
-        ("json", r"if !valid \|\| name.len == 0 \|\| count ([><=]+) (\d+) "
+        ("json", r"if !valid \|\| name.len == 0 \|\| count ([><=]+) names\.len "
                  r"\{ return false; \}\s*names\[count\] = arena_push\(cfg.buf, name\);\s*count\+\+;"),
-        ("acl", r"if out_count ([><=]+) (\d+) \|\| val.len == 0 "
+        ("acl", r"if out_count ([><=]+) out_arr\.len \|\| val.len == 0 "
                 r"\{ return next_p, false; \}\s*out_arr\[out_count\] = arena_push\(cfg.buf, val\);"
                 r"\s*out_count\+\+;"),
     ):
-        op, limit = extract("config", pattern)
-        allowed = f"(not {cmp(op, 'n', limit)})"
-        bounds = " ".join(
-            f"(and (= {allowed} (< n {size})) (=> {allowed} (<= (+ n 1) {size})))"
-            for size in capacities)
+        op = extract("config", pattern)
+        constraints = []
+        for size in capacities:
+            allowed = f"(not {cmp(op, 'n', size)})"
+            constraints.append(f"(and (= {allowed} (< n {size})) (=> {allowed} (<= (+ n 1) {size})))")
+        bounds = " ".join(constraints)
         prove(f"router/{source}-list-bounds", "n", "(>= n 0)", f"(and {bounds})")
 
 
@@ -335,13 +336,29 @@ def prove_phase1_to_4_invariants():
           f"(= (+ {next_pending} {next_sent}) (+ pending sent)))")
 
     # 8. Tunnel handoff worker index safety & balanced spill dispatch
-    extract("edge_tunnel", r"let min_idx = tunnel_select_worker\(loads\[\.\.n_tunnels\], seed, (\d+)\);")
+    spill_cap = int(extract("edge_tunnel", r"let min_idx = tunnel_select_worker\(loads\[\.\.n_tunnels\], seed, (\d+)\);"))
     spill_load_op, spill_len_op, spill_base = extract("../domain/verified_kernel",
         r"return primary_load ([<>=!]+) primary_cap && total_workers ([<>=!]+) (\d+);")
-    can_spill = f"(and {cmp(spill_load_op, 'mload', 48)} {cmp(spill_len_op, 'n', int(spill_base))})"
-    prove("tunnel/handoff-worker-index", "n mload",
+    can_spill = f"(and {cmp(spill_load_op, 'mload', spill_cap)} {cmp(spill_len_op, 'n', int(spill_base))})"
+    # Compose the prefix selector's verified result contract with the
+    # actual two return paths, independently of the fixed 48-load policy.
+    extract("../domain/verified_kernel",
+        r"fn tunnel_min_load_in_prefix\([^\n]+\n[^\n]+\n\s*ensures in_bounds: 0 <= result && result < limit")
+    base_op, cutoff, width = extract("../domain/verified_kernel",
+        r"let base_n = if n ([<>=!]+) (\d+) \{ n \} else \{ (\d+) \};\s*"
+        r"let base_start = tunnel_dispatch_start\(base_n, rr_seed\);\s*"
+        r"let primary_idx = tunnel_min_load_in_prefix\(loads, base_n, base_start\);\s*"
+        r"if tunnel_should_spill_all\(loads\[primary_idx\], primary_cap, n\) \{\s*"
+        r"let all_start = tunnel_dispatch_start\(n, rr_seed\);\s*"
+        r"return tunnel_min_load_in_prefix\(loads, n, all_start\);\s*\}\s*return primary_idx;")
+    prefix = f"(ite {cmp(base_op, 'n', cutoff)} n {width})"
+    selected = f"(ite {can_spill} all_idx primary_idx)"
+    prove("tunnel/handoff-worker-index", "n mload primary_idx all_idx",
           "(and (<= 1 n 64) (<= 0 mload 10000))",
-          f"(= {can_spill} (and (>= mload 48) (> n 2)))")
+          f"(and (= {can_spill} (and (>= mload 48) (> n 2))) "
+          f"(<= 1 {prefix} n) "
+          f"(=> (and (<= 0 primary_idx) (< primary_idx {prefix}) (<= 0 all_idx) (< all_idx n)) "
+          f"(and (<= 0 {selected}) (< {selected} n))))")
 
     # 8b. Tunnel symmetric dispatch start index bounds (domain/verified_kernel.k)
     m2, m4, m8 = extract("../domain/verified_kernel",
@@ -545,15 +562,48 @@ def prove_phase1_to_4_invariants():
           f"(and (= {ej_thresh} 3) (= {ej_val} (>= fails 3)))")
 
     # 19. H2DirectGrpc 64-stream concurrent multiplexing cap (gateway/h2_relay.k + domain/verified_kernel.k)
-    dg_cap = int(extract("h2_relay", r"dg\.peer_max_concurrent_streams = h2_peer_max_streams_clamped\(min\(val, 2147483647\), (\d+)\);"))
+    zero_op, zero_limit, wire_limit, dg_cap = extract("h2_relay",
+        r"dg\.peer_max_concurrent_streams = if val ([<>=!]+) 0 \{ (\d+) \} else \{ "
+        r"h2_peer_max_streams_clamped\(min\(val, (\d+)\), (\d+)\) \};")
     dg_lo_op, dg_hi_op = extract("../domain/verified_kernel",
         r"fn h2_peer_max_streams_clamped[\s\S]*?"
         r"if advertised ([<>=!]+) 1 \{ return 1; \}\s*"
         r"if advertised ([<>=!]+) hard_cap \{ return hard_cap; \}")
     dg_clamped = f"(ite {cmp(dg_lo_op, 'adv', 1)} 1 (ite {cmp(dg_hi_op, 'adv', dg_cap)} {dg_cap} adv))"
+    # The kernel still clamps to [1,64] over its full signed input domain.
     prove("h2/direct-grpc-64-stream-cap", "adv",
-          "(<= (- 100) adv 1000)",
-          f"(and (= {dg_cap} 64) (<= 1 {dg_clamped} 64) (=> (<= 1 adv 64) (= {dg_clamped} adv)))")
+          "(<= (- 1000000) adv 2147483647)",
+          f"(and (= {dg_cap} 64) (<= 1 {dg_clamped} 64) (=> (<= 1 adv 64) (= {dg_clamped} adv)) "
+          f"(=> (< adv 1) (= {dg_clamped} 1)) (=> (> adv 64) (= {dg_clamped} 64)))")
+
+    # SETTINGS_MAX_CONCURRENT_STREAMS is unsigned. Explicit zero bypasses
+    # the positive clamp and prevents admission even on an idle connection.
+    reject_op = extract("h2_relay", r"dg\.active_count ([<>=!]+) dg\.peer_max_concurrent_streams \{ return false; \}")
+    reduced = f"(ite (> val {wire_limit}) {wire_limit} val)"
+    limit = f"(ite {cmp(zero_op, 'val', 0)} {zero_limit} {dg_clamped})"
+    prove("h2/direct-grpc-settings-admission", "val adv active",
+          f"(and (<= 0 val 4294967295) (= adv {reduced}) (<= 0 active 64))",
+          f"(and (<= 0 adv 2147483647) (= {limit} (ite (> val 64) 64 val)) "
+          f"(= {cmp(reject_op, 'active', limit)} (or (>= active val) (>= active 64))))")
+
+    # A later SETTINGS frame may omit the concurrency entry. A missing
+    # value must preserve both a prior positive limit and a temporary zero.
+    first, default_limit = extract("h2_relay",
+        r"if (!?)dg\.received_settings \{\s*if !saw_max_streams && flen >= 12 "
+        r"\{ dg\.peer_max_concurrent_streams = (\d+); \}")
+    initial = "(= received 0)" if first else "(= received 1)"
+    updated = f"(ite (and {initial} (>= len 12)) {default_limit} prior)"
+    prove("h2/direct-grpc-omitted-limit", "prior received len",
+          "(and (<= 0 prior 64) (<= 0 received 1) (<= 0 len 16384) (= (mod len 6) 0))",
+          f"(= {updated} (ite (and (= received 0) (>= len 12)) 64 prior))")
+
+    # Deadline expiry takes precedence even if a worker became free.
+    deadline_op = extract("h2_admission",
+        r"let expired = now ([<>=!]+) deadline;\s*return expired, !expired && h2_relay_has_capacity\(conn\);")
+    available = f"(and (not {cmp(deadline_op, 'now', 'deadline')}) (= free 1))"
+    prove("h2/admission-expiry", "now deadline free",
+          f"(and (<= 0 now {MAX_I64}) (<= 0 deadline {MAX_I64}) (<= 0 free 1))",
+          f"(= {available} (and (< now deadline) (= free 1)))")
 
     # 20. H2DirectGrpc zero-copy frame slice bounds (domain/verified_kernel.k)
     fb_fl_op, fb_rx_op = extract("../domain/verified_kernel",
@@ -657,6 +707,17 @@ def prove_phase1_to_4_invariants():
     prove("h2/window-update-coalesce", "cons thr ga",
           "(and (<= 0 cons 65535) (<= 1 thr 65535) (<= 0 ga 1))",
           f"(= {hw_ok} (and (= ga 0) (>= cons thr) (> cons 0)))")
+
+    # GOAWAY blocks new streams. Existing accepted streams continue
+    # receiving connection-level credit while the origin drains.
+    threshold, idle_op = extract("h2_relay",
+        r"h2_window_update_should_send\(dg\.recv_consumed, (\d+), "
+        r"dg\.goaway_received && dg\.active_count ([<>=!]+) 0\)")
+    drained = f"(and (= ga 1) {cmp(idle_op, 'active', 0)})"
+    direct_update = f"(and (not {drained}) {cmp(hw_op, 'cons', threshold)} (> cons 0))"
+    prove("h2/direct-grpc-draining-credit", "cons ga active",
+          "(and (<= 0 cons 65535) (<= 0 ga 1) (<= 0 active 64))",
+          f"(= {direct_update} (and (>= cons 16384) (or (= ga 0) (> active 0))))")
 
     # 31. gRPC 5-byte length-prefixed frame bounds (domain/verified_kernel.k)
     gf_m_op, gf_b_op = extract("../domain/verified_kernel",
