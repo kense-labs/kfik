@@ -172,7 +172,7 @@ jobs:
           docker build -t kfik-klang-tests:ci - <<'DOCKERFILE'
           FROM kfik-klang-toolchain:ci
           RUN apt-get update && apt-get install -y --no-install-recommends \
-              brotli cbmc curl openssl python3 sqlite3 z3 \
+              brotli cbmc curl jq openssl python3 sqlite3 z3 \
               && rm -rf /var/lib/apt/lists/*
           DOCKERFILE
           docker run --rm kfik-klang-tests:ci git -C /opt/klang-src rev-parse HEAD | grep -Fx "$KLANG_REVISION"
@@ -203,5 +203,5 @@ jobs:
               KFI_USE_EXISTING_MIGRATION_TESTS=1 make gateway-yaml-schema
               ./build/kfik --version
               sha256sum build/kfik "$K"
-              make e2e
+              KFI_REQUIRE_HTTP3=1 make e2e
             '

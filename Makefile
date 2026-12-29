@@ -62,31 +62,21 @@ check-pod:
 	cd cmd/pod && $(K) build response_check.k --offline --locked -o ../../build/response-check
 	./build/response-check
 
-test: build check-pod
+# Keep test execution ordered. Independent builds can run with make -j.
+UNIT_BINS := $(patsubst tests/%.k,build/%,$(wildcard tests/*_test.k))
+.PHONY: force-unit-build
+force-unit-build:
+
+build/%_test: tests/%_test.k force-unit-build
+	@mkdir -p build
+	$(K) build $< -o $@
+
+test: build check-pod $(UNIT_BINS)
+	python3 -B tests/delivery_contract.py
+	python3 -B scripts/check-test-inventory.py
 	python3 -B tests/compare_results_test.py
 	python3 -B tests/enterprise_ga_status_test.py
 	python3 -B scripts/check-enterprise-ga-status.py
-	@mkdir -p build
-	$(K) build tests/crypto_sqlite_test.k -o build/crypto_sqlite_test
-	$(K) build tests/domain_test.k -o build/domain_test
-	$(K) build tests/gateway_test.k -o build/gateway_test
-	$(K) build tests/control_plane_test.k -o build/control_plane_test
-	$(K) build tests/h2_test.k -o build/h2_test
-	$(K) build tests/h3_test.k -o build/h3_test
-	$(K) build tests/fault_injection_test.k -o build/fault_injection_test
-	$(K) build tests/features_test.k -o build/features_test
-	$(K) build tests/enterprise_test.k -o build/enterprise_test
-	$(K) build tests/protocol_perf_test.k -o build/protocol_perf_test
-	$(K) build tests/scaling_udp_test.k -o build/scaling_udp_test
-	$(K) build tests/advanced_parity_test.k -o build/advanced_parity_test
-	$(K) build tests/distributed_sni_test.k -o build/distributed_sni_test
-	$(K) build tests/platform_routing_test.k -o build/platform_routing_test
-	$(K) build tests/edge_resilience_test.k -o build/edge_resilience_test
-	$(K) build tests/providers_test.k -o build/providers_test
-	$(K) build tests/gateway_api_test.k -o build/gateway_api_test
-	$(K) build tests/migration_test.k -o build/migration_test
-	$(K) build tests/traefik_migration_test.k -o build/traefik_migration_test
-	$(K) build tests/inference_sched_test.k -o build/inference_sched_test
 	./build/crypto_sqlite_test
 	./build/domain_test
 	./build/gateway_test
@@ -107,6 +97,7 @@ test: build check-pod
 	./build/migration_test
 	./build/traefik_migration_test
 	./build/inference_sched_test
+	./build/transport_test
 
 .PHONY: protocol-drain
 protocol-drain: E2E_BIN ?= build/kfik
@@ -121,6 +112,8 @@ e2e-native: E2E_BIN := build/kfik-native
 e2e-native: export KFIK_BINARY := $(CURDIR)/build/kfik-native
 e2e-native: build-native
 e2e e2e-native:
+	python3 -B tests/gateway_regressions.py $(E2E_BIN)
+	python3 -B tests/compose_smoke.py $(E2E_BIN)
 	python3 tests/config_validation.py $(E2E_BIN)
 	python3 tests/compression_contract.py $(E2E_BIN)
 	python3 tests/cli_contract.py $(E2E_BIN)
@@ -159,6 +152,17 @@ e2e e2e-native:
 	python3 tests/http3_managed_e2e.py $(E2E_BIN)
 	$(MAKE) protocol-drain E2E_BIN=$(E2E_BIN)
 	bash tests/e2e_parity.sh
+
+.PHONY: regression
+regression: build
+	python3 -B tests/runtime_native_io.py
+	python3 -B tests/control_transactions.py build/kfik
+	python3 -B tests/control_managed_runtime.py build/kfik
+	python3 -B tests/gateway_usage_ack.py build/kfik
+	python3 -B tests/registry_validation.py build/kfik
+	python3 -B tests/transport_http.py build/kfik
+	python3 -B tests/transport_grpc.py build/kfik
+	python3 -B tests/transport_tls.py build/kfik
 
 site:
 	python3 docs/diagrams/generate_diagrams.py

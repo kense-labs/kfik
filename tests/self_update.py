@@ -90,8 +90,9 @@ def main():
     machine = {"aarch64": "arm64", "x86_64": "x86_64"}[platform.machine()]
     target = f"linux-{machine}"
     license_file = Path(__file__).resolve().parents[1] / "native" / "kgw_gcp_unicode.LICENSE"
+    fixture = Path(os.environ.get("KFIK_UPDATE_FIXTURE", binary))
     for license_entry in (None, license_file):
-        check_update(binary, package(binary, license_entry), target, binary.read_bytes())
+        check_update(binary, package(fixture, license_entry), target, fixture.read_bytes())
 
     if len(sys.argv) > 2:
         archive_path = Path(sys.argv[2])

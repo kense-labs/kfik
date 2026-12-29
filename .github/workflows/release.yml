@@ -339,7 +339,7 @@ jobs:
           file: bin/linux-amd64/Dockerfile
           platforms: linux/amd64
           build-args: BINARY_NAME=kfik-amd64
-          tags: ${{ steps.version.outputs.REGISTRY }}:${{ steps.version.outputs.VER }}-amd64
+          tags: ${{ steps.version.outputs.REGISTRY }}:candidate-${{ github.run_id }}-${{ github.run_attempt }}-amd64
           push: true
           provenance: mode=max
           sbom: true
@@ -352,7 +352,7 @@ jobs:
           file: bin/linux-arm64/Dockerfile
           platforms: linux/arm64
           build-args: BINARY_NAME=kfik-arm64
-          tags: ${{ steps.version.outputs.REGISTRY }}:${{ steps.version.outputs.VER }}-arm64
+          tags: ${{ steps.version.outputs.REGISTRY }}:candidate-${{ github.run_id }}-${{ github.run_attempt }}-arm64
           push: true
           provenance: mode=max
           sbom: true
@@ -361,7 +361,7 @@ jobs:
         id: image-digests
         env:
           REGISTRY: ${{ steps.version.outputs.REGISTRY }}
-          VER: ${{ steps.version.outputs.VER }}
+          CANDIDATE: candidate-${{ github.run_id }}-${{ github.run_attempt }}
           AMD64: ${{ steps.push-amd64.outputs.digest }}
           ARM64: ${{ steps.push-arm64.outputs.digest }}
         run: |
@@ -370,7 +370,7 @@ jobs:
           for digest in "$AMD64" "$ARM64"; do
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           done
-          docker buildx imagetools create -t "${REGISTRY}:${VER}" --metadata-file evidence/index.json \
+          docker buildx imagetools create -t "$REGISTRY:$CANDIDATE" --metadata-file evidence/index.json \
             "$REGISTRY@$AMD64" "$REGISTRY@$ARM64"
           index=$(jq -er '."containerimage.descriptor".digest' evidence/index.json)
           [[ "$index" =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -521,8 +521,16 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Promote verified index
+      - name: Promote verified images and index by digest
+        if: success()
         env:
+          AMD64: ${{ steps.image-digests.outputs.amd64 }}
+          ARM64: ${{ steps.image-digests.outputs.arm64 }}
           INDEX: ${{ steps.image-digests.outputs.index }}
           REGISTRY: ${{ steps.version.outputs.REGISTRY }}
-        run: docker buildx imagetools create -t "$REGISTRY:latest" "$INDEX"
+          VER: ${{ steps.version.outputs.VER }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create --prefer-index=false -t "$REGISTRY:$VER-amd64" "$AMD64"
+          docker buildx imagetools create --prefer-index=false -t "$REGISTRY:$VER-arm64" "$ARM64"
+          docker buildx imagetools create --prefer-index=false -t "$REGISTRY:$VER" -t "$REGISTRY:latest" "$INDEX"
