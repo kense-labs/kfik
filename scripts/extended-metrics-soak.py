@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import signal
@@ -271,7 +272,11 @@ def main() -> int:
 
             report: dict = {
                 "envelope_status": args.envelope_status,
-                "hardware_id": args.hardware_id if args.envelope_status == "dedicated-hardware-long-soak" else "",
+                "hardware_id_sha256": (
+                    hashlib.sha256(args.hardware_id.encode("utf-8")).hexdigest()
+                    if args.envelope_status == "dedicated-hardware-long-soak"
+                    else ""
+                ),
                 "max_rss_drift_kib": args.max_rss_drift_kib,
                 "max_fd_drift": args.max_fd_drift,
                 "note": (
