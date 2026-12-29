@@ -374,6 +374,55 @@ fn kube_gateway_api_list(
     }
     return false;
 }
+
+fn kube_gateway_api_reference_grant_page(
+    client: KubernetesClient&, path: const u8[:], next: u8[>..]&, snapshot: GatewayApiSnapshot&, err: u8[>..]&,
+) -> bool requires path.len <= 4096 {
+    var response = HttpMessage { .. };
+    if !kube_request(client, "GET", path, "", 10000, response) || response.status_code != 200 ||
+        response.body.len > 8 * 1024 * 1024 { return false; }
+    var doc: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let listing, _ = json::parse(msg_str(response, response.body), doc, strings);
+    let list_meta = json::member(listing, "metadata");
+    let resource_version = managed_control_string(list_meta, "resourceVersion");
+    if resource_version.len == 0 ||
+        !gateway_api_snapshot_observe_reference_resource_version(snapshot, resource_version) {
+        err.append("ReferenceGrant list has missing or stale resourceVersion");
+        return false;
+    }
+    let items = json::member(listing, "items");
+    if !items || !platform_array(items) { return false; }
+    var item = items.first;
+    while item {
+        if !gateway_api_reference_grant_from_json(item, snapshot, err) { return false; }
+        item .= item.next;
+    }
+    next.append(managed_control_string(list_meta, "continue"));
+    return next.len <= 4096;
+}
+
+fn kube_gateway_api_reference_grant_list(
+    client: KubernetesClient&, snapshot: GatewayApiSnapshot&, err: u8[>..]&,
+) -> bool {
+    // ReferenceGrant is namespaced. A cluster-scoped list is required so a
+    // route can safely reference a Service in another namespace.
+    let url = "/apis/gateway.networking.k8s.io/v1beta1/referencegrants?limit=128";
+    var page_token: u8[>..] = [];
+    for _ in 256 {
+        var path: u8[>..] = [];
+        path.append(url);
+        if page_token.len > 0 { path.append("&continue="); kube_query_encode(page_token, path); }
+        var next: u8[>..] = [];
+        if !kube_gateway_api_reference_grant_page(client, path, next, snapshot, err) { return false; }
+        if next.len == 0 { return true; }
+        if bytes_eq(page_token, next) { return false; }
+        page_token.clear();
+        page_token.append(next);
+    }
+    return false;
+}
+
 fn kube_ingress_poll(cfg: GatewayConfig&, client: KubernetesClient&, out: u8[>..]&) -> bool {
     var overlay = KubernetesOverlay { .. };
     if !kube_ingress_list(cfg, client, false, cfg_str(cfg, cfg.kubernetes_label_selector), overlay) { return false; }
@@ -386,7 +435,10 @@ fn kube_ingress_poll(cfg: GatewayConfig&, client: KubernetesClient&, out: u8[>..
         if !kube_gateway_api_list(cfg, client, "HTTPRoute", "httproutes", gateway_api, gateway_err) ||
             !kube_gateway_api_list(cfg, client, "GRPCRoute", "grpcroutes", gateway_api, gateway_err) ||
             !kube_gateway_api_list(cfg, client, "TCPRoute", "tcproutes", gateway_api, gateway_err) ||
-            !kube_gateway_api_list(cfg, client, "TLSRoute", "tlsroutes", gateway_api, gateway_err) {
+            !kube_gateway_api_list(cfg, client, "TLSRoute", "tlsroutes", gateway_api, gateway_err) ||
+            (gateway_api_snapshot_has_cross_namespace_backend_refs(gateway_api) &&
+                !kube_gateway_api_reference_grant_list(client, gateway_api, gateway_err)) ||
+            !gateway_api_snapshot_validate_backend_refs(gateway_api, gateway_err) {
             return false;
         }
     }

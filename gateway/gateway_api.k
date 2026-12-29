@@ -4,9 +4,20 @@ import std;
 import json;
 
 struct GatewayApiBackend {
+    namespace_name: Span,
     service: Span,
     port: i64 = 80,
     weight: i64 = 1,
+}
+
+struct GatewayApiReferenceGrant {
+    namespace_name: Span,
+    from_namespace: Span,
+    from_group: Span,
+    from_kind: Span,
+    to_group: Span,
+    to_kind: Span,
+    to_name: Span,
 }
 
 struct GatewayApiRoute {
@@ -30,6 +41,8 @@ root struct GatewayApiSnapshot {
     buf: u8[>..] = [],
     routes: GatewayApiRoute[>..] = [],
     resource_version: Span,
+    grants: GatewayApiReferenceGrant[>..] = [],
+    reference_resource_version: Span,
 }
 
 fn gateway_api_kind_valid(kind: const u8[:]) -> bool {
@@ -57,7 +70,8 @@ fn gateway_api_route_valid(route: GatewayApiRoute&, buf: const u8[:]) -> bool {
     if route.backend_count > 16 { return false; }
     for i in route.backend_count {
         let backend = route.backends[i];
-        if !valid_identifier(span_slice(buf, backend.service)) || backend.port <= 0 || backend.port > 65535 ||
+        if !kube_dns_name(span_slice(buf, backend.namespace_name), false) ||
+            !valid_identifier(span_slice(buf, backend.service)) || backend.port <= 0 || backend.port > 65535 ||
             backend.weight <= 0 || backend.weight > 1000000 { return false; }
     }
     return kube_dns_name(ns, false) && kube_dns_name(name, true) &&
@@ -82,7 +96,9 @@ fn gateway_api_snapshot_add(snapshot: GatewayApiSnapshot&, route: GatewayApiRout
     requires snapshot.routes.len <= 256 && route.port >= 0 && route.port <= 65535 && route.weight >= 0
 {
     if route.backend_count == 0 {
-        route.backends[0] = GatewayApiBackend { service: route.service, port: route.port, weight: route.weight };
+        route.backends[0] = GatewayApiBackend {
+            namespace_name: route.namespace_name, service: route.service, port: route.port, weight: route.weight,
+        };
         route.backend_count = 1;
     }
     if snapshot.routes.len >= 256 || !gateway_api_route_valid(route, snapshot.buf) {
@@ -97,6 +113,65 @@ fn gateway_api_snapshot_add(snapshot: GatewayApiSnapshot&, route: GatewayApiRout
     }
     snapshot.routes.push(route);
     return true;
+}
+
+fn gateway_api_snapshot_add_reference_grant(
+    snapshot: GatewayApiSnapshot&, grant: GatewayApiReferenceGrant, err: u8[>..]&,
+) -> bool requires snapshot.grants.len <= 512 {
+    if snapshot.grants.len >= 512 {
+        err.append("too many Gateway API ReferenceGrant entries");
+        return false;
+    }
+    snapshot.grants.push(grant);
+    return true;
+}
+
+fn gateway_api_reference_grant_allows(
+    snapshot: GatewayApiSnapshot&, route: GatewayApiRoute&, backend: GatewayApiBackend,
+) -> bool requires snapshot.grants.len <= 512 && route.backend_count <= 16 {
+    let route_namespace = span_slice(snapshot.buf, route.namespace_name);
+    let backend_namespace = span_slice(snapshot.buf, backend.namespace_name);
+    if bytes_eq(route_namespace, backend_namespace) { return true; }
+    let service = span_slice(snapshot.buf, backend.service);
+    for grant in snapshot.grants {
+        if !bytes_eq(span_slice(snapshot.buf, grant.namespace_name), backend_namespace) ||
+            !bytes_eq(span_slice(snapshot.buf, grant.from_namespace), route_namespace) ||
+            !bytes_eq(span_slice(snapshot.buf, grant.from_group), "gateway.networking.k8s.io") ||
+            !bytes_eq(span_slice(snapshot.buf, grant.from_kind), span_slice(snapshot.buf, route.kind)) ||
+            span_slice(snapshot.buf, grant.to_group).len > 0 ||
+            !bytes_eq(span_slice(snapshot.buf, grant.to_kind), "Service") { continue; }
+        let to_name = span_slice(snapshot.buf, grant.to_name);
+        if to_name.len == 0 || bytes_eq(to_name, service) { return true; }
+    }
+    return false;
+}
+
+fn gateway_api_snapshot_validate_backend_refs(snapshot: GatewayApiSnapshot&, err: u8[>..]&) -> bool
+    requires snapshot.routes.len <= 256 && snapshot.grants.len <= 512
+{
+    for route in snapshot.routes {
+        if route.backend_count <= 0 || route.backend_count > 16 { return false; }
+        for i in route.backend_count {
+            if !gateway_api_reference_grant_allows(snapshot, route, route.backends[i]) {
+                err.append("cross-namespace Gateway API backendRef requires a matching ReferenceGrant");
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+fn gateway_api_snapshot_has_cross_namespace_backend_refs(snapshot: GatewayApiSnapshot&) -> bool
+    requires snapshot.routes.len <= 256
+{
+    for route in snapshot.routes {
+        for i in route.backend_count {
+            if !bytes_eq(span_slice(snapshot.buf, route.namespace_name), span_slice(snapshot.buf, route.backends[i].namespace_name)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 fn gateway_api_snapshot_sort(snapshot: GatewayApiSnapshot&) {
@@ -128,6 +203,63 @@ fn gateway_api_snapshot_observe_resource_version(snapshot: GatewayApiSnapshot&, 
 fn gateway_api_snapshot_set_resource_version(snapshot: GatewayApiSnapshot&, value: const u8[:]) -> bool {
     snapshot.resource_version = Span { .. };
     return gateway_api_snapshot_observe_resource_version(snapshot, value);
+}
+
+fn gateway_api_snapshot_observe_reference_resource_version(snapshot: GatewayApiSnapshot&, value: const u8[:]) -> bool
+    requires value.len <= 128
+{
+    let incoming, ok = parse_uint(value);
+    if !ok || incoming == 0 { return false; }
+    if snapshot.reference_resource_version.len > 0 {
+        let current, current_ok = parse_uint(span_slice(snapshot.buf, snapshot.reference_resource_version));
+        if !current_ok || incoming < current { return false; }
+        if incoming == current { return true; }
+    }
+    snapshot.reference_resource_version = arena_push(snapshot.buf, value);
+    return true;
+}
+
+fn gateway_api_reference_grant_from_json(
+    resource: json::Node?, snapshot: GatewayApiSnapshot&, err: u8[>..]&,
+) -> bool requires snapshot.grants.len <= 512 {
+    if !resource || !platform_object(resource) { err.append("ReferenceGrant is not an object"); return false; }
+    let metadata = json::member(resource, "metadata");
+    let spec = json::member(resource, "spec");
+    let target_namespace = managed_control_string(metadata, "namespace");
+    let from = json::member(spec, "from");
+    let to = json::member(spec, "to");
+    if !platform_object(metadata) || !platform_object(spec) || !kube_dns_name(target_namespace, false) ||
+        !from || !platform_array(from) || !from.first || !to || !platform_array(to) || !to.first {
+        err.append("ReferenceGrant requires a namespace and non-empty from/to arrays");
+        return false;
+    }
+    var source = from.first;
+    while source {
+        let from_group = managed_control_string(source, "group");
+        let from_kind = managed_control_string(source, "kind");
+        let from_namespace = managed_control_string(source, "namespace");
+        if from_group.len == 0 || !valid_identifier(from_kind) || !kube_dns_name(from_namespace, false) { return false; }
+        var target = to.first;
+        while target {
+            let to_group = managed_control_string(target, "group");
+            let to_kind = managed_control_string(target, "kind");
+            let to_name = managed_control_string(target, "name");
+            if !valid_identifier(to_kind) || (to_name.len > 0 && !kube_dns_name(to_name, true)) { return false; }
+            let grant = GatewayApiReferenceGrant {
+                namespace_name: arena_push(snapshot.buf, target_namespace),
+                from_namespace: arena_push(snapshot.buf, from_namespace),
+                from_group: arena_push(snapshot.buf, from_group),
+                from_kind: arena_push(snapshot.buf, from_kind),
+                to_group: arena_push(snapshot.buf, to_group),
+                to_kind: arena_push(snapshot.buf, to_kind),
+                to_name: arena_push(snapshot.buf, to_name),
+            };
+            if !gateway_api_snapshot_add_reference_grant(snapshot, grant, err) { return false; }
+            target .= target.next;
+        }
+        source .= source.next;
+    }
+    return true;
 }
 
 
@@ -180,12 +312,21 @@ fn gateway_api_route_from_json(resource: json::Node?, kind: const u8[:], snapsho
     while backend {
         if route.backend_count >= 16 { err.append("Gateway API route exceeds 16 backendRefs"); return false; }
         let service = managed_control_string(backend, "name");
+        let backend_namespace_raw = managed_control_string(backend, "namespace");
+        let backend_namespace = if backend_namespace_raw.len > 0 { backend_namespace_raw } else { ns };
+        let backend_group = managed_control_string(backend, "group");
+        let backend_kind = managed_control_string(backend, "kind");
         let port, port_ok = json::as_i64(json::member(backend, "port"));
         let weight, weight_ok = json::as_i64(json::member(backend, "weight"));
-        if !port_ok || port <= 0 || port > 65535 || (weight_ok && weight <= 0) { return false; }
+        if !kube_dns_name(backend_namespace, false) ||
+            (backend_group.len > 0) || (backend_kind.len > 0 && !bytes_eq(backend_kind, "Service")) ||
+            !port_ok || port <= 0 || port > 65535 || (weight_ok && weight <= 0) { return false; }
         let resolved_weight = if weight_ok { weight } else { 1 };
+        let namespace_span = arena_push(snapshot.buf, backend_namespace);
         let service_span = arena_push(snapshot.buf, service);
-        route.backends[route.backend_count] = GatewayApiBackend { service: service_span, port: port, weight: resolved_weight };
+        route.backends[route.backend_count] = GatewayApiBackend {
+            namespace_name: namespace_span, service: service_span, port: port, weight: resolved_weight,
+        };
         if route.backend_count == 0 { route.service = service_span; route.port = port; route.weight = resolved_weight; }
         route.backend_count++;
         backend .= backend.next;
@@ -206,7 +347,7 @@ fn gateway_api_snapshot_render(snapshot: GatewayApiSnapshot&, out: u8[>..]&) -> 
             var url: u8[>..] = [];
             url.append(if tcp { "tcp://" } else { "http://" });
             url.append(span_slice(snapshot.buf, backend.service)); url.append(".");
-            url.append(span_slice(snapshot.buf, route.namespace_name)); url.append(".svc.cluster.local:");
+            url.append(span_slice(snapshot.buf, backend.namespace_name)); url.append(".svc.cluster.local:");
             format(url, backend.port);
             out.append("{ url = "); write_acl_quoted_str(out, url);
             out.append(" weight = "); format(out, backend.weight); out.append(" }");
