@@ -653,6 +653,8 @@ routers "llm" {{
 
             check_compressed("gzip;q=1, br;q=0, identity;q=0", "gzip")
             check_compressed("br;q=1, gzip;q=0, identity;q=0", "br")
+            check_compressed("gzip;q=0.2, br;q=0.9, identity;q=0", "br")
+            check_compressed("br;q=0.2, gzip;q=0.9, identity;q=0", "gzip")
 
             for request_header in ("Range: bytes=0-10", "Cache-Control: no-transform"):
                 r_skip = run_curl([
