@@ -16,6 +16,16 @@ def main(binary, folder):
         ("control", "--config <path> is required"),
         ("control --config absent", "cannot read config"),
         ("witness --config", "requires a file"),
+        ("witness --port", "--port requires 1..65535"),
+        ("witness --port 0", "--port requires 1..65535"),
+        ("witness --port 65536", "--port requires 1..65535"),
+        ("witness --port 4294967297", "--port requires 1..65535"),
+        ("witness --port=", "--port requires 1..65535"),
+        ("witness --port=bad", "--port requires 1..65535"),
+        ("witness --port 8081 --port 0", "--port requires 1..65535"),
+        ("witness --port=123 --port 123", "--port requires 1..65535"),
+        ("witness --config absent --port=123", "--port cannot override --config"),
+        ("witness --port invalid", "--port requires 1..65535"),
         ("recovery", "expected 'handoff' or 'restore'"),
         ("recovery other", "unknown subcommand"),
         ("recovery handoff", "--signing-key required"),
@@ -39,7 +49,14 @@ def main(binary, folder):
         assert proc.returncode == (2 if args.startswith("wire") else 1), (args, proc)
         assert diagnostic in proc.stderr, (args, proc)
         assert not (folder / "state").exists() and not (folder / "target").exists(), args
-    print(f"PASS {len(cases)} CLI errors without partial state")
+    config = folder / "test.json"
+    config.write_text("{}")
+    invalid = [[], ["0"], ["65536"], ["-1"], ["bad"], ["8081", "--port", "0"], ["123", "--port=456"]]
+    for value in invalid:
+        proc = subprocess.run([binary, "control", "--config", config, "--port", *value],
+                              cwd=folder, timeout=5, capture_output=True, text=True)
+        assert proc.returncode == 1 and "--port requires 1..65535" in proc.stderr, proc
+    print(f"PASS {len(cases) + len(invalid)} CLI errors without partial state")
 
 
 if __name__ == "__main__":

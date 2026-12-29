@@ -96,6 +96,62 @@ fn registry_method_names(operation: const u8[:], out_rust: u8[>..]&, out_go: u8[
     }
 }
 
+fn registry_unique_methods(routes: json::Node&, out_err: u8[>..]&) -> bool {
+    var names: u8[>..] = [];
+    var operations: Span[>..] = [];
+    var rust: Span[>..] = [];
+    var go: Span[>..] = [];
+    var route = routes.first;
+    while route {
+        let operation, valid = json::as_string(json::member(route, "operation"));
+        if !valid || !valid_id(operation) {
+            out_err.append("registry operation IDs must be identifiers");
+            return false;
+        }
+        var rs: u8[>..] = [];
+        var gs: u8[>..] = [];
+        registry_method_names(operation, rs, gs);
+        if rs.len == 0 || gs.len == 0 {
+            out_err.append("operation has no client method name");
+            return false;
+        }
+        for i in operations.len {
+            if bytes_eq(span_slice(names, rust[i]), rs) || bytes_eq(span_slice(names, go[i]), gs) {
+                out_err.append("conflicting SDK method names for operations ");
+                out_err.append(span_slice(names, operations[i]));
+                out_err.append(" and ");
+                out_err.append(operation);
+                return false;
+            }
+        }
+        operations.push(arena_push(names, operation));
+        rust.push(arena_push(names, rs));
+        go.push(arena_push(names, gs));
+        route .= route.next;
+    }
+    return true;
+}
+
+fn registry_exact_dimensions(list: json::Node?, expected: const u8[:][:]) -> bool {
+    if !list { return false; }
+    match list.val {
+        Arr items => { if items.count != expected.len { return false; } },
+        _ => { return false; },
+    }
+    for key in expected {
+        var item = list.first;
+        var found = false;
+        while item {
+            let value, valid = json::as_string(item);
+            if !valid { return false; }
+            if bytes_eq(value, key) { found = true; break; }
+            item .= item.next;
+        }
+        if !found { return false; }
+    }
+    return true;
+}
+
 fn registry_protocol_for(route: json::Node&, out_proto: u8[>..]&, out_err: u8[>..]&) -> bool {
     let res = json::member(route, "resource");
     if !res { out_err.append("route missing resource"); return false; }
@@ -218,8 +274,23 @@ fn registry_append_describe_op(
             cc .= cc.next;
         }
         let cp, cpok = json::as_string(json::member(contract, "protocol"));
-        if cpok && !bytes_eq(cp, proto) {
+        if json::member(contract, "protocol") && (!cpok || !bytes_eq(cp, proto)) {
             out_err.append("route contract protocol disagrees with enforced resource protocol");
+            return false;
+        }
+        let units = json::member(contract, "metering_units");
+        let dimensions = json::member(contract, "quota_dimensions");
+        if units {
+            let valid = if model_usage {
+                registry_exact_dimensions(units, ["requests", "egress_bytes", "prompt_tokens", "completion_tokens"])
+            } else { registry_exact_dimensions(units, ["requests", "egress_bytes"]) };
+            if !valid {
+                out_err.append("route metering_units disagree with the enforced resource");
+                return false;
+            }
+        }
+        if dimensions && !registry_exact_dimensions(dimensions, ["tenant", "project", "env"]) {
+            out_err.append("route quota_dimensions must include exactly tenant, project and env");
             return false;
         }
         if has_routing {
@@ -601,6 +672,7 @@ fn registry_generate_openapi_bytes(config_json: const u8[:], out_openapi: u8[>..
     if !root { out_err.append(perr); return false; }
     let routes = json::member(root, "routes");
     if !routes { out_err.append("control configuration missing routes object"); return false; }
+    if !registry_unique_methods(routes, out_err) { return false; }
     var has_any_routing = false;
     var c = routes.first;
     while c {
@@ -709,6 +781,7 @@ fn registry_compile_and_write(config_json: const u8[:], out_dir: const u8[:], ou
     }
 
     var routers_acl: u8[>..] = [];
+    if !registry_unique_methods(routes, out_err) { return false; }
     var has_any_routing = false;
     var routing_count: i64 = 0;
     var total_routes: i64 = 0;

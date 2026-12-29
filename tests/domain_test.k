@@ -48,6 +48,9 @@ fn main() {
     assert(!kgateway::valid_secret_ref("urn:plat:vault:secret:bad/slash"));
     assert(kgateway::valid_route_path("/v1/batches/{id}"));
     assert(!kgateway::valid_route_path("/v1//bad"));
+    assert(!kgateway::valid_route_path("//"));
+    assert(!kgateway::valid_route_path("/v1//"));
+    assert(kgateway::valid_route_path("/v1/"));
     var uuid_norm: u8[>..] = [];
     assert(kgateway::canonical_uuid_str("1D4E2DB7-ECA6-40AD-9823-46102325729A", uuid_norm));
     assert(kgateway::bytes_eq(uuid_norm, "1d4e2db7-eca6-40ad-9823-46102325729a"));

@@ -126,8 +126,8 @@ fn valid_route_path(value: const u8[:]) -> bool {
     var pos: i64 = 1;
     while pos < value.len {
         if value[pos] == '/' {
-            // Trailing slash allowed only at end; no "//"
-            return pos == value.len - 1;
+            // The previous segment already consumed its separator.
+            return false;
         }
         var next = find_byte(value, '/', pos);
         if next < 0 { next = value.len; }

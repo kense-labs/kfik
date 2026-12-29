@@ -315,6 +315,29 @@ fn cmd_registry(argv: u8[:][>..]& ) -> i32 {
     return 0;
 }
 
+fn read_port_override(argv: u8[:][>..]&, port: i32&) -> bool {
+    var value: const u8[:] = "";
+    var seen = false;
+    for i in 2..argv.len {
+        let arg = argv[i];
+        if kgateway::bytes_eq(arg, "--port") {
+            if seen || i + 1 >= argv.len { return false; }
+            value = argv[i + 1];
+        } else if kgateway::starts_with(arg, "--port=") {
+            if seen { return false; }
+            value = arg[7..];
+        } else { continue; }
+        seen = true;
+    }
+    if !seen { return true; }
+    if value.len == 0 || value.len > 5 { return false; }
+    for ch in value { if ch < '0' || ch > '9' { return false; } }
+    let number, ok = kgateway::parse_i64_slice(value);
+    if !ok || number < 1 || number > 65535 { return false; }
+    port = number as! i32;
+    return true;
+}
+
 fn cmd_control(argv: u8[:][>..]& ) -> i32 {
     var cfg_path: u8[>..] = [];
     if !find_flag(argv, "--config", cfg_path) {
@@ -326,34 +349,28 @@ fn cmd_control(argv: u8[:][>..]& ) -> i32 {
         write_stderr("kgateway control: cannot read config file\n");
         return 1;
     }
-    var port_str: u8[>..] = [];
     var port_ovr: i32 = 0;
-    if find_flag(argv, "--port", port_str) {
-        let pv, pok = kgateway::parse_i64_slice(port_str);
-        if pok && pv > 0 { port_ovr = pv as! i32; }
-    }
+    if !read_port_override(argv, port_ovr) { write_stderr("control --port requires 1..65535\n"); return 1; }
     return kgateway::run_control_server_from_config(raw, port_ovr, cfg_path);
 }
 
 fn cmd_witness(argv: u8[:][>..]& ) -> i32 {
+    var port: i32 = 0;
+    if !read_port_override(argv, port) { write_stderr("witness --port requires 1..65535\n"); return 1; }
     var config: u8[>..] = [];
     if has_flag(argv, "--config") {
+        if port != 0 { write_stderr("witness --port cannot override --config\n"); return 1; }
         if !find_flag(argv, "--config", config) {
             write_stderr("kgateway witness: --config requires a file\n");
             return 1;
         }
         return kgateway::witness_run_config(config);
     }
+    if port == 0 { port = 9446; }
     var db_path: u8[>..] = [];
     if !find_flag(argv, "--db", db_path) { db_path.append("/tmp/kgateway-witness.sqlite"); }
     var bind_h: u8[>..] = [];
     if !find_flag(argv, "--bind", bind_h) { bind_h.append("127.0.0.1"); }
-    var port_s: u8[>..] = [];
-    var port: i32 = 9446;
-    if find_flag(argv, "--port", port_s) {
-        let pv, pok = kgateway::parse_i64_slice(port_s);
-        if pok && pv > 0 { port = pv as! i32; }
-    }
     var tok_env: u8[>..] = [];
     var token: u8[>..] = [];
     if find_flag(argv, "--token-env", tok_env) {

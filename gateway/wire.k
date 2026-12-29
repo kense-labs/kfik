@@ -161,7 +161,7 @@ thread_fn wire_worker(worker: WireWorker) {
 
 fn serve_wire(listen: const u8[:], upstream: const u8[:], policy: const u8[:], error: u8[>..]&) -> bool {
     if !wire_available() {
-        error.append("the wire command requires a wire-enabled build (make build-wire)");
+        error.append("the wire command is unavailable in this build and requires a wire-enabled binary");
         return false;
     }
     var origin: u8[>..] = [];
