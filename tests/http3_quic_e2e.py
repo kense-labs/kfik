@@ -14,6 +14,7 @@ Exercises real curl --http3-only (OpenSSL 3.5+ / nghttp3) against live kfik inst
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import gzip
 import hashlib
 import json
 import os
@@ -99,6 +100,20 @@ class MockBackendHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"5\r\nhello\r\n0\r\ngrpc-status: 0\r\ngrpc-message: ok\r\n\r\n")
             self.wfile.flush()
+            return
+        if self.path == "/compressed":
+            payload = (b'{"message":"h3 compression fixture"}\n' * 512)
+            self._send(
+                200,
+                payload,
+                ctype="application/problem+json; charset=utf-8",
+                extra={
+                    "ETag": '"h3-origin"',
+                    "Content-Digest": "fixture",
+                    "Accept-Ranges": "bytes",
+                    "Vary": "Origin",
+                },
+            )
             return
         if self.path.startswith("/echo"):
             payload = json.dumps({
@@ -248,6 +263,17 @@ def start_backend(tag: str):
 def run_curl(args, stdin_bytes=None, timeout=15):
     cmd = ["curl", "-sS", "-k", "--max-time", str(timeout)] + args
     return subprocess.run(cmd, input=stdin_bytes, capture_output=True, timeout=timeout + 5)
+
+
+def parse_h3_response(raw):
+    head, body = raw.split(b"\r\n\r\n", 1)
+    headers = {}
+    for line in head.decode("utf-8", errors="replace").splitlines()[1:]:
+        if ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        headers.setdefault(key.lower(), []).append(value.strip())
+    return headers, body
 
 
 def check_interleaved_streams(port, backend):
@@ -519,11 +545,24 @@ services "llm_svc" {{
   }}
 }}
 
+middlewares "zip" {{
+  type = "compress"
+  min_size = 64
+  level = 6
+}}
+
 {extra_svc}
 
 routers "echo" {{
   rule = "PathPrefix(`/echo`) || PathPrefix(`/stream/`) || PathPrefix(`/grpc/`)"
   service = "be1"
+  entrypoints = ["web"]
+}}
+
+routers "compressed" {{
+  rule = "Path(`/compressed`)"
+  service = "be1"
+  middlewares = ["zip"]
   entrypoints = ["web"]
 }}
 
@@ -586,6 +625,46 @@ routers "llm" {{
             assert r_grpc.returncode == 0, f"H3 gRPC trailer request failed: {r_grpc.stderr.decode()}"
             grpc_wire = r_grpc.stdout.decode("utf-8", errors="replace").lower()
             assert "hello" in grpc_wire and "grpc-status: 0" in grpc_wire and "grpc-message: ok" in grpc_wire, grpc_wire
+
+            # 2b. HTTP/3 compression must honor q-values and preserve metadata.
+            def check_compressed(accept_encoding, expected_encoding):
+                r = run_curl([
+                    "--http3-only", "-D", "-",
+                    "-H", f"Accept-Encoding: {accept_encoding}",
+                    f"https://127.0.0.1:{dual_port}/compressed",
+                ])
+                assert r.returncode == 0, f"H3 compression request failed: {r.stderr.decode()}"
+                headers, body = parse_h3_response(r.stdout)
+                assert headers.get("content-encoding") == [expected_encoding], headers
+                assert "accept-encoding" in ",".join(headers.get("vary", [])).lower(), headers
+                assert headers.get("etag") == ['W/"h3-origin"'], headers
+                assert "content-digest" not in headers and "accept-ranges" not in headers, headers
+                assert int(headers["content-length"][0]) == len(body), headers
+                if expected_encoding == "gzip":
+                    decoded = gzip.decompress(body)
+                else:
+                    decoded = subprocess.run(
+                        ["brotli", "--decompress", "--stdout"],
+                        input=body,
+                        stdout=subprocess.PIPE,
+                        check=True,
+                    ).stdout
+                assert decoded == b'{"message":"h3 compression fixture"}\n' * 512
+
+            check_compressed("gzip;q=1, br;q=0, identity;q=0", "gzip")
+            check_compressed("br;q=1, gzip;q=0, identity;q=0", "br")
+
+            for request_header in ("Range: bytes=0-10", "Cache-Control: no-transform"):
+                r_skip = run_curl([
+                    "--http3-only", "-D", "-",
+                    "-H", "Accept-Encoding: gzip, br",
+                    "-H", request_header,
+                    f"https://127.0.0.1:{dual_port}/compressed",
+                ])
+                assert r_skip.returncode == 0, r_skip.stderr.decode()
+                skip_headers, skip_body = parse_h3_response(r_skip.stdout)
+                assert "content-encoding" not in skip_headers, (request_header, skip_headers)
+                assert skip_body == b'{"message":"h3 compression fixture"}\n' * 512
 
             # 2c. HTTP/3 HEAD and 404
             r_head = run_curl(["--http3-only", "-I", f"https://127.0.0.1:{dual_port}/echo"])
