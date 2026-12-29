@@ -85,7 +85,8 @@
     ],
     "docs": [
       "docs/ops/enterprise-ga-checklist.md",
-      "docs/ops/enterprise-capability-matrix.md"
+      "docs/ops/enterprise-capability-matrix.md",
+      "docs/ops/csi-recovery-drill.md"
     ]
   }
 }

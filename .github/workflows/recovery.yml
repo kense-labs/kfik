@@ -49,7 +49,7 @@ jobs:
           python3 -B scripts/check-enterprise-ga-status.py
           python3 -B tests/k3d/test_restore.py
           python3 -B tests/failure_metrics_test.py
-          shellcheck scripts/drill-witness.sh scripts/drill-pvc.sh scripts/drill-failures.sh scripts/drill-kubernetes.sh
+          shellcheck scripts/drill-witness.sh scripts/drill-pvc.sh scripts/drill-pvc-csi.sh scripts/drill-failures.sh scripts/drill-kubernetes.sh
           mkdir -p "$RUNNER_TEMP/tools"
           cd "$RUNNER_TEMP/tools"
           curl -fsSL --retry 3 "https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-$ARCH" -o k3d
