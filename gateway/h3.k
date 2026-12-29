@@ -561,6 +561,28 @@ fn h3_qpack_encode_response(
     }
 }
 
+fn h3_qpack_encode_trailers(raw: const u8[:], out_block: u8[>..]&)
+    requires raw.len <= 65536 && distinct(out_block, raw) {
+    out_block.clear();
+    // QPACK Encoded Field Section Prefix: RIC=0, DeltaBase=0
+    out_block.push(0x00);
+    out_block.push(0x00);
+    var p: i64 = 0;
+    while p < raw.len {
+        var eol = find_bytes(raw, "\r\n", p);
+        if eol < 0 { eol = raw.len; }
+        let line = raw[p..eol];
+        p = if eol < raw.len { eol + 2 } else { raw.len };
+        let colon = find_byte(line, ':');
+        if colon <= 0 { continue; }
+        let name = trim_ascii(line[..colon]);
+        let value = trim_ascii(line[colon + 1..]);
+        if name.len > 0 && !hpack_is_hop_by_hop(name) && !ascii_eq_ignore_case(name, "content-length") {
+            h3_qpack_encode_literal(out_block, name, value, true);
+        }
+    }
+}
+
 // ============================================================================
 // RFC 9114 Control Stream & Settings Helpers
 // ============================================================================
@@ -688,6 +710,7 @@ struct H3RelaySlot {
     wire: Span,
     output: Span,
     tail: Span,
+    response_trailers: Span,
 }
 
 root struct H3WorkerState {
@@ -776,6 +799,7 @@ fn h3_save_relay(ws: H3WorkerState&, slot: i64, relay: Http1Relay&) {
     if offset > 0 { ws.relays[slot].state.body.offset = 0; }
     ws.relays[slot].output = edge_local_save_buf(ws.pool, relay.output);
     ws.relays[slot].tail = edge_local_save_buf(ws.pool, relay.tail);
+    ws.relays[slot].response_trailers = edge_local_save_buf(ws.pool, relay.response_trailers);
     http1_reset_relay(relay);
 }
 
@@ -819,6 +843,7 @@ fn h3_restore_relay(ws: H3WorkerState&, slot: i64, relay: Http1Relay&) {
     h3_take_buf(ws.pool, ws.relays[slot].wire, relay.wire);
     h3_take_buf(ws.pool, ws.relays[slot].output, relay.output);
     h3_take_buf(ws.pool, ws.relays[slot].tail, relay.tail);
+    h3_take_buf(ws.pool, ws.relays[slot].response_trailers, relay.response_trailers);
 }
 
 fn h3_finish_origin(ws: H3WorkerState&, bi: i64, relay: Http1Relay&, cfg: GatewayConfig&, balancer: BalancerPool&,
@@ -839,6 +864,7 @@ fn h3_finish_origin(ws: H3WorkerState&, bi: i64, relay: Http1Relay&, cfg: Gatewa
         }
     }
     h3_take_buf(ws.pool, ws.relays[slot].metadata, relay.metadata);
+    h3_take_buf(ws.pool, ws.relays[slot].response_trailers, relay.response_trailers);
     http1_settle_relay(relay, Transport { nonblocking: true, .. }, complete, cfg, mw_state, spool, stats, ws.relays[slot].labels, cancelled);
     ws.free_relays.push(slot);
     ws.bidis[bi].relay_slot = -1;

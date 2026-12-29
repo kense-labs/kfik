@@ -68,6 +68,7 @@ root struct Http1Relay {
     send: u8[>..] = [],
     output: u8[>..] = [],
     tail: u8[>..] = [],
+    response_trailers: u8[>..] = [],
     unread: u8[>..] = [],
 }
 
@@ -80,6 +81,7 @@ struct Http1RelayImage {
     send: u8[],
     output: u8[],
     tail: u8[],
+    response_trailers: u8[],
     unread: u8[],
 }
 
@@ -93,6 +95,7 @@ fn http1_save_relay(relay: Http1Relay&, image: u8[>..]&) {
         send: h2_owned_bytes(relay.send),
         output: h2_owned_bytes(relay.output),
         tail: h2_owned_bytes(relay.tail),
+        response_trailers: h2_owned_bytes(relay.response_trailers),
         unread: h2_owned_bytes(relay.unread),
     }];
     image.append(to_bytes(saved));
@@ -110,6 +113,7 @@ fn http1_restore_relay(relay: Http1Relay&, image: const u8[:]) -> bool {
         relay.send.append(item.send);
         relay.output.append(item.output);
         relay.tail.append(item.tail);
+        relay.response_trailers.append(item.response_trailers);
         relay.unread.append(item.unread);
     }
     return true;
@@ -167,6 +171,7 @@ fn http1_reset_relay(relay: Http1Relay&) {
     if relay.send.len > 0 { relay.send.clear(); }
     if relay.output.len > 0 { relay.output.clear(); }
     if relay.tail.len > 0 { relay.tail.clear(); }
+    if relay.response_trailers.len > 0 { relay.response_trailers.clear(); }
     if relay.unread.len > 0 { relay.unread.clear(); }
 }
 
@@ -250,7 +255,9 @@ fn http1_drive_relay(relay: Http1Relay&, client: Transport) -> i32 {
             while relay.output.len < 65536 {
                 var data = Span { .. };
                 let early = relay.state.stop_at_done && managed_sse_done(relay.tail);
-                let step = if early { STREAM_BODY_END } else { stream_body_next(relay.state.body, relay.wire, relay.state.eof, data) };
+                let step = if early { STREAM_BODY_END } else if relay.h3_stream != 0 {
+                    stream_body_next_capture(relay.state.body, relay.wire, relay.state.eof, data, relay.response_trailers)
+                } else { stream_body_next(relay.state.body, relay.wire, relay.state.eof, data) };
                 if step < 0 { return -1; }
                 if step == STREAM_BODY_END {
                     relay.state.origin_reusable = relay.state.origin_reusable && relay.state.body.offset == relay.wire.len &&
@@ -259,6 +266,11 @@ fn http1_drive_relay(relay: Http1Relay&, client: Transport) -> i32 {
                     if relay.h3_stream == 0 && !relay.state.fixed_length {
                         relay.output.append("0\r\n\r\n");
                         relay.state.write_deadline = now + HTTP1_RELAY_WRITE_TIMEOUT_NS;
+                    } else if relay.h3_stream != 0 && relay.response_trailers.len > 0 {
+                        var trailer_block: u8[>..] = [];
+                        h3_qpack_encode_trailers(relay.response_trailers, trailer_block);
+                        if !h3_append_frame(relay.output, H3_FRAME_HEADERS, trailer_block) { return -1; }
+                        relay.response_trailers.clear();
                     }
                     break;
                 }

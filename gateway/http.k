@@ -787,7 +787,10 @@ struct StreamBodyDecoder {
 }
 
 // Returns one decoded span at a time. The caller owns transport reads and deadlines.
-fn stream_body_next(body: StreamBodyDecoder&, wire: const u8[:], eof: bool, data: Span&) -> i32 {
+fn stream_body_next_capture(
+    body: StreamBodyDecoder&, wire: const u8[:], eof: bool, data: Span&, trailers: u8[>..]&
+) -> i32 requires body.offset >= 0 && body.offset <= wire.len && body.trailer_bytes <= 65536
+  ensures result >= -1 && result <= STREAM_BODY_END {
     if body.chunked && body.remaining == 0 && !body.trailers {
         if body.chunk_terminator {
             if wire.len - body.offset < 2 { return if eof { -1 } else { STREAM_BODY_MORE }; }
@@ -814,6 +817,10 @@ fn stream_body_next(body: StreamBodyDecoder&, wire: const u8[:], eof: bool, data
             if body.trailer_bytes > 65536 { return -1; }
             let finished = end == body.offset;
             if !finished && !body.buffered && find_byte(wire[body.offset..end], ':') <= 0 { return -1; }
+            if !finished {
+                trailers.append(wire[body.offset..end]);
+                trailers.append("\r\n");
+            }
             body.offset = end + 2;
             if finished { return STREAM_BODY_END; }
         }
@@ -832,6 +839,11 @@ fn stream_body_next(body: StreamBodyDecoder&, wire: const u8[:], eof: bool, data
     data = Span { off: body.offset, len: size };
     body.offset += size;
     return STREAM_BODY_DATA;
+}
+
+fn stream_body_next(body: StreamBodyDecoder&, wire: const u8[:], eof: bool, data: Span&) -> i32 {
+    var ignored: u8[>..] = [];
+    return stream_body_next_capture(body, wire, eof, data, ignored);
 }
 
 fn stream_body_compact(body: StreamBodyDecoder&, wire: u8[>..]&) {
