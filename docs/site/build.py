@@ -17,6 +17,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from urllib.parse import quote, unquote
@@ -103,8 +105,6 @@ EN_TO_ZH = {
     "index.html": "README.zh-CN.html",
     "docs/index.html": "docs/zh/index.html",
     "docs/site/index.html": "docs/zh/site.html",
-    "docs/ops/enterprise-ga-checklist.html": "docs/zh/enterprise-ga.html",
-    "docs/ops/enterprise-capability-matrix.html": "docs/zh/enterprise-ga.html",
 }
 for src in sorted(glob.glob(os.path.join(ROOT, "docs", "*.md"))):
     stem = os.path.basename(src)[:-3]
@@ -165,7 +165,7 @@ def label_pair(en_url, page_titles):
         "docs/control-plane.html": ("Control Plane & Witness", "控制面、见证与灾备"),
         "docs/diagrams.html": ("Architecture Diagrams (6)", "6 张架构图解"),
         "docs/interactive-labs.html": ("Interactive Internals Labs (6)", "交互式原理实验室 (6)"),
-        "docs/formal-verification.html": ("Formal Verification (232/232 + CBMC)", "232/232 三引擎形式化验证"),
+        "docs/formal-verification.html": ("Formal Verification (236/236 + CBMC)", "236/236 三引擎形式化验证"),
         "docs/benchmarks.html": ("Benchmarks (13/13 All-Lead)", "13 协议性能基准实测"),
         "docs/enterprise-ga.html": ("Enterprise GA & Maturity", "企业 GA 成熟度追踪"),
         "docs/ops/enterprise-ga-checklist.html": ("Enterprise GA Checklist", "企业 GA 准入清单 (EN)"),
@@ -756,17 +756,61 @@ def check(out_dir):
     return bad == 0
 
 
+MANIFEST = ".kfik-site-files"
+
+
+def inventory(root):
+    # Refuse to replace an output directory if unrelated files were added.
+    return "".join(path.relative_to(root).as_posix() + "\n" for path in sorted(root.rglob("*"))
+                   if path != root / MANIFEST)
+
+
+def validate_output(root):
+    if root.is_symlink() or root in (Path.cwd(), *Path.cwd().parents):
+        raise SystemExit(f"Refusing unsafe site output: {root}")
+    if not root.exists():
+        return
+    if root.is_dir():
+        if not any(root.iterdir()):
+            return
+        marker = root / MANIFEST
+        if marker.is_file() and not marker.is_symlink() and marker.read_text(encoding="utf-8") == inventory(root):
+            return
+    raise SystemExit(f"Output contains unrecognized files. Choose a new empty directory: {root}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=os.path.join(ROOT, "build", "site"), help="output directory (default build/site)")
     ap.add_argument("--pandoc", default=shutil.which("pandoc") or "/opt/homebrew/bin/pandoc", help="pandoc executable")
     ap.add_argument("--check", action="store_true", help="verify every internal link of the built site")
     a = ap.parse_args()
-    out_dir = os.path.abspath(a.out)
-    if os.path.isdir(out_dir):
-        shutil.rmtree(out_dir)
-    os.makedirs(out_dir)
+    target = Path(os.path.abspath(a.out))
+    validate_output(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".kfik-build-", dir=target.parent) as tmp:
+        stage = Path(tmp) / "site"
+        stage.mkdir()
+        build(str(stage), a)
+        (stage / MANIFEST).write_text(inventory(stage), encoding="utf-8")
+        validate_output(target)
+        # Keep the backup outside the temporary directory: even if rollback
+        # itself fails, cleanup must not remove the last working site.
+        backup = Path(tmp).with_suffix(".previous")
+        if target.exists():
+            target.rename(backup)
+        try:
+            stage.rename(target)
+        except OSError:
+            if backup.exists():
+                backup.rename(target)
+            raise
+        if backup.exists():
+            shutil.rmtree(backup)
+    print(f"Published site to {target}")
 
+
+def build(out_dir, a):
     for asset in ("style.css", "search.js", "site.js", "interactive_labs.js"):
         if asset == "style.css":
             with open(os.path.join(SITE, asset), encoding="utf-8") as _f:

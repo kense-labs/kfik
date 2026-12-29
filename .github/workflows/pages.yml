@@ -56,8 +56,6 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-        with:
-          ref: main
 
       - uses: actions/setup-python@v5
         with:
@@ -73,17 +71,22 @@ jobs:
         id: pages
         uses: actions/configure-pages@v5
 
-      - name: Build and verify kfik KUI docs site
+      - name: Build kfik KUI docs site
         run: |
           python3 docs/site/build.py --out _site --check
-          python3 website/scripts/check_site.py --dir _site
 
       - name: Preserve published benchmark datasets
         env:
           PUBLISHED_SITE_URL: ${{ steps.pages.outputs.base_url }}
         run: |
+          # Candidate files take precedence. Only recover missing legacy datasets.
           mkdir -p _site/assets
           for asset in performance-comparison.json performance-data.json ai-gateway-comparison.json; do
+            if test -f "website/assets/$asset"; then
+              cp "website/assets/$asset" "_site/assets/$asset"
+              continue
+            fi
+            if test -f "_site/assets/$asset"; then continue; fi
             published=$(mktemp)
             if curl --fail --location --retry 3 \
               --header 'Cache-Control: no-cache' \
@@ -97,6 +100,9 @@ jobs:
               echo "::notice::No published ${asset} was available"
             fi
           done
+
+      - name: Verify the exact website artifact
+        run: python3 website/scripts/check_site.py --dir _site
 
       - name: Upload website artifact
         uses: actions/upload-pages-artifact@v3

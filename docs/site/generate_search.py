@@ -11,8 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 def collect_pages():
     pages = [
-        ("README.md", "index.html"),
-        ("README.zh-CN.md", "README.zh-CN.html"),
+        # Landing pages hide README sections. Index only visible content.
         ("docs/index.md", "docs/index.html"),
     ]
     for src in sorted(glob.glob(os.path.join(ROOT, "docs", "*.md"))):

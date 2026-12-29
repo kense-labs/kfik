@@ -8,6 +8,7 @@ import subprocess
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[2]
 LEGACY_WEBSITE = ROOT / "website"
@@ -22,11 +23,64 @@ class Links(HTMLParser):
     def __init__(self, source):
         super().__init__()
         self.hrefs = set()
+        self.ids = set()
+        self.current = []
+        self.code = None
+        self.examples = set()
         self.feed(source)
 
     def handle_starttag(self, tag, attributes):
+        attrs = dict(attributes)
+        if "id" in attrs:
+            self.ids.add(attrs["id"])
+        if tag == "code":
+            self.code = []
         if tag == "a":
-            self.hrefs.add(dict(attributes).get("href"))
+            self.hrefs.add(attrs.get("href"))
+            if "sb-row" in attrs.get("class", "").split():
+                if attrs.get("aria-current") == "page":
+                    self.current.append(attrs["href"])
+                # English-only operations guides must retain their targets in both locales.
+                if "/ops/enterprise-" in attrs.get("data-en-href", ""):
+                    if attrs.get("data-zh-href") != attrs["data-en-href"]:
+                        raise SystemExit(f"unexpected operations link: {attrs['href']}")
+
+    def handle_data(self, text):
+        if self.code is not None:
+            self.code.append(text)
+
+    def handle_endtag(self, tag):
+        if tag == "code" and self.code is not None:
+            self.examples.add(" ".join("".join(self.code).split()))
+            self.code = None
+
+
+def check_search(site):
+    indexes = list(site.glob("search.*.json"))
+    if len(indexes) != 1:
+        raise SystemExit("expected one search index")
+    entries = json.loads(indexes[0].read_text(encoding="utf-8"))
+    pages = {}
+    for entry in entries:
+        name, _, fragment = entry["url"].partition("#")
+        if name in {"index.html", "README.zh-CN.html"}:
+            raise SystemExit(f"search link to hidden landing content: {entry['url']}")
+        if name not in pages:
+            pages[name] = Links((site / name).read_text(encoding="utf-8"))
+        page = pages[name]
+        if fragment and unquote(fragment) not in page.ids:
+            raise SystemExit(f"missing search target: {entry['url']}")
+        if len(page.current) > 1:
+            raise SystemExit(f"multiple active sidebar entries on {name}: {page.current}")
+    # Markdown backslash escaping can split nested ACL backticks into
+    # several fragments. Check the code a reader can actually copy.
+    for name in ("docs/configuration.html", "docs/zh/configuration.html"):
+        for example in ("Method(`GET`) || Method(`POST`)", "Headers(`X-Tenant`, `acme`)"):
+            if name not in pages or example not in pages[name].examples:
+                raise SystemExit(f"missing rendered ACL predicate on {name}: {example}")
+    if not entries:
+        raise SystemExit("empty search index")
+    print(f"Checked {len(entries)} search targets and sidebars on {len(pages)} pages")
 
 
 def main():
@@ -79,6 +133,8 @@ def main():
     ):
         if not (site_dir / required).is_file():
             raise SystemExit(f"missing required site artifact: {required}")
+
+    check_search(site_dir)
 
     for name in DATASETS:
         for base in (LEGACY_WEBSITE, site_dir):

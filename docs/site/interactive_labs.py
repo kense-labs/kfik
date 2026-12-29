@@ -12,15 +12,15 @@ def render_lab_router_vm(zh=False):
   <div class="k-bbb-fig-bar">
     <span class="k-bbb-fig-label">{_t(zh, '编译期 O(1) 快路径与扁平 RPN 布尔路由 VM · gateway/router.k', 'Compiled O(1) Fast-Path & Flat RPN Router VM · gateway/router.k')}</span>
     <div class="k-bbb-fig-actions">
-      <button type="button" class="k-bbb-ctrl is-primary" data-rv-preset="api_v1">GET /v1/chat/completions</button>
+      <button type="button" class="k-bbb-ctrl is-primary" data-rv-preset="api_v1">POST /v1/chat/completions</button>
       <button type="button" class="k-bbb-ctrl" data-rv-preset="grpc">POST /grpc.Echo/Call</button>
-      <button type="button" class="k-bbb-ctrl" data-rv-preset="admin">GET /admin/keys (Host+Header)</button>
+      <button type="button" class="k-bbb-ctrl" data-rv-preset="admin">GET /admin/keys (Host+Headers)</button>
       <button type="button" class="k-bbb-ctrl" data-rv-preset="miss">DELETE /unknown</button>
     </div>
   </div>
   <div class="k-lab-body">
     <div class="k-lab-input-row">
-      <label class="k-lab-input-lbl" data-rv-method>GET</label>
+      <label class="k-lab-input-lbl" data-rv-method>POST</label>
       <input type="text" class="k-lab-input" data-rv-path value="/v1/chat/completions" spellcheck="false" autocomplete="off" aria-label="Request path">
       <input type="text" class="k-lab-input" data-rv-host value="api.kense.ai" spellcheck="false" autocomplete="off" aria-label="Host header" style="max-width:190px">
     </div>
@@ -28,7 +28,7 @@ def render_lab_router_vm(zh=False):
     <div class="k-lab-p8-table" data-rv-table></div>
   </div>
   <figcaption class="k-bbb-figcap">
-    <span data-rv-cap>{_t(zh, '简单 <code>PathPrefix</code> / <code>Host</code> 路由直接命中 O(1) 快速路径；复合布尔表达式 <code>(Host &amp;&amp; PathPrefix) || Header</code> 编译为固定长度扁平 RPN 字节码，零递归、零堆分配求值。', 'Simple <code>PathPrefix</code>/<code>Host</code> rules hit the O(1) fast path; compound boolean rules compile into flat RPN bytecode evaluated with zero recursion and zero heap allocations.')}</span>
+    <span data-rv-cap>{_t(zh, '简单 <code>PathPrefix</code> / <code>Host</code> 路由直接命中 O(1) 快速路径；复合布尔表达式 <code>(Host &amp;&amp; PathPrefix) || Headers</code> 编译为固定长度扁平 RPN 字节码，零递归、零堆分配求值。', 'Simple <code>PathPrefix</code>/<code>Host</code> rules hit the O(1) fast path; compound boolean rules compile into flat RPN bytecode evaluated with zero recursion and zero heap allocations.')}</span>
     <span class="k-bbb-fig-stat" data-rv-stat>Fast-Path O(1) · 0 allocs</span>
   </figcaption>
 </figure>"""
@@ -116,8 +116,8 @@ def render_lab_k_verify_gate(zh=False):
       <button type="button" class="k-bbb-ctrl is-primary" data-kv-case="valid">{_t(zh, '合法内核 (118/118 PASS)', 'Valid Kernel (PASS)')}</button>
       <button type="button" class="k-bbb-ctrl" data-kv-case="vacuous">{_t(zh, '空真前提 (Vacuous)', 'Vacuous Precond')}</button>
       <button type="button" class="k-bbb-ctrl" data-kv-case="weak">{_t(zh, '弱规约 (Weak-Spec)', 'Weak-Spec')}</button>
-      <button type="button" class="k-bbb-ctrl" data-kv-case="overflow">{_t(zh, '窗口溢出反例 (i64)', 'Window Overflow')}</button>
-      <button type="button" class="k-bbb-ctrl" data-kv-run>{_t(zh, '▶ 运行三阶段交叉验证', '▶ Run Cross-Check')}</button>
+      <button type="button" class="k-bbb-ctrl" data-kv-case="overflow">{_t(zh, '协议窗口超限', 'Window Limit')}</button>
+      <button type="button" class="k-bbb-ctrl" data-kv-run>{_t(zh, '▶ 重播三阶段示例', '▶ Replay Example')}</button>
     </div>
   </div>
   <div class="k-lab-body">
@@ -126,7 +126,7 @@ def render_lab_k_verify_gate(zh=False):
     <div class="k-lab-log" data-kv-log></div>
   </div>
   <figcaption class="k-bbb-figcap">
-    <span data-kv-cap>{_t(zh, '演示 <code>klang v0.9.1</code> 内置证明器与 Z3 交叉复核（<code>disagreements=0</code>）：阶段 1 见证可达性、阶段 2 变异体杀伤、阶段 3 全域证明并签发离线 <code>kfik.cert.json</code> 与实测 CBMC 6.6.0（218/218）。', 'Demonstrates <code>klang v0.9.1</code> builtin + Z3 cross-checking (<code>disagreements=0</code>): Witness reachability, Planted Mutant rejection, Universal Proof & offline <code>kfik.cert.json</code> + live CBMC 6.6.0 (218/218).')}</span>
+    <span data-kv-cap>{_t(zh, '预设教学示例，不执行验证器。演示 <code>klang v0.9.1</code> 内置证明器与 Z3 交叉复核（<code>disagreements=0</code>）：阶段 1 见证可达性、阶段 2 变异体杀伤、阶段 3 全域证明并签发离线 <code>kfik.cert.json</code> 与实测 CBMC 6.6.0（244/244）。', 'Illustration with preset results. The verifier does not run in this page. Demonstrates <code>klang v0.9.1</code> builtin + Z3 cross-checking (<code>disagreements=0</code>): Witness reachability, Planted Mutant rejection, Universal Proof & offline <code>kfik.cert.json</code> + live CBMC 6.6.0 (244/244).')}</span>
     <span class="k-bbb-fig-stat" data-kv-stat>Ready · builtin + Z3</span>
   </figcaption>
 </figure>"""
@@ -139,7 +139,7 @@ def render_lab_budget_delegation(zh=False):
     <span class="k-bbb-fig-label">{_t(zh, '控制面三层预算守恒与委托单调收窄验证器 · control_plane/budgets.k', 'Control-Plane 3-Tier Budget Conservation & Delegation Narrowing · control_plane/budgets.k')}</span>
     <div class="k-bbb-fig-actions">
       <button type="button" class="k-bbb-ctrl is-primary" data-bd-preset="valid">{_t(zh, '合法预留 + 窄委托', 'Valid Reserve + Narrow')}</button>
-      <button type="button" class="k-bbb-ctrl" data-bd-preset="over_budget">{_t(zh, '超额 TPM 预留 (429)', 'Over-Limit TPM (429)')}</button>
+      <button type="button" class="k-bbb-ctrl" data-bd-preset="over_budget">{_t(zh, '请求预算超限 (409)', 'Request Limit (409)')}</button>
       <button type="button" class="k-bbb-ctrl" data-bd-preset="escalate">{_t(zh, '子令牌越权扩张 (403)', 'Scope Escalation (403)')}</button>
       <button type="button" class="k-bbb-ctrl" data-bd-preset="revoked">{_t(zh, '过期吊销列表 (Fail-Closed)', 'Stale Revocation (503)')}</button>
     </div>
@@ -150,7 +150,7 @@ def render_lab_budget_delegation(zh=False):
     <div class="k-lab-log" data-bd-log></div>
   </div>
   <figcaption class="k-bbb-figcap">
-    <span data-bd-cap>{_t(zh, '实时检验租户 → 团队 → 密钥三层 TPM/USD 预算守恒与子令牌权限单调收窄不变量，吊销快照过期时强制 fail-closed 拒绝。', 'Verifies Org → Team → Key 3-tier TPM/USD budget conservation, monotonic delegation narrowing, and fail-closed revocation freshness.')}</span>
+    <span data-bd-cap>{_t(zh, '教学模拟租户 → 项目 → 环境三层请求单位 预算守恒与子令牌权限单调收窄不变量，吊销快照过期时强制 fail-closed 拒绝。', 'Simulates tenant → project → env request-unit budget conservation, monotonic delegation narrowing, and fail-closed revocation freshness.')}</span>
     <span class="k-bbb-fig-stat" data-bd-stat>200 Granted · Conservation ✓</span>
   </figcaption>
 </figure>"""

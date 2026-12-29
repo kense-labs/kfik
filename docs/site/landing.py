@@ -1,7 +1,13 @@
 from kense_nav import render_unified_footer
 """Flagship KUI landing page generator for kfik (aligned with KBoot & klang scroll-morphing spotlight)."""
 import html
+import json
+from pathlib import Path
 import re
+
+
+_RELEASE = json.loads((Path(__file__).resolve().parents[2] / "release.json").read_text(encoding="utf-8"))
+_E2E_COUNT = len(_RELEASE["evidence"]["e2e_suites"])
 
 
 def _t(zh, zh_text, en_text):
@@ -194,7 +200,7 @@ def render_scrolly_walkthrough(root, zh, embedded=False):
             _t(zh, "一份简洁的 gateway.acl 同时声明 HTTP/HTTPS 入口、SNI 透传、AI/MaaS 路由与加权健康检查上游；支持 SIGHUP 零中断热重载。", "Declare HTTP/HTTPS entrypoints, SNI passthrough, AI/MaaS routes, and health-checked backends in one gateway.acl with zero-downtime SIGHUP reload."),
             [
                 _t(zh, "同时兼容 .acl 与 .json 配置，kfik validate 启动前严格校验", "Native .acl & .json parity validated ahead of rollout via kfik validate"),
-                _t(zh, "SIGHUP 热重载 P50 仅 0.89 ms，109,647 并发请求零错误", "Zero-downtime SIGHUP reload in 0.89 ms P50 with 0 dropped requests"),
+                _t(zh, "通过新路由规则的命中结果确认 SIGHUP 热重载生效", "Confirm SIGHUP activation with a request matching the new routing rule"),
             ],
             "gateway.acl",
             "Configuration · Hot Reload",
@@ -202,7 +208,7 @@ def render_scrolly_walkthrough(root, zh, embedded=False):
             f"{doc_base}configuration.html",
             f"{doc_base}quickstart.html",
             _t(zh, "第 1 步 · 入口、路由规则与健康检查服务声明", "Step 1 · Entrypoints, router rules & health-checked services"),
-            _t(zh, "kfik validate -> 0 errors · SIGHUP 热重载 0.89 ms", "kfik validate -> 0 errors · SIGHUP hot reload 0.89 ms"),
+            _t(zh, "kfik validate -> 0 errors · SIGHUP 热重载", "kfik validate -> 0 errors · SIGHUP hot reload"),
             [1, 2, 5, 6, 7, 11, 12, 13],
             [5, 6, 7, 12],
             {
@@ -317,7 +323,7 @@ services "llm_pool" {
             [3, 4, 5, 7, 8, 9, 10, 12],
             [4, 7, 8, 12],
             {
-                4: (_t(zh, "h2_window_deduct", "h2_window_deduct"), _t(zh, "流级与连接级流控窗口扣减受 domain/verified_kernel.k 严格证明", "Stream & connection window deductions proved in verified_kernel.k")),
+                4: (_t(zh, "h2_window_consume", "h2_window_consume"), _t(zh, "流级与连接级流控窗口扣减受 domain/verified_kernel.k 严格证明", "Stream & connection window deductions proved in verified_kernel.k")),
                 12: (_t(zh, "tls_write_all_once", "tls_write_all_once"), _t(zh, "将 HEADERS+DATA+END_STREAM 一次刷出，系统调用减少 66%", "Flushes HEADERS+DATA+END_STREAM in 1 write — 66% fewer syscalls")),
             },
             """fn h2_flush_coalesced_reply(conn: H2Conn&, st: H2Stream&,
@@ -331,7 +337,7 @@ services "llm_pool" {
     if body_len > 0 {
         h2_encode_data_frame(out, st.id, body, true);
     }
-    conn.send_win = h2_window_deduct(conn.send_win, body_len);
+    conn.send_win = h2_window_consume(conn.send_win, body_len);
     return tls_write_all_once(conn.tls, out[..]);
 }""",
         ),
@@ -373,7 +379,7 @@ services "llm_pool" {
             "maas",
             "06",
             _t(zh, "AI/MaaS Token 计量、三层预算与集成控制面", "AI/MaaS Token Metering, 3-Tier Budgets & Control Plane"),
-            _t(zh, "同一原生可执行文件内置 OpenAI JSON/SSE 令牌计量、KV-Cache 亲和调度、SQLite WAL 控制面、Ed25519 哈希链审计见证与 X25519 age_v1 加密恢复。", "The same native executable embeds OpenAI JSON/SSE token metering, KV-cache affinity, SQLite WAL control plane, Ed25519 hash-chained audit witness, and X25519 age_v1 recovery."),
+            _t(zh, "同一原生可执行文件内置 OpenAI JSON/SSE 令牌计量、KV-Cache 亲和调度、SQLite 控制面、Ed25519 哈希链审计见证与 X25519 age_v1 加密恢复。", "The same native executable embeds OpenAI JSON/SSE token metering, KV-cache affinity, SQLite control plane, Ed25519 hash-chained audit witness, and X25519 age_v1 recovery."),
             [
                 _t(zh, "openai-json 111.5k rps（2.57× Traefik）· openai-stream 91.9k rps（2.05×）", "openai-json 111.5k rps (2.57× Traefik) · openai-stream 91.9k rps (2.05×)"),
                 _t(zh, "Argon2id Kense Key 鉴权 + Fail-Closed 吊销时效 + 单调委托收窄", "Argon2id Kense Key admission + fail-closed revocation + monotonic delegation"),
@@ -383,21 +389,21 @@ services "llm_pool" {
             "k",
             f"{doc_base}ai-maas.html",
             f"{doc_base}control-plane.html",
-            _t(zh, "第 6 步 · 三层 TPM 原子预留与委托权限单调收窄", "Step 6 · Atomic 3-tier TPM reservation & monotonic delegation"),
-            _t(zh, "openai-stream -> 2.46× · HTTP/3 -> 1.72× · 35/35 E2E · 232/232 Proofs + CBMC 244/244", "openai-stream -> 2.46× · HTTP/3 -> 1.72× · 35/35 E2E · 232/232 Proofs + CBMC 244/244"),
+            _t(zh, "第 6 步 · 三层 请求单位原子预留与委托权限单调收窄", "Step 6 · Atomic 3-tier request-unit reservation & monotonic delegation"),
+            _t(zh, f"openai-stream -> 2.46× · HTTP/3 -> 1.72× · {_E2E_COUNT} E2E · 236/236 Proofs + CBMC 244/244", f"openai-stream -> 2.46× · HTTP/3 -> 1.72× · {_E2E_COUNT} E2E · 236/236 Proofs + CBMC 244/244"),
             [2, 3, 4, 6, 7, 8, 10, 11],
             [3, 4, 7, 10],
             {
-                3: (_t(zh, "budget_can_reserve", "budget_can_reserve"), _t(zh, "组织/团队/密钥三层预算守恒经 Z3 与 k verify 双重证明，零透支", "Org/Team/Key conservation proved by both k verify and Z3 — zero overdraft")),
+                3: (_t(zh, "budget_can_reserve", "budget_can_reserve"), _t(zh, "租户/项目/环境三层预算守恒经 Z3 与 k verify 双重证明，零透支", "Tenant/project/env conservation proved by both k verify and Z3 — zero overdraft")),
                 7: (_t(zh, "delegation_is_narrower", "delegation_is_narrower"), _t(zh, "子令牌 TTL 与模型权限只能严格收窄，绝不可越权扩张", "Child delegation tokens can only narrow TTL and model scopes")),
             },
             """fn maas_admit_and_reserve(
-    org: BudgetTier&, team: BudgetTier&, key: BudgetTier&,
-    parent: const Delegation&, child: const Delegation&, req_tpm: i64
+    tenant: BudgetTier&, project: BudgetTier&, env: BudgetTier&,
+    parent: const Delegation&, child: const Delegation&, units: i64
 ) -> i64 {
     if !delegation_is_narrower(parent, child) { return 403; }
-    if !budget_can_reserve(org, team, key, req_tpm) { return 429; }
-    budget_commit_reserve(org, team, key, req_tpm);
+    if !budget_can_reserve(tenant, project, env, units) { return 409; }
+    budget_commit_reserve(tenant, project, env, units);
     return 200;
 }""",
         ),
@@ -412,6 +418,7 @@ services "llm_pool" {
         doc_link, ch_link, caption, status_line, focus_lines, added_lines, callouts, code
     ) in enumerate(scrolly_steps):
         active_cls = " is-active" if idx == 0 else ""
+        caption = _t(zh, "教学伪代码 · ", "Illustrative pseudocode · ") + caption
         bullets_html = "".join(f'<li>{html.escape(b)}</li>' for b in bullets)
         focus_lbl = _format_focus_range(focus_lines)
         scrolly_steps_html.append(
@@ -551,13 +558,12 @@ def render_landing(root, zh):
     hero_code = """# gateway.acl — Unified L4/L7 + AI/MaaS Edge Gateway
 entrypoints "https" {
   address = "0.0.0.0:443"
-  tls { acme_http01 = true }
+  tls { cert_file = "/etc/kfik/certs/edge.crt" key_file = "/etc/kfik/certs/edge.key" }
 }
 
 routers "openai_maas" {
   rule = "Host(`api.kense.ai`) && PathPrefix(`/v1/`)"
   service = "kstack_llm"
-  middlewares = ["kense_key_auth", "tpm_budget"]
   entrypoints = ["https"]
 }
 
@@ -567,9 +573,14 @@ routers "grpc_mesh" {
   entrypoints = ["https"]
 }
 
+services "grpc_backend" {
+  load_balancer {
+    servers = [{ url = "http://grpc-backend:50051" }]
+  }
+}
+
 services "kstack_llm" {
   load_balancer {
-    strategy = "kv_cache_affinity"
     servers = [
       { url = "https://gpu-node-01:8443" },
       { url = "https://gpu-node-02:8443" }
@@ -584,7 +595,7 @@ services "kstack_llm" {
          _t(zh, "多 Worker 非阻塞批量 accept、16 分片无锁优先上游 Keep-Alive 池与零分配 O(1) 均衡器。", "Multi-worker nonblocking accept batching, thread-local-first 16-shard keep-alive pools & O(1) balancing."),
          "gateway/proxy.k · balancer.k", arch_href),
         ("compiled-router", "dataplane", _t(zh, "O(1) + RPN VM", "O(1) + RPN VM"),
-         _t(zh, "加载期将 Host/PathPrefix/Header/Method 规则预编译为 O(1) 快路径与扁平 RPN 字节码。", "Pre-compiles Host/PathPrefix/Header/Method predicates into O(1) fast paths & flat RPN bytecode."),
+         _t(zh, "加载期将 Host/PathPrefix/Headers/Method 规则预编译为 O(1) 快路径与扁平 RPN 字节码。", "Pre-compiles Host/PathPrefix/Headers/Method predicates into O(1) fast paths & flat RPN bytecode."),
          "gateway/router.k", arch_href),
         ("http1-guard", "protocols", _t(zh, "RFC 9112 Proved", "RFC 9112 Proved"),
          _t(zh, "单遍 HTTP/1.1 解析 + k verify 证明的反走私帧守卫，拦截 TE+CL、双 CL 与 obs-fold。", "Single-pass HTTP/1.1 parser + k verify-proved anti-smuggling guard blocking TE+CL, dual CL & obs-fold."),
@@ -607,14 +618,14 @@ services "kstack_llm" {
         ("mcp-a2a", "ai", _t(zh, "Agent Protocols", "Agent Protocols"),
          _t(zh, "原生 MCP 签名会话桥接与 A2A Ed25519 任务委托鉴权，安全连接智能体与算力池。", "Native MCP signed session proxying and A2A Ed25519 task authority for agentic workloads."),
          "control_plane/delegation.k", maas_href),
-        ("control-plane", "control", _t(zh, "SQLite WAL", "SQLite WAL"),
-         _t(zh, "内置多 Worker 控制面：Argon2id Kense Key、三层预算、快照发布与 OpenAPI/ACL/SDK Registry。", "Integrated SQLite WAL control plane: Argon2id Kense Keys, 3-tier budgets, policy sync & registry compiler."),
+        ("control-plane", "control", _t(zh, "SQLite", "SQLite"),
+         _t(zh, "内置多 Worker 控制面：Argon2id Kense Key、三层预算、快照发布与 OpenAPI/ACL/SDK Registry。", "Integrated SQLite control plane: Argon2id Kense Keys, 3-tier budgets, policy sync & registry compiler."),
          "control_plane/budgets.k · identity.k", cp_href),
         ("witness-recovery", "control", _t(zh, "Ed25519 + age_v1", "Ed25519 + age_v1"),
          _t(zh, "独立 Ed25519 哈希链审计见证进程（kfik witness）与 flock 围栏 X25519 age_v1 加密灾备。", "Independent Ed25519 hash-chained audit witness and flock-fenced X25519 age_v1 encrypted recovery."),
          "control_plane/witness.k · recovery.k", cp_href),
-        ("formal-kernel", "control", _t(zh, "232 Proofs + CBMC", "232 Proofs + CBMC"),
-         _t(zh, "118 个原生 k verify --cross-check 契约 + 实测 CBMC 6.6.0（244/244）+ 114 项 Z3/变异体证明 + --bce-test。", "118 native k verify --cross-check contracts + live CBMC 6.6.0 (244/244) + 114 Z3/mutant proofs + --bce-test."),
+        ("formal-kernel", "control", _t(zh, "236 Proofs + CBMC", "236 Proofs + CBMC"),
+         _t(zh, "118 个原生 k verify --cross-check 契约 + 实测 CBMC 6.6.0（244/244）+ 118 项 Z3 证明 + --bce-test。", "118 native k verify --cross-check contracts + live CBMC 6.6.0 (244/244) + 118 Z3 proofs + --bce-test."),
          "domain/verified_kernel.k", fv_href),
     ]
 
@@ -652,7 +663,7 @@ services "kstack_llm" {
             "ai-maas",
             _t(zh, "Kense AI / MaaS 网关 + 集成控制面", "Kense AI / MaaS + Integrated Control Plane"),
             _t(zh, "联合运行 kfik control + kfik witness + 边缘数据面，实现 Kense Key 准入、OpenAI SSE 计量与 KV-Cache 调度。", "Pair kfik control + kfik witness with edge workers for Kense Key auth, OpenAI SSE metering & KV-cache routing."),
-            ["OpenAI SSE", "KV-Cache", "SQLite WAL"],
+            ["OpenAI SSE", "KV-Cache", "SQLite"],
             "kfik control --config deploy/kstack/control.json",
             maas_href,
             f"{root}deploy/kstack/index.html",
@@ -693,13 +704,13 @@ services "kstack_llm" {
         (
             _t(zh, "路线二 · AI / MaaS 与控制面", "Track II · AI / MaaS & Control Plane"),
             _t(zh, "OpenAI 令牌计量、预算、见证与恢复", "OpenAI Metering, Budgets, Witness & Recovery"),
-            _t(zh, "掌握 Kense Key Argon2id 鉴权、三层 TPM 预算守恒、KV-Cache 调度、Ed25519 审计链与 age_v1 灾备。", "Master Argon2id Kense Keys, 3-tier TPM budgets, KV-cache affinity, Ed25519 witness & age_v1 recovery."),
+            _t(zh, "掌握 Kense Key Argon2id 鉴权、三层请求预算守恒、KV-Cache 调度、Ed25519 审计链与 age_v1 灾备。", "Master Argon2id Kense Keys, 3-tier request budgets, KV-cache affinity, Ed25519 witness & age_v1 recovery."),
             maas_href,
         ),
         (
             _t(zh, "路线三 · 形式化验证与基准", "Track III · Formal Proofs & Benchmarks"),
-            _t(zh, "232/232 三引擎证明、CBMC 244/244 与 13 协议压测", "232/232 Triple-Engine Proofs, CBMC 244/244 & 13-Protocol Benchmarks"),
-            _t(zh, "交互体验 k verify 三阶段门禁、反走私与 H2 模拟器，审阅完整 13 协议（含 HTTP/3）Traefik 对比与 35/35 E2E 数据。", "Explore 6 interactive labs, inspect 118 native k verify contracts + live CBMC 6.6.0 (244/244), and review 13-protocol (incl. HTTP/3) benchmarks."),
+            _t(zh, "236/236 三引擎证明、CBMC 244/244 与 13 协议压测", "236/236 Triple-Engine Proofs, CBMC 244/244 & 13-Protocol Benchmarks"),
+            _t(zh, f"交互体验 k verify 三阶段门禁、反走私与 H2 模拟器，审阅完整 13 协议（含 HTTP/3）Traefik 对比与 {_E2E_COUNT} E2E 数据。", "Explore 6 interactive labs, inspect 118 native k verify contracts + live CBMC 6.6.0 (244/244), and review 13-protocol (incl. HTTP/3) benchmarks."),
             fv_href,
         ),
     ]
@@ -719,10 +730,10 @@ services "kstack_llm" {
       <div class="kb-hero-copy">
         <div class="kb-pill-note">
           <span class="kb-pill-dot" aria-hidden="true"></span>
-          <span>{_t(zh, "kfik v1.5.2 · klang v0.9.1 纯 K 网关 · HTTP/3 QUIC · 232/232 三引擎证明 + CBMC 244/244 · 35/35 E2E", "kfik v1.5.2 · Pure-K (klang v0.9.1) · HTTP/3 QUIC · 232/232 Triple-Engine Proofs + CBMC 244/244 · 35/35 E2E")}</span>
+          <span>{_t(zh, f"kfik v1.5.2 · klang v0.9.1 纯 K 网关 · HTTP/3 QUIC · 236/236 三引擎证明 + CBMC 244/244 · {_E2E_COUNT} E2E", f"kfik v1.5.2 · Pure-K (klang v0.9.1) · HTTP/3 QUIC · 236/236 Triple-Engine Proofs + CBMC 244/244 · {_E2E_COUNT} E2E")}</span>
         </div>
         <h1 id="kb-hero-title">{_t(zh, "经形式化验证、极致性能的纯 K 边缘网关与 AI/MaaS 代理", "Formally verified, ultra-fast Pure-K edge gateway & AI/MaaS proxy")}</h1>
-        <p class="kb-hero-lead">{_t(zh, "kfik 使用 K 语言（klang v0.9.1）与 DDD 边界工程打造，将 HTTP/1.1、HTTP/2、HTTP/3 (QUIC)、gRPC、WebSocket、SSE、L4 TCP/HostSNI、UDP64、OpenAI AI/MaaS 计量与 SQLite WAL 控制面融于单个静态 Linux 可执行文件——13/13 协议吞吐全面领先 Traefik 3.7.19（高达 2.80×，HTTP/1.1 209k、HTTP/3 57.8k/峰值 70.1k、WebSocket 678k、TCP256 671k），并经 232/232 三引擎形式化验证、实测 CBMC 6.6.0（244/244）与 35 套端到端测试守护。", "Engineered in Pure K (klang v0.9.1) with strict DDD boundaries, kfik unifies HTTP/1.1, HTTP/2, HTTP/3 (QUIC), gRPC, WebSocket, SSE, L4 TCP/HostSNI, UDP64, OpenAI AI/MaaS metering, and a SQLite WAL control plane in one static Linux binary — leading Traefik 3.7.19 on 13/13 protocols (up to 2.80× throughput: 209k HTTP/1.1, 57.8k med / 70.1k peak HTTP/3, 678k WebSocket, 671k TCP256) backed by 232/232 triple-engine proofs, live CBMC 6.6.0 (244/244), and 35 live E2E suites.")}</p>
+        <p class="kb-hero-lead">{_t(zh, f"kfik 使用 K 语言（klang v0.9.1）与 DDD 边界工程打造，将 HTTP/1.1、HTTP/2、HTTP/3 (QUIC)、gRPC、WebSocket、SSE、L4 TCP/HostSNI、UDP64、OpenAI AI/MaaS 计量与 SQLite 控制面融于单个静态 Linux 可执行文件——13/13 协议吞吐全面领先 Traefik 3.7.19（高达 2.80×，HTTP/1.1 209k、HTTP/3 57.8k/峰值 70.1k、WebSocket 678k、TCP256 671k），并经 236/236 三引擎形式化验证、实测 CBMC 6.6.0（244/244）与 {_E2E_COUNT} 个端到端测试脚本守护。", f"Engineered in Pure K (klang v0.9.1) with strict DDD boundaries, kfik unifies HTTP/1.1, HTTP/2, HTTP/3 (QUIC), gRPC, WebSocket, SSE, L4 TCP/HostSNI, UDP64, OpenAI AI/MaaS metering, and a SQLite control plane in one static Linux binary — leading Traefik 3.7.19 on 13/13 protocols (up to 2.80× throughput: 209k HTTP/1.1, 57.8k med / 70.1k peak HTTP/3, 678k WebSocket, 671k TCP256) backed by 236/236 triple-engine proofs, live CBMC 6.6.0 (244/244), and {_E2E_COUNT} E2E scripts.")}</p>
 
         <div class="kb-hero-ctas">
           <a class="k-cover-btn k-cover-btn--primary" href="{qs_href}">{_t(zh, "5 分钟快速上手", "5-Min Quick Start")} <span aria-hidden="true">→</span></a>
@@ -754,7 +765,7 @@ services "kstack_llm" {
   <!-- 2. Scroll-Morphing Code Spotlight Walkthrough (FLIP Magic-Move aligned) -->
   {scrolly_html}
 
-  <!-- 3. Head-to-Head 12-Protocol Benchmark Explorer vs Traefik 3.7.19 & Rust kfik -->
+  <!-- 3. Head-to-Head 13-Protocol Benchmark Explorer vs Traefik 3.7.19 & Rust kfik -->
   <section class="k-section k-bounds kb-rust-bench" id="kb-rust-bench" aria-labelledby="kb-rust-bench-heading">
     <div class="k-section-head">
       <div>
@@ -776,14 +787,14 @@ services "kstack_llm" {
         <p>{_t(zh, "H2 170.4k (2.80×) · H3 57.8k/70.1k (1.72×) · HTTP/1.1 209.4k", "H2 170.4k (2.80×) · H3 57.8k/70.1k (1.72×) · HTTP/1.1 209.4k")}</p>
       </div>
       <div class="k-metric-tile">
-        <span class="k-serial">SUSTAINED SOAK · ZERO DRIFT</span>
+        <span class="k-serial">KFIK v1.4.0 · 60 s · c=64</span>
         <strong class="k-metric-big">234<span>k/s</span></strong>
-        <p>{_t(zh, "60s 压测 14.0M 请求（234k rps，0.0 KiB 漂移）+ 45m 254.4M 长稳", "60s soak 14.0M reqs (234k rps, 0.0 KiB drift) + 45m 254.4M soak")}</p>
+        <p>{_t(zh, "14,041,593 次请求，234,025 rps，P99 1.81 ms，零错误，RSS 漂移 0.0 KiB", "14,041,593 requests at 234,025 rps, P99 1.81 ms, 0 errors, 0.0 KiB RSS drift")}</p>
       </div>
       <div class="k-metric-tile">
         <span class="k-serial">TRIPLE-ENGINE FORMAL PROOFS</span>
-        <strong class="k-metric-big">232<span>+244</span></strong>
-        <p>{_t(zh, "118 原生 k verify + 114 Z3/变异体 + 244 实测 CBMC 6.6.0", "118 native k verify + 114 Z3/mutants + 244 live CBMC 6.6.0")}</p>
+        <strong class="k-metric-big">236<span>+244</span></strong>
+        <p>{_t(zh, "118 原生 k verify + 118 Z3 证明 + 244 实测 CBMC 6.6.0", "118 native k verify + 118 Z3 proofs + 244 live CBMC 6.6.0")}</p>
       </div>
     </div>
 
@@ -794,13 +805,13 @@ services "kstack_llm" {
           <button type="button" class="kb-rust-tab" data-rust-dim="http" aria-pressed="false">{_t(zh, "HTTP/1.1, H2, H3 & gRPC (5)", "HTTP/1.1, H2, H3 & gRPC (5)")}</button>
           <button type="button" class="kb-rust-tab" data-rust-dim="ai" aria-pressed="false">{_t(zh, "AI / SSE / OpenAI (3)", "AI / SSE / OpenAI (3)")}</button>
           <button type="button" class="kb-rust-tab" data-rust-dim="rust" aria-pressed="false">{_t(zh, "对比原 Rust kfik (6)", "vs Rust kfik (6)")}</button>
-          <button type="button" class="kb-rust-tab" data-rust-dim="footprint" aria-pressed="false">{_t(zh, "内存、并发与 45m 压测 (5)", "RAM, Scale & 45m Soak (5)")}</button>
+          <button type="button" class="kb-rust-tab" data-rust-dim="footprint" aria-pressed="false">{_t(zh, "内存比值（Traefik / kfik，2 项）", "RSS ratio (Traefik / kfik, 2)")}</button>
         </div>
         <span class="k-bench-legend"><i></i>{_t(zh, "倍率 > 1.00x 表示 kfik 更快 / 更省内存（虚线为对照基线 1.00x）", "Ratio > 1.00x = kfik faster / leaner (dashed line = baseline 1.00x)")}</span>
       </div>
       <div class="kb-rust-rows" id="kb-rust-rows"></div>
       <div class="kb-rust-footnote">
-        <span>{_t(zh, "注：12 协议对照数据来自 klang v0.9.1+708db40（-O3 --lto --bce-test）同机 Linux ARM64 实测；前代 Rust kfik 对照来自仓库内公开配对套件 reports/linux-20261214/tunnels/matrix105/。", "Note: 12-protocol Traefik 3.7.19 showdown measured on same-host Linux ARM64 with klang v0.9.1+708db40 (-O3 --lto --bce-test); Rust kfik baseline numbers come from reports/linux-20261214/tunnels/matrix105/.")}</span>
+        <span>{_t(zh, "注：13 协议对照数据来自 klang v0.9.1+708db40（-O3 --lto --bce-test）同机 Linux ARM64 实测；前代 Rust kfik 对照来自仓库内公开配对套件 reports/linux-20261214/tunnels/matrix105/。", "Note: 13-protocol Traefik 3.7.19 showdown measured on same-host Linux ARM64 with klang v0.9.1+708db40 (-O3 --lto --bce-test); Rust kfik baseline numbers come from reports/linux-20261214/tunnels/matrix105/.")}</span>
         <a class="kb-inline-link" href="{bench_href}">{_t(zh, "查看完整数据与复现步骤", "Full data & reproduction")} <span aria-hidden="true">→</span></a>
       </div>
     </div>
@@ -811,7 +822,7 @@ services "kstack_llm" {
     <div class="k-section-head">
       <div>
         <h2 id="kb-packages-heading">{_t(zh, "12 个高内聚纯 K 子系统，严格遵循 DDD 边界", "12 cohesive Pure-K subsystems with strict DDD boundaries")}</h2>
-        <p class="k-section-note">{_t(zh, "纯 K 领域核（domain/）零 I/O 副作用托底，向上编排 L4/L7 数据面（gateway/）、AI/MaaS 与 SQLite WAL 控制面（control_plane/）及极简 C11 平台绑定（native/）。", "A side-effect-free Pure-K domain kernel (domain/) anchors the L4/L7 data plane (gateway/), AI/MaaS & SQLite WAL control plane (control_plane/), and minimal C11 OS shims (native/).")}</p>
+        <p class="k-section-note">{_t(zh, "纯 K 领域核（domain/）零 I/O 副作用托底，向上编排 L4/L7 数据面（gateway/）、AI/MaaS 与 SQLite 控制面（control_plane/）及极简 C11 平台绑定（native/）。", "A side-effect-free Pure-K domain kernel (domain/) anchors the L4/L7 data plane (gateway/), AI/MaaS & SQLite control plane (control_plane/), and minimal C11 OS shims (native/).")}</p>
       </div>
       <a class="k-more-link" href="{arch_href}">{_t(zh, "进入架构手册", "Open architecture guide")} <span aria-hidden="true">→</span></a>
     </div>
@@ -854,7 +865,7 @@ services "kstack_llm" {
     <div class="k-section-head">
       <div>
         <h2 id="kb-proofs-heading">{_t(zh, "三引擎形式化验证、6 组交互实验室与诚实的企业 GA 门禁", "Triple-engine formal proofs, 6 interactive labs & honest Enterprise GA gates")}</h2>
-        <p class="k-section-note">{_t(zh, "118 个原生 k verify --cross-check 契约（builtin + Z3 0 分歧）+ 实测 CBMC 6.6.0（244/244 通过）+ 114 项 Z3/变异体证明 + --bce-test 边界消除，同时在 release.json 中诚实声明当前成熟度为 production-candidate。", "118 native k verify --cross-check contracts (builtin + Z3, 0 disagreements) + live CBMC 6.6.0 (244/244 PASS) + 114 Z3/mutant proofs + --bce-test, paired with fail-closed production-candidate maturity tracking in release.json.")}</p>
+        <p class="k-section-note">{_t(zh, "118 个原生 k verify --cross-check 契约（builtin + Z3 0 分歧）+ 实测 CBMC 6.6.0（244/244 通过）+ 118 项 Z3 证明 + --bce-test 边界消除，同时在 release.json 中诚实声明当前成熟度为 production-candidate。", "118 native k verify --cross-check contracts (builtin + Z3, 0 disagreements) + live CBMC 6.6.0 (244/244 PASS) + 118 Z3 proofs + --bce-test, paired with fail-closed production-candidate maturity tracking in release.json.")}</p>
       </div>
       <a class="k-more-link" href="{fv_href}">{_t(zh, "查看形式化验证报告", "Formal verification report")} <span aria-hidden="true">→</span></a>
     </div>
@@ -880,7 +891,7 @@ services "kstack_llm" {
 
     <div class="k-clean-pillars">
       <article class="k-pillar-card">
-        <h3><a href="{fv_href}">{_t(zh, "232/232 三引擎形式化验证与 CBMC 6.6.0", "232/232 Triple-Engine Proofs & Live CBMC 6.6.0")} <span aria-hidden="true">→</span></a></h3>
+        <h3><a href="{fv_href}">{_t(zh, "236/236 三引擎形式化验证与 CBMC 6.6.0", "236/236 Triple-Engine Proofs & Live CBMC 6.6.0")} <span aria-hidden="true">→</span></a></h3>
         <p>{_t(zh, "覆盖 HTTP/1.1 反走私、HTTP/2 流控、HTTP/3 QUIC/QPACK、TLS SNI、连接池、三层预算守恒与委托单调收窄；每次 CI 校验冻结锁哈希与离线证明证书。", "Covers HTTP/1.1 anti-smuggling, H2 flow control, HTTP/3 QUIC/QPACK, TLS SNI, pooling, 3-tier budget conservation & monotonic delegation; verified on every CI run.")}</p>
       </article>
       <article class="k-pillar-card">

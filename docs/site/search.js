@@ -2,6 +2,7 @@
 (function () {
   var searchIndex = [];
   var loading = false;
+  var loaded = false;
   var currentResults = [];
   var selectedIndex = -1;
 
@@ -12,13 +13,18 @@
   }
 
   function loadSearchIndex() {
-    if (loading || !window.searchFile) return;
+    if (loaded || loading || !window.searchFile) return;
     loading = true;
-    fetch(root + searchFile, { cache: "force-cache" })
-      .then(function (r) { return r.json(); })
+    return fetch(root + searchFile)
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
       .then(function (data) {
         data.forEach(function (d) { d.lower = d.content.toLowerCase(); });
         searchIndex = data;
+        loaded = true;
+        loading = false;
         if (input && input.value.trim().length > 0) {
           runSearch(input.value);
         } else if (countEl && backdrop && backdrop.classList.contains("open")) {
@@ -28,6 +34,13 @@
         }
       })
       .catch(function (err) {
+        loading = false;
+        currentResults = [];
+        selectedIndex = -1;
+        if (countEl) countEl.textContent = "";
+        if (resultsEl) resultsEl.textContent = activeLang() === "zh"
+          ? "搜索索引暂时不可用，请继续输入或重新打开搜索重试。"
+          : "Search is unavailable. Type again or reopen search to retry.";
         console.error("Failed to load search index:", err);
       });
   }

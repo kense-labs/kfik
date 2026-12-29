@@ -23,7 +23,7 @@
     var presets = root.querySelectorAll("[data-rv-preset]");
     if (!pathInput || !hostInput || !stageEl || !tableEl) return;
 
-    var curMethod = "GET";
+    var curMethod = "POST";
     var curHeader = "";
 
     var ROUTES = [
@@ -48,7 +48,7 @@
       {
         name: "admin-control",
         mode: "rpn",
-        rule: "Host(`admin.kense.ai`) && PathPrefix(`/admin`) && Header(`X-Kense-Role`, `ops`)",
+        rule: "Host(`admin.kense.ai`) && PathPrefix(`/admin`) && Headers(`X-Kense-Role`, `ops`)",
         service: "control-plane-local",
         priority: 200,
         test: function (m, h, p, hdr) { return h === "admin.kense.ai" && p.indexOf("/admin") === 0 && hdr === "ops"; },
@@ -56,12 +56,12 @@
       },
       {
         name: "fallback-web",
-        mode: "fast",
-        rule: "PathPrefix(`/`) && Method(`GET`, `POST`)",
+        mode: "rpn",
+        rule: "PathPrefix(`/`) && (Method(`GET`) || Method(`POST`))",
         service: "edge-default",
         priority: 10,
         test: function (m, h, p) { return (m === "GET" || m === "POST") && p.indexOf("/") === 0; },
-        opcodes: ["PUSH_PREFIX('/')", "PUSH_METHOD('GET|POST')", "OP_AND"]
+        opcodes: ["PUSH_PREFIX('/')", "PUSH_METHOD('GET')", "PUSH_METHOD('POST')", "OP_OR", "OP_AND"]
       }
     ];
 
@@ -138,9 +138,11 @@
     var btns = root.querySelectorAll("[data-sm-case]");
     if (!wireEl || !checksEl || !logEl) return;
 
+    var body = JSON.stringify({ model: "kense-70b", messages: [] });
+    var bodyLength = new TextEncoder().encode(body).length;
     var CASES = {
       clean: {
-        wire: "POST /v1/chat/completions HTTP/1.1\nHost: api.kense.ai\nContent-Length: 42\nContent-Type: application/json\n\n{\"model\":\"kense-70b\",\"messages\":[]}",
+        wire: "POST /v1/chat/completions HTTP/1.1\nHost: api.kense.ai\nContent-Length: " + bodyLength + "\nContent-Type: application/json\n\n" + body,
         safe: true,
         checks: [
           { k: "has_te && has_cl == false", ok: true },
@@ -148,8 +150,8 @@
           { k: "te_valid_chunked == true", ok: true },
           { k: "obs_fold_rejected == true", ok: true }
         ],
-        zhMsg: "✓ 通过 http1_framing_is_safe() 守卫：唯一合法 Content-Length=42，允许进入 O(1) 路由与 16-Shard 连接池复用。",
-        enMsg: "✓ Passed http1_framing_is_safe(): single valid Content-Length=42; eligible for O(1) routing & 16-shard keep-alive reuse.",
+        zhMsg: "✓ 通过 http1_framing_is_safe() 守卫：唯一合法 Content-Length=" + bodyLength + "，允许进入 O(1) 路由与 16-Shard 连接池复用。",
+        enMsg: "✓ Passed http1_framing_is_safe(): single valid Content-Length=" + bodyLength + "; eligible for O(1) routing & 16-shard keep-alive reuse.",
         stat: "200 Safe · RFC 9112 ✓"
       },
       te_cl: {
@@ -254,7 +256,7 @@
 
       if (mode === "coalesced") {
         frameEl.innerHTML =
-          '<div class="k-lab-cline is-hit"><div class="k-lab-cline-hdr"><span><strong>Single TLS Record / writev</strong> · <code>h2_coalesce_frame()</code></span><span class="k-lab-badge is-ok">1 syscall</span></div>' +
+          '<div class="k-lab-cline is-hit"><div class="k-lab-cline-hdr"><span><strong>Single TLS Record / writev</strong> · <code>h2_can_coalesce_response_frames()</code></span><span class="k-lab-badge is-ok">1 syscall</span></div>' +
           '<div class="k-lab-cslots"><span class="k-bbb-cell k-lab-slot is-sp">HEADERS(200)</span><span class="k-bbb-cell k-lab-slot is-h">DATA(4096 B)</span><span class="k-bbb-cell k-lab-slot is-sp">TRAILERS(ES)</span></div></div>';
       } else {
         frameEl.innerHTML =
@@ -417,14 +419,14 @@
     var cur = "valid";
     var CASES = {
       valid: {
-        code: "checkfree nowrap fn h2_window_deduct(win: i64, n: i64) -> i64\n  requires win >= 0 && n >= 0 && n <= win\n  ensures result == win - n && result >= 0\n{\n  return win - n;\n}",
+        code: "checkfree nowrap fn demo_window_consume(win: i64, n: i64) -> i64\n  requires win >= 0 && n >= 0 && n <= win\n  ensures result == win - n && result >= 0\n{\n  return win - n;\n}",
         phases: [
           { id: "P1 K_WITNESS", ok: true, desc: "SAT (win=65535, n=4096)" },
           { id: "P2 K_MUTANT", ok: true, desc: "Killed (win + n refuted)" },
           { id: "P3 K_PROOF", ok: true, desc: "PROVED (builtin=Z3, 0 disagreements)" }
         ],
-        zhLog: "✓ 74/74 内核函数双求解器一致通过：写入 kfik.verify.lock 冻结哈希与 kfik.cert.json 离线证书，并导出 68 函数 C11 BMC 线束。",
-        enLog: "✓ 74/74 kernel contracts proved by builtin + Z3 (disagreements=0): frozen in kfik.verify.lock, signed into kfik.cert.json & emitted to kfik_bmc.c.",
+        zhLog: "✓ 示例通过。项目内核包含 118 项原生契约，实际结果以 k verify 日志为准。",
+        enLog: "✓ Example passed. See the k verify log for actual results for all 118 native contracts.",
         stat: "PROVED · builtin == Z3 ✓"
       },
       vacuous: {
@@ -450,29 +452,21 @@
         stat: "FAILED · Weak-Spec"
       },
       overflow: {
-        code: "nowrap fn h2_window_add(win: i64, inc: i64) -> i64\n  requires win >= 0 && inc > 0\n  ensures result > win\n{ return win + inc; }  // missing upper bound!",
+        code: "nowrap fn demo_window_replenish(win: i64, inc: i64) -> i64\n  requires win >= 0 && win <= 2147483647 && inc > 0 && inc <= 2147483647\n  ensures result > win && result <= 2147483647\n{ return win + inc; }  // missing upper bound!",
         phases: [
           { id: "P1 K_WITNESS", ok: true, desc: "SAT (win=1, inc=1)" },
           { id: "P2 K_MUTANT", ok: true, desc: "Killed" },
-          { id: "P3 K_PROOF", ok: false, desc: "CE: win=2147483647, inc=1 overflows!" }
+          { id: "P3 K_PROOF", ok: false, desc: "CE: 2147483647 + 1 exceeds the RFC 9113 limit" }
         ],
-        zhLog: "✗ 阶段 3 反例：当 win = 2^63-1 且 inc = 1 时发生 i64 有符号溢出；必须约束 win + inc <= 2147483647（RFC 9113 最大窗口）。",
-        enLog: "✗ Counterexample at Phase 3: signed i64 overflow when win=INT64_MAX, inc=1; add RFC 9113 <= 2147483647 bound.",
-        stat: "REFUTED · i64 Overflow CE"
+        zhLog: "✗ 阶段 3 反例：2147483647 + 1 超过 RFC 9113 的最大窗口，仍在 i64 范围内。",
+        enLog: "✗ Counterexample at Phase 3: 2147483647 + 1 exceeds the RFC 9113 window limit and still fits in i64.",
+        stat: "REFUTED · RFC 9113 Window Limit"
       }
     };
 
-    function render(showPhases) {
+    function render() {
       var c = CASES[cur] || CASES.valid;
       codeEl.textContent = c.code;
-      if (!showPhases) {
-        phasesEl.innerHTML = c.phases.map(function (p) {
-          return '<div class="k-lab-kv-phase"><strong>' + p.id + '</strong><span>' + (zh ? "待运行" : "Pending") + "</span></div>";
-        }).join("");
-        logEl.textContent = zh ? "点击「运行三阶段交叉验证」执行 builtin + Z3 门禁检查。" : "Click Run Cross-Check to execute builtin + Z3 3-phase verification.";
-        if (statEl) statEl.textContent = "Ready · --cross-check";
-        return;
-      }
       phasesEl.innerHTML = c.phases.map(function (p) {
         return '<div class="k-lab-kv-phase ' + (p.ok ? "is-ok" : "is-bad") + '"><strong>' + (p.ok ? "✓ " : "✗ ") + p.id + '</strong><span>' + p.desc + "</span></div>";
       }).join("");
@@ -484,13 +478,13 @@
       b.addEventListener("click", function () {
         cur = b.getAttribute("data-kv-case") || "valid";
         caseBtns.forEach(function (x) { x.classList.toggle("is-primary", x === b); });
-        render(true);
+        render();
       });
     });
     if (runBtn) {
-      runBtn.addEventListener("click", function () { render(true); });
+      runBtn.addEventListener("click", function () { render(); });
     }
-    render(true);
+    render();
   }
 
   /* =========================================================================
@@ -508,40 +502,40 @@
     var SCENARIOS = {
       valid: {
         tiers: [
-          { name: "Org Quota", val: "820k / 1,000k TPM", ok: true },
-          { name: "Team Quota", val: "190k / 300k TPM", ok: true },
-          { name: "Kense Key", val: "42k / 60k TPM", ok: true },
+          { name: "tenant", val: "820k / 1,000k units", ok: true },
+          { name: "project", val: "190k / 300k units", ok: true },
+          { name: "env", val: "42k / 60k units", ok: true },
           { name: "Delegated Child", val: "models:[kense-70b] ⊆ parent", ok: true }
         ],
         invs: [
-          { k: "budget_conserved(org >= team >= key)", ok: true },
+          { k: "budget_conserved(used + units <= limit_requests per tier)", ok: true },
           { k: "delegation_narrowed(child ⊆ parent)", ok: true },
           { k: "revocation_snapshot_fresh(age=4s <= 60s)", ok: true }
         ],
-        zhLog: "✓ 放行 HTTP 200：预留 4,096 TPM 成功并签发短生命周期 Ed25519 服务凭证，事件写入哈希链审计日志。",
-        enLog: "✓ Allowed 200 OK: reserved 4,096 TPM atomically, minted short-lived Ed25519 service token & appended hash-chained audit record.",
+        zhLog: "✓ 放行 HTTP 200：预留 4,000 个请求单位成功并签发短生命周期 Ed25519 服务凭证，事件写入哈希链审计日志。",
+        enLog: "✓ Allowed 200 OK: reserved 4,000 request units atomically, minted short-lived Ed25519 service token & appended hash-chained audit record.",
         stat: "200 Granted · Conservation ✓"
       },
       over_budget: {
         tiers: [
-          { name: "Org Quota", val: "820k / 1,000k TPM", ok: true },
-          { name: "Team Quota", val: "298k / 300k TPM", ok: true },
-          { name: "Kense Key", val: "59k + 4k > 60k!", ok: false },
+          { name: "tenant", val: "820k / 1,000k units", ok: true },
+          { name: "project", val: "290k / 300k units", ok: true },
+          { name: "env", val: "59k + 4k > 60k!", ok: false },
           { name: "Delegated Child", val: "models:[kense-70b]", ok: true }
         ],
         invs: [
-          { k: "budget_conserved(key_used + req <= key_cap)", ok: false },
+          { k: "budget_conserved(env_used + units <= env_cap)", ok: false },
           { k: "delegation_narrowed(child ⊆ parent)", ok: true },
           { k: "revocation_snapshot_fresh", ok: true }
         ],
-        zhLog: "✗ 拒绝 HTTP 429 Too Many Requests：密钥级 TPM 预留将超过上限，原子回滚三层预留计数器（零透支）。",
-        enLog: "✗ Rejected 429 Too Many Requests: key-tier TPM reservation exceeds cap; all 3 tiers rolled back atomically.",
-        stat: "429 Blocked · Budget Guard"
+        zhLog: "✗ 拒绝 HTTP 409 Conflict：环境级请求单位预留将超过上限，原子回滚三层预留计数器（零透支）。",
+        enLog: "✗ Rejected 409 Conflict: env request-unit reservation exceeds cap; all 3 tiers rolled back atomically.",
+        stat: "409 Blocked · Budget Guard"
       },
       escalate: {
         tiers: [
-          { name: "Org Quota", val: "500k / 1,000k TPM", ok: true },
-          { name: "Team Quota", val: "120k / 300k TPM", ok: true },
+          { name: "tenant", val: "500k / 1,000k units", ok: true },
+          { name: "project", val: "120k / 300k units", ok: true },
           { name: "Parent Token", val: "ttl=300s · models:[70b]", ok: true },
           { name: "Child Request", val: "ttl=900s · models:[*]", ok: false }
         ],
@@ -556,9 +550,9 @@
       },
       revoked: {
         tiers: [
-          { name: "Org Quota", val: "400k / 1,000k TPM", ok: true },
-          { name: "Team Quota", val: "100k / 300k TPM", ok: true },
-          { name: "Kense Key", val: "Argon2id Verified", ok: true },
+          { name: "tenant", val: "400k / 1,000k units", ok: true },
+          { name: "project", val: "100k / 300k units", ok: true },
+          { name: "env", val: "Argon2id Verified", ok: true },
           { name: "Revocation Epoch", val: "stale 185s > 60s!", ok: false }
         ],
         invs: [
