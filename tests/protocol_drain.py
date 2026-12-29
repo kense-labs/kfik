@@ -70,7 +70,10 @@ def stop(proc, port):
         try:
             with socket.create_connection((HOST, port), timeout=.1):
                 pass
-        except ConnectionRefusedError:
+        except (ConnectionRefusedError, ConnectionResetError, ConnectionAbortedError):
+            # A listener can reset a readiness connection while it is being
+            # retired. Treat that race like refusal, but still require the
+            # gateway process to remain alive for the outstanding transfer.
             assert proc.poll() is None, "gateway exited with work outstanding"
             return start
         time.sleep(.01)
