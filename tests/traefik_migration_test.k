@@ -8,6 +8,8 @@ fn main() {
     assert(kgateway::migration_traefik_import(yaml, acl, report));
     assert(kgateway::find_bytes(acl, "routers") >= 0);
     assert(kgateway::find_bytes(acl, "api.example.test") >= 0);
+    assert(kgateway::find_bytes(acl, "tls = true") >= 0);
+    assert(kgateway::find_bytes(acl, "middlewares = [\"auth\"]") >= 0);
     assert(kgateway::find_bytes(acl, "http://backend:8080") >= 0);
     assert(kgateway::find_bytes(acl, "basic_auth") >= 0);
     var toml_acl: u8[>..] = [];
@@ -34,6 +36,12 @@ fn main() {
     var unnamed_report: u8[>..] = [];
     assert(!kgateway::migration_traefik_import("[http.routers]\nrule = \"Host(`missing.example.test`)\"\n", unnamed_acl, unnamed_report));
     assert(kgateway::find_bytes(unnamed_report, "object section requires a name") >= 0);
+    var tls_boundary_acl: u8[>..] = [];
+    var tls_boundary_report: u8[>..] = [];
+    let tls_boundary = "http:\n  routers:\n    api:\n      rule: Host(`api.example.test`)\n      service: api\n  tls:\n    options: true\n";
+    assert(kgateway::migration_traefik_import(tls_boundary, tls_boundary_acl, tls_boundary_report));
+    assert(kgateway::find_bytes(tls_boundary_acl, "routers") >= 0);
+    assert(kgateway::find_bytes(tls_boundary_acl, "api.example.test") >= 0);
     var bad_acl: u8[>..] = [];
     var bad_report: u8[>..] = [];
     assert(!kgateway::migration_traefik_import("[http.routers.api]\nentrypointz = \"web\"\n", bad_acl, bad_report));

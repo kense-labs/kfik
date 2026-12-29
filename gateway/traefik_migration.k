@@ -221,10 +221,17 @@ fn migration_traefik_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) 
                 } else if !traefik_assignment(body, key, value) {
                     report.append("blocking traefik mapping: malformed directive\n"); return false;
                 } else if bytes_eq(key, "http") { mode = 0; }
-                else if bytes_eq(key, "routers") { if !traefik_flush_current(mode, current_name, rule, service, middleware, tls, priority, url, middleware_kind, middleware_value, out, report) { return false; } current_name.clear(); traefik_reset_current_state(rule, service, middleware, tls, priority, url, middleware_kind, middleware_value); mode = 1; submode = 0; }
-                else if bytes_eq(key, "services") { if !traefik_flush_current(mode, current_name, rule, service, middleware, tls, priority, url, middleware_kind, middleware_value, out, report) { return false; } current_name.clear(); traefik_reset_current_state(rule, service, middleware, tls, priority, url, middleware_kind, middleware_value); mode = 2; submode = 0; }
-                else if bytes_eq(key, "middlewares") { if !traefik_flush_current(mode, current_name, rule, service, middleware, tls, priority, url, middleware_kind, middleware_value, out, report) { return false; } current_name.clear(); traefik_reset_current_state(rule, service, middleware, tls, priority, url, middleware_kind, middleware_value); mode = 3; submode = 0; }
-                else if bytes_eq(key, "tls") { mode = 4; tls = true; }
+                else if bytes_eq(key, "routers") && value.len == 0 { if !traefik_flush_current(mode, current_name, rule, service, middleware, tls, priority, url, middleware_kind, middleware_value, out, report) { return false; } current_name.clear(); traefik_reset_current_state(rule, service, middleware, tls, priority, url, middleware_kind, middleware_value); mode = 1; submode = 0; }
+                else if bytes_eq(key, "services") && value.len == 0 { if !traefik_flush_current(mode, current_name, rule, service, middleware, tls, priority, url, middleware_kind, middleware_value, out, report) { return false; } current_name.clear(); traefik_reset_current_state(rule, service, middleware, tls, priority, url, middleware_kind, middleware_value); mode = 2; submode = 0; }
+                else if bytes_eq(key, "middlewares") && value.len == 0 { if !traefik_flush_current(mode, current_name, rule, service, middleware, tls, priority, url, middleware_kind, middleware_value, out, report) { return false; } current_name.clear(); traefik_reset_current_state(rule, service, middleware, tls, priority, url, middleware_kind, middleware_value); mode = 3; submode = 0; }
+                else if mode == 1 && bytes_eq(key, "tls") && value.len > 0 { if !bytes_eq(value, "true") && !bytes_eq(value, "false") { return false; } tls = bytes_eq(value, "true"); }
+                else if bytes_eq(key, "tls") && value.len == 0 {
+                    if !traefik_flush_current(mode, current_name, rule, service, middleware, tls, priority, url, middleware_kind, middleware_value, out, report) { return false; }
+                    current_name.clear();
+                    traefik_reset_current_state(rule, service, middleware, tls, priority, url, middleware_kind, middleware_value);
+                    mode = 4;
+                    tls = true;
+                }
                 else if mode == 1 && value.len == 0 && valid_identifier(key) {
                     if !traefik_flush_current(mode, current_name, rule, service, middleware, tls, priority, url, middleware_kind, middleware_value, out, report) { return false; }
                     current_name.clear(); current_name.append(key);
@@ -248,7 +255,6 @@ fn migration_traefik_import(text: const u8[:], out: u8[>..]&, report: u8[>..]&) 
                 } else if mode == 1 && bytes_eq(key, "rule") { rule.clear(); rule.append(value); }
                 else if mode == 1 && bytes_eq(key, "service") { service.clear(); service.append(value); }
                 else if mode == 1 && bytes_eq(key, "middlewares") { middleware.clear(); middleware.append(value); }
-                else if mode == 1 && bytes_eq(key, "tls") { if !bytes_eq(value, "true") && !bytes_eq(value, "false") { return false; } tls = bytes_eq(value, "true"); }
                 else if mode == 1 && bytes_eq(key, "priority") { priority.clear(); priority.append(value); }
                 else if mode == 2 && bytes_eq(key, "url") { url.clear(); url.append(value); }
                 else if mode == 3 && bytes_eq(key, "stripPrefix") { middleware_kind.clear(); middleware_kind.append("strip_prefix"); }
