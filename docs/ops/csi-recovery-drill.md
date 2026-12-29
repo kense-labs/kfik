@@ -16,7 +16,10 @@ The local script requires these environment variables before it will perform a d
 - `KFI_CSI_STORAGE_CLASS`
 - `KFI_CSI_SNAPSHOT_CLASS`
 
-The script rejects the default kubeconfig and local k3d, kind and minikube contexts. It creates a unique namespace, writes representative state, WAL, audit and usage files, records SHA-256 checksums, creates a `VolumeSnapshot`, deletes the source PVC, restores a new PVC from the snapshot and verifies every checksum from a new Pod.
+The script rejects the default kubeconfig and local k3d, kind and minikube contexts. It creates a unique namespace, writes representative state, WAL, audit and usage files, records SHA-256 checksums, creates a `VolumeSnapshot`, deletes the source PVC, restores a new PVC from the snapshot and verifies every checksum from a new Pod against the separately saved source manifest.
+The fixture includes a per-run UUID. The restored volume must cover the source PVC
+capacity and any reported snapshot restore size. The script creates the evidence
+directory. Supply a new path for each run.
 
 ## Evidence
 

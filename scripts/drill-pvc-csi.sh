@@ -52,6 +52,9 @@ if [[ ! "$fixture_image" =~ @sha256:[0-9a-fA-F]{64}$ ]]; then
     exit 1
 fi
 mkdir -p "$out"
+run_id=$(python3 -c 'import uuid; print(uuid.uuid4())')
+printf '%s\n' "$run_id" > "$out/run-id.txt"
+quantity="$(dirname "$0")/csi_quantity.py"
 
 namespace="kfik-csi-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}-$$"
 namespace=${namespace:0:63}
@@ -123,7 +126,8 @@ spec:
           printf '%s\\n' '{"prev":"GENESIS","event":"snapshot.created"}' > /data/audit/chain.jsonl
           printf '%s\\n' '{"epoch":1,"requests":17,"tokens":4096}' > /data/usage/epoch-0001.log
           cd /data
-          sha256sum state/checkpoint.json wal/000001.wal audit/chain.jsonl usage/epoch-0001.log > expected.sha256
+          printf '%s\\n' '$run_id' > run-id.txt
+          sha256sum run-id.txt state/checkpoint.json wal/000001.wal audit/chain.jsonl usage/epoch-0001.log > expected.sha256
           sha256sum -c expected.sha256
           sleep 3600
       securityContext:
@@ -163,7 +167,7 @@ for ((attempt = 0; attempt < timeout_seconds / 2; attempt++)); do
             jq -r '.status.error.message' <<<"$snapshot_json" >&2
             exit 1
         fi
-        if jq -e '(.status.readyToUse == true) and (.status.boundVolumeSnapshotContentName | type == "string" and length > 0) and (.status.restoreSize.bytes != null)' <<<"$snapshot_json" >/dev/null; then
+        if jq -e '(.status.readyToUse == true) and (.status.boundVolumeSnapshotContentName | type == "string" and length > 0)' <<<"$snapshot_json" >/dev/null; then
             snapshot_ready=true
             break
         fi
@@ -176,7 +180,8 @@ done
 }
 printf '%s\n' "$snapshot_json" | jq . > "$out/volume-snapshot.json"
 content_name=$(jq -er '.status.boundVolumeSnapshotContentName' "$out/volume-snapshot.json")
-restore_size=$(jq -er '.status.restoreSize.bytes' "$out/volume-snapshot.json")
+# restoreSize is optional. Fall back to the original bound PVC capacity.
+restore_size=$(python3 "$quantity" "$out/volume-snapshot.json" "$out/source-pvc.json")
 kca get volumesnapshotcontent "$content_name" -o json | tee "$out/volume-snapshot-content.json" | jq -e \
     --arg name "$content_name" '.metadata.name == $name and .status.readyToUse == true' >/dev/null
 snapshot_finished_ms=$(now_ms)
@@ -197,7 +202,7 @@ spec:
     apiGroup: snapshot.storage.k8s.io
   resources:
     requests:
-      storage: 1Gi
+      storage: "$restore_size"
 ---
 apiVersion: v1
 kind: Pod
@@ -233,9 +238,11 @@ spec:
 YAML
 kc wait pvc/restored-data --for=jsonpath='{.status.phase}'=Bound --timeout="${timeout_seconds}s"
 kc wait pod/restored-fixture --for=condition=Ready --timeout="${timeout_seconds}s"
-kc exec restored-fixture -- sh -ec 'cd /data && sha256sum -c expected.sha256' | tee "$out/restored-checksum.txt"
+# Only the independently captured source manifest identifies this run.
+kc exec -i restored-fixture -- sh -ec 'cd /data && sha256sum -c -' < "$out/SHA256SUMS" | tee "$out/restored-checksum.txt"
 verified_ms=$(now_ms)
 kc get pvc restored-data -o json > "$out/restored-pvc.json"
+python3 "$quantity" "$out/volume-snapshot.json" "$out/source-pvc.json" "$out/restored-pvc.json" >/dev/null
 kc get pod restored-fixture -o json | jq '{metadata:.metadata,spec:.spec,status:.status}' > "$out/restored-pod.json"
 
 jq -n \

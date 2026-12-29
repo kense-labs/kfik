@@ -46,7 +46,7 @@ jobs:
           curl -fsSL --retry 3 \
             https://dl.k8s.io/release/v1.36.4/bin/linux/amd64/kubectl \
             -o kubectl
-          echo '8b8f088da2dab964f853b38464033b1be15ede2839eca751482357c45abdd05  kubectl' \
+          echo '8b8f088da2dab964f853b38464033b1be15ede2839eca751482357c45abdd05a  kubectl' \
             | sha256sum -c -
           chmod 0755 kubectl
           echo "$PWD" >> "$GITHUB_PATH"
@@ -60,7 +60,6 @@ jobs:
           printf '%s' "$KFI_CSI_KUBECONFIG_B64" | base64 --decode > "$kubeconfig"
           chmod 0600 "$kubeconfig"
           printf 'KUBECONFIG=%s\n' "$kubeconfig" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/csi-evidence"
       - name: Run destructive CSI recovery drill
         env:
           KFI_CSI_RECOVERY: '1'

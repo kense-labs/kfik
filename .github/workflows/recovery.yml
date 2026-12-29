@@ -14,6 +14,46 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/ci/recovery-') }}
 
 jobs:
+  candidate:
+    name: Current commit witnessed recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.debian
+          target: app-builder
+          load: true
+          tags: kfik-recovery:candidate
+          cache-from: type=gha,scope=recovery-candidate
+          cache-to: type=gha,scope=recovery-candidate,mode=max
+      - name: Replay candidate state and restore on fresh storage
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          git rev-parse HEAD > evidence/commit.txt
+          docker run --rm -v "$PWD/evidence:/evidence" kfik-recovery:candidate bash -euc '
+            apt-get update
+            apt-get install -y --no-install-recommends age python3 openssl
+            /tmp/kfik --version > /evidence/version.txt
+            sha256sum /tmp/kfik > /evidence/binary.sha256
+            python3 -B tests/state_upgrade.py /tmp/kfik /tmp/kfik /tmp/roundtrip --candidate
+            python3 -B tests/state_upgrade.py /tmp/kfik /tmp/kfik /tmp/roundtrip --candidate --verify-restored
+            cp /tmp/roundtrip/evidence.json /evidence/
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recovery-candidate-${{ github.run_id }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
+
   drill:
     name: Recovery (${{ matrix.arch }})
     strategy:
