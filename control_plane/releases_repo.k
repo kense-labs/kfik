@@ -23,6 +23,15 @@ fn releases_init_schema(db: u64) -> bool {
 }
 
 fn releases_save_aggregate(db: u64, priv_pem: const u8[:], agg: MaasReleaseAggregate&) -> bool {
+    if !db_exec(db, "BEGIN IMMEDIATE;") { return false; }
+    var committed = false;
+    defer if !committed { let _ = db_exec(db, "ROLLBACK;"); };
+    committed = releases_write_in_tx(db, priv_pem, agg) && db_exec(db, "COMMIT;");
+    if committed { agg.pending_events.clear(); }
+    return committed;
+}
+
+fn releases_write_in_tx(db: u64, priv_pem: const u8[:], agg: MaasReleaseAggregate&) -> bool {
     let stmt = stmt_prepare(db, str(
         "INSERT INTO maas_releases (model_alias, deployment_id, digest, previous_digest, revision, status, updated_at) ",
         "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ",
@@ -44,7 +53,7 @@ fn releases_save_aggregate(db: u64, priv_pem: const u8[:], agg: MaasReleaseAggre
     {
         return false;
     }
-    if stmt_step(stmt) != 0 { return false; }
+    if stmt_step(stmt) != 0 || db_changes(db) != 1 { return false; }
 
     for ov in agg.overrides {
         let ostmt = stmt_prepare(db, str(
@@ -55,15 +64,14 @@ fn releases_save_aggregate(db: u64, priv_pem: const u8[:], agg: MaasReleaseAggre
         let ok = stmt_bind_text(ostmt, 1, alias)
             && stmt_bind_text(ostmt, 2, rel_str(agg, ov.tenant))
             && stmt_bind_text(ostmt, 3, rel_str(agg, ov.digest))
-            && stmt_step(ostmt) == 0;
+            && stmt_step(ostmt) == 0 && db_changes(db) == 1;
         stmt_finalize(ostmt);
         if !ok { return false; }
     }
 
     for ev in agg.pending_events {
-        if !audit_append_event(db, priv_pem, "platform", ev) { return false; }
+        if !audit_append_in_tx(db, priv_pem, "platform", ev) { return false; }
     }
-    agg.pending_events.clear();
     return true;
 }
 

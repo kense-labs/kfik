@@ -99,12 +99,24 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
         }
         if bytes_eq(method, "POST") {
             var accepted: i64 = 0;
-            if !usage_ingest_batch(cp.db, path, body_s, accepted) {
+            var batch_id: u8[>..] = [];
+            let status = usage_ingest_status(cp.db, path, body_s, batch_id, accepted);
+            if status == 500 {
+                return send_control_error(t, ControlErrCode.Internal, "usage transaction failed", req.keep_alive);
+            }
+            if status == 409 {
+                return send_control_error(t, ControlErrCode.Conflict, "usage batch already has different data", req.keep_alive);
+            }
+            if status != 200 {
                 return send_control_error(t, ControlErrCode.Contract, "invalid usage payload", req.keep_alive);
             }
             var out: u8[>..] = [];
             out.append("{\"accepted\":");
             format(out, accepted);
+            if batch_id.len > 0 {
+                out.append(",\"batch_id\":");
+                write_json_string(out, batch_id);
+            }
             out.push('}');
             return http_send_json(t, 200, out, req.keep_alive);
         }
@@ -188,6 +200,9 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
             var out_id: u8[>..] = [];
             var out_token: u8[>..] = [];
             var err_m: u8[>..] = [];
+            if !db_exec(cp.db, "BEGIN IMMEDIATE;") { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
+            var committed = false;
+            defer if !committed { let _ = db_exec(cp.db, "ROLLBACK;"); };
             if !identity_issue_key(
                 cp.db,
                 if kok { kid_in } else { "" },
@@ -199,16 +214,22 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
             ) {
                 return send_control_error(t, ControlErrCode.Contract, err_m, req.keep_alive);
             }
+            if db_changes(cp.db) != 1 {
+                return send_control_error(t, ControlErrCode.Internal, "database write was skipped", req.keep_alive);
+            }
             var ts: u8[>..] = [];
             format_rfc3339(now_unix_us(), ts);
-            let _ = audit_append_event(cp.db, cp.priv_pem, ten, DomainEvent {
+            committed = audit_append_in_tx(cp.db, cp.priv_pem, ten, DomainEvent {
                 kind: DomainEventKind.KenseKeyCreated,
                 aggregate_type: "kense_key",
                 aggregate_id: out_id,
                 actor: "control-admin",
                 occurred_at: ts,
                 detail_json: "{\"created\":true}",
-            });
+            }) && db_exec(cp.db, "COMMIT;");
+            if !committed {
+                return send_control_error(t, ControlErrCode.Internal, "failed appending audit event", req.keep_alive);
+            }
             var resp: u8[>..] = [];
             resp.append("{\"id\":");
             write_json_string(resp, out_id);
@@ -223,19 +244,25 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
 
     if starts_with(path, "/v1/keys/") && ends_with(path, "/revoke") && bytes_eq(method, "POST") {
         let kid = path[9..path.len - 7];
+        if !db_exec(cp.db, "BEGIN IMMEDIATE;") { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
+        var committed = false;
+        defer if !committed { let _ = db_exec(cp.db, "ROLLBACK;"); };
         if !identity_revoke_key(cp.db, kid) {
             return send_control_error(t, ControlErrCode.NotFound, "kense key not found or already revoked", req.keep_alive);
         }
         var ts: u8[>..] = [];
         format_rfc3339(now_unix_us(), ts);
-        let _ = audit_append_event(cp.db, cp.priv_pem, "platform", DomainEvent {
+        committed = audit_append_in_tx(cp.db, cp.priv_pem, "platform", DomainEvent {
             kind: DomainEventKind.KenseKeyRevoked,
             aggregate_type: "kense_key",
             aggregate_id: kid,
             actor: "control-admin",
             occurred_at: ts,
             detail_json: "{\"revoked\":true}",
-        });
+        }) && db_exec(cp.db, "COMMIT;");
+        if !committed {
+            return send_control_error(t, ControlErrCode.Internal, "failed appending audit event", req.keep_alive);
+        }
         return http_send_json(t, 200, "{\"revoked\":true}", req.keep_alive);
     }
 
@@ -277,19 +304,28 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
             if !tok || !sok || !ook || !lok {
                 return send_control_error(t, ControlErrCode.Contract, "tier, scope, operation, limit_requests required", req.keep_alive);
             }
+            if !db_exec(cp.db, "BEGIN IMMEDIATE;") { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
+            var committed = false;
+            defer if !committed { let _ = db_exec(cp.db, "ROLLBACK;"); };
             if !budgets_set(cp.db, tier, scope, op, lim) {
                 return send_control_error(t, ControlErrCode.Contract, "invalid budget configuration", req.keep_alive);
             }
+            if db_changes(cp.db) != 1 {
+                return send_control_error(t, ControlErrCode.Internal, "database write was skipped", req.keep_alive);
+            }
             var ts: u8[>..] = [];
             format_rfc3339(now_unix_us(), ts);
-            let _ = audit_append_event(cp.db, cp.priv_pem, scope, DomainEvent {
+            committed = audit_append_in_tx(cp.db, cp.priv_pem, scope, DomainEvent {
                 kind: DomainEventKind.BudgetUpdated,
                 aggregate_type: "budget",
                 aggregate_id: scope,
                 actor: "control-admin",
                 occurred_at: ts,
                 detail_json: "{\"updated\":true}",
-            });
+            }) && db_exec(cp.db, "COMMIT;");
+            if !committed {
+                return send_control_error(t, ControlErrCode.Internal, "failed appending audit event", req.keep_alive);
+            }
             return http_send_json(t, 200, "{\"ok\":true}", req.keep_alive);
         }
     }
@@ -303,14 +339,19 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
         let proj, pok = json::as_string(json::member(root, "project"));
         let env_s, eok = json::as_string(json::member(root, "env"));
         let op, ook = json::as_string(json::member(root, "operation"));
-        let units, uok = json::as_i64(json::member(root, "units"));
+        let requested_units = json::member(root, "units");
+        let units, uok = json::as_i64(requested_units);
         if !tok || !pok || !eok || !ook {
             return send_control_error(t, ControlErrCode.Contract, "tenant, project, env, operation required", req.keep_alive);
+        }
+        if requested_units && !uok {
+            return send_control_error(t, ControlErrCode.Invalid, "invalid lease units", req.keep_alive);
         }
         var lid: u8[>..] = [];
         let st = budgets_reserve_lease(cp.db, ten, proj, env_s, op, if uok { units } else { 1 }, lid);
         if st == 429 { return send_control_error(t, ControlErrCode.Conflict, "budget quota exceeded", req.keep_alive); }
-        if st != 200 { return send_control_error(t, ControlErrCode.Invalid, "failed reserving budget lease", req.keep_alive); }
+        if st == 400 { return send_control_error(t, ControlErrCode.Invalid, "invalid lease units", req.keep_alive); }
+        if st != 200 { return send_control_error(t, ControlErrCode.Internal, "failed reserving budget lease", req.keep_alive); }
         var out: u8[>..] = [];
         out.append("{\"lease_id\":");
         write_json_string(out, lid);
@@ -340,6 +381,9 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
             if !pid_ok || !t_ok || !u_ok || !s_ok || !k_ok {
                 return send_control_error(t, ControlErrCode.Contract, "missing vault provider fields", req.keep_alive);
             }
+            if !db_exec(cp.db, "BEGIN IMMEDIATE;") { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
+            var committed = false;
+            defer if !committed { let _ = db_exec(cp.db, "ROLLBACK;"); };
             var agg = VaultProviderAggregate { .. };
             var ts: u8[>..] = [];
             format_rfc3339(now_unix_us(), ts);
@@ -347,7 +391,8 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
             if !vault_register(agg, pid, ten, purl, sref, kms, "control-admin", ts, err_m) {
                 return send_control_error(t, ControlErrCode.Contract, err_m, req.keep_alive);
             }
-            if !vault_save_aggregate(cp.db, cp.priv_pem, agg) {
+            committed = vault_write_in_tx(cp.db, cp.priv_pem, agg) && db_exec(cp.db, "COMMIT;");
+            if !committed {
                 return send_control_error(t, ControlErrCode.Internal, "failed saving vault provider", req.keep_alive);
             }
             var out: u8[>..] = [];
@@ -376,14 +421,16 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
         }
         var ts: u8[>..] = [];
         format_rfc3339(now_unix_us(), ts);
-        let _ = audit_append_event(cp.db, cp.priv_pem, vault_agg_str(agg, agg.tenant), DomainEvent {
+        if !audit_append_event(cp.db, cp.priv_pem, vault_agg_str(agg, agg.tenant), DomainEvent {
             kind: DomainEventKind.VaultProviderRegistered,
             aggregate_type: "vault_redemption",
             aggregate_id: pid,
             actor: consumer,
             occurred_at: ts,
             detail_json: "{\"redeemed\":true}",
-        });
+        }) {
+            return send_control_error(t, ControlErrCode.Internal, "failed appending audit event", req.keep_alive);
+        }
         var out: u8[>..] = [];
         vault_aggregate_to_json(agg, out);
         return http_send_json(t, 200, out, req.keep_alive);
@@ -391,6 +438,9 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
 
     if starts_with(path, "/v1/vault/providers/") && ends_with(path, "/rotate") && bytes_eq(method, "POST") {
         let pid = path[20..path.len - 7];
+        if !db_exec(cp.db, "BEGIN IMMEDIATE;") { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
+        var committed = false;
+        defer if !committed { let _ = db_exec(cp.db, "ROLLBACK;"); };
         var agg = VaultProviderAggregate { .. };
         let found, qok = vault_load_aggregate(cp.db, pid, agg);
         if !qok { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
@@ -408,7 +458,8 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
         if !vault_rotate(agg, sref, if kok { kms } else { "" }, "control-admin", ts, err_m) {
             return send_control_error(t, ControlErrCode.Conflict, err_m, req.keep_alive);
         }
-        if !vault_save_aggregate(cp.db, cp.priv_pem, agg) {
+        committed = vault_write_in_tx(cp.db, cp.priv_pem, agg) && db_exec(cp.db, "COMMIT;");
+        if !committed {
             return send_control_error(t, ControlErrCode.Internal, "failed saving rotated vault provider", req.keep_alive);
         }
         var out: u8[>..] = [];
@@ -418,6 +469,9 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
 
     if starts_with(path, "/v1/vault/providers/") && ends_with(path, "/revoke") && bytes_eq(method, "POST") {
         let pid = path[20..path.len - 7];
+        if !db_exec(cp.db, "BEGIN IMMEDIATE;") { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
+        var committed = false;
+        defer if !committed { let _ = db_exec(cp.db, "ROLLBACK;"); };
         var agg = VaultProviderAggregate { .. };
         let found, qok = vault_load_aggregate(cp.db, pid, agg);
         if !qok { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
@@ -428,7 +482,8 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
         if !vault_revoke(agg, "control-admin", ts, err_m) {
             return send_control_error(t, ControlErrCode.Conflict, err_m, req.keep_alive);
         }
-        if !vault_save_aggregate(cp.db, cp.priv_pem, agg) {
+        committed = vault_write_in_tx(cp.db, cp.priv_pem, agg) && db_exec(cp.db, "COMMIT;");
+        if !committed {
             return send_control_error(t, ControlErrCode.Internal, "failed saving revoked vault provider", req.keep_alive);
         }
         var out: u8[>..] = [];
@@ -456,15 +511,20 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
             if !aok || !dok || !gok {
                 return send_control_error(t, ControlErrCode.Contract, "model_alias, deployment_id, digest required", req.keep_alive);
             }
+            if !db_exec(cp.db, "BEGIN IMMEDIATE;") { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
+            var committed = false;
+            defer if !committed { let _ = db_exec(cp.db, "ROLLBACK;"); };
             var agg = MaasReleaseAggregate { .. };
-            let _, _ = releases_load_aggregate(cp.db, alias, agg);
+            let _, qok = releases_load_aggregate(cp.db, alias, agg);
+            if !qok { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
             var ts: u8[>..] = [];
             format_rfc3339(now_unix_us(), ts);
             var err_m: u8[>..] = [];
             if !maas_publish(agg, alias, dep_id, dig, "control-admin", ts, err_m) {
                 return send_control_error(t, ControlErrCode.Contract, err_m, req.keep_alive);
             }
-            if !releases_save_aggregate(cp.db, cp.priv_pem, agg) {
+            committed = releases_write_in_tx(cp.db, cp.priv_pem, agg) && db_exec(cp.db, "COMMIT;");
+            if !committed {
                 return send_control_error(t, ControlErrCode.Internal, "failed saving release", req.keep_alive);
             }
             var out: u8[>..] = [];
@@ -475,6 +535,9 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
 
     if starts_with(path, "/v1/maas/releases/") && ends_with(path, "/override") && bytes_eq(method, "POST") {
         let alias = path[18..path.len - 9];
+        if !db_exec(cp.db, "BEGIN IMMEDIATE;") { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
+        var committed = false;
+        defer if !committed { let _ = db_exec(cp.db, "ROLLBACK;"); };
         var agg = MaasReleaseAggregate { .. };
         let found, qok = releases_load_aggregate(cp.db, alias, agg);
         if !qok { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
@@ -492,7 +555,8 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
         if !maas_set_tenant_override(agg, ten, dig, "control-admin", ts, err_m) {
             return send_control_error(t, ControlErrCode.Contract, err_m, req.keep_alive);
         }
-        if !releases_save_aggregate(cp.db, cp.priv_pem, agg) {
+        committed = releases_write_in_tx(cp.db, cp.priv_pem, agg) && db_exec(cp.db, "COMMIT;");
+        if !committed {
             return send_control_error(t, ControlErrCode.Internal, "failed saving override", req.keep_alive);
         }
         var out: u8[>..] = [];
@@ -502,6 +566,9 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
 
     if starts_with(path, "/v1/maas/releases/") && ends_with(path, "/rollback") && bytes_eq(method, "POST") {
         let alias = path[18..path.len - 9];
+        if !db_exec(cp.db, "BEGIN IMMEDIATE;") { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
+        var committed = false;
+        defer if !committed { let _ = db_exec(cp.db, "ROLLBACK;"); };
         var agg = MaasReleaseAggregate { .. };
         let found, qok = releases_load_aggregate(cp.db, alias, agg);
         if !qok { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
@@ -512,7 +579,8 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
         if !maas_rollback(agg, "control-admin", ts, err_m) {
             return send_control_error(t, ControlErrCode.Conflict, err_m, req.keep_alive);
         }
-        if !releases_save_aggregate(cp.db, cp.priv_pem, agg) {
+        committed = releases_write_in_tx(cp.db, cp.priv_pem, agg) && db_exec(cp.db, "COMMIT;");
+        if !committed {
             return send_control_error(t, ControlErrCode.Internal, "failed saving rollback", req.keep_alive);
         }
         var out: u8[>..] = [];
@@ -563,14 +631,30 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
             if !bok || !tok || !totok {
                 return send_control_error(t, ControlErrCode.Contract, "batch_id, tenant, total_requests required", req.keep_alive);
             }
+            if !db_exec(cp.db, "BEGIN IMMEDIATE;") { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
+            var committed = false;
+            defer if !committed { let _ = db_exec(cp.db, "ROLLBACK;"); };
             var agg = BatchReportAggregate { .. };
+            let found, qok = batch_load_aggregate(cp.db, bid, agg);
+            if !qok { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
+            if found {
+                if agg.total_requests != tot || !bytes_eq(batch_str(agg, agg.tenant), ten) {
+                    return send_control_error(t, ControlErrCode.Conflict, "batch_id already has different attributes", req.keep_alive);
+                }
+                committed = db_exec(cp.db, "COMMIT;");
+                if !committed { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
+                var existing: u8[>..] = [];
+                batch_aggregate_to_json(agg, existing);
+                return http_send_json(t, 200, existing, req.keep_alive);
+            }
             var ts: u8[>..] = [];
             format_rfc3339(now_unix_us(), ts);
             var err_m: u8[>..] = [];
             if !batch_submit(agg, bid, ten, tot, "control-admin", ts, err_m) {
                 return send_control_error(t, ControlErrCode.Contract, err_m, req.keep_alive);
             }
-            if !batch_save_aggregate(cp.db, cp.priv_pem, agg) {
+            committed = batch_write_in_tx(cp.db, cp.priv_pem, agg) && db_exec(cp.db, "COMMIT;");
+            if !committed {
                 return send_control_error(t, ControlErrCode.Internal, "failed saving batch report", req.keep_alive);
             }
             var out: u8[>..] = [];
@@ -581,6 +665,9 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
 
     if starts_with(path, "/v1/batches/reports/") && ends_with(path, "/reconcile") && bytes_eq(method, "POST") {
         let bid = path[20..path.len - 10];
+        if !db_exec(cp.db, "BEGIN IMMEDIATE;") { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
+        var committed = false;
+        defer if !committed { let _ = db_exec(cp.db, "ROLLBACK;"); };
         var agg = BatchReportAggregate { .. };
         let found, qok = batch_load_aggregate(cp.db, bid, agg);
         if !qok { return send_control_error(t, ControlErrCode.Internal, "db error", req.keep_alive); }
@@ -603,7 +690,8 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
         if !batch_reconcile(agg, comp, fail, st, "control-admin", ts, err_m) {
             return send_control_error(t, ControlErrCode.Conflict, err_m, req.keep_alive);
         }
-        if !batch_save_aggregate(cp.db, cp.priv_pem, agg) {
+        committed = batch_write_in_tx(cp.db, cp.priv_pem, agg) && db_exec(cp.db, "COMMIT;");
+        if !committed {
             return send_control_error(t, ControlErrCode.Internal, "failed saving batch reconciliation", req.keep_alive);
         }
         var out: u8[>..] = [];
@@ -653,14 +741,16 @@ fn handle_control_http_request(t: Transport, req: HttpMessage&, cp: ControlPlane
         }
         var ts: u8[>..] = [];
         format_rfc3339(now_unix_us(), ts);
-        let _ = audit_append_event(cp.db, cp.priv_pem, ten, DomainEvent {
+        if !audit_append_event(cp.db, cp.priv_pem, ten, DomainEvent {
             kind: DomainEventKind.DelegationIssued,
             aggregate_type: "delegation",
             aggregate_id: del,
             actor: sub,
             occurred_at: ts,
             detail_json: "{\"issued\":true}",
-        });
+        }) {
+            return send_control_error(t, ControlErrCode.Internal, "failed appending audit event", req.keep_alive);
+        }
         var out: u8[>..] = [];
         out.append("{\"ticket\":");
         write_json_string(out, ticket);
@@ -1001,11 +1091,16 @@ fn run_control_server_from_config(config_json: const u8[:], port_override: i32, 
             write_stderr("kgateway control: invalid managed credentials or Registry\n");
             return 1;
         }
-        writer_lock = flock_open(str(db_path, ".lock"));
-        if writer_lock <= 0 {
+    }
+    writer_lock = flock_open(str(db_path, ".lock"));
+    if writer_lock <= 0 {
+        let reason = last_error();
+        if bytes_eq(reason, "lock already held by another process") {
             write_stderr("kgateway control: state already has an active writer\n");
-            return 1;
+        } else {
+            write_stderr(str("kgateway control: failed opening state_db lock: ", reason, "\n"));
         }
+        return 1;
     }
     defer flock_close(writer_lock);
     if managed && stat_kind(str(db_path, ".fenced"), false) != 0 {
@@ -1023,6 +1118,16 @@ fn run_control_server_from_config(config_json: const u8[:], port_override: i32, 
         write_stderr(last_error());
         write_stderr("\n");
         return 1;
+    }
+    block {
+        let journal = stmt_prepare(init_db, "PRAGMA journal_mode;");
+        if journal != 0 {
+            defer stmt_finalize(journal);
+            var mode: u8[>..] = [];
+            if stmt_step(journal) == 1 && stmt_col_text(journal, 0, mode) {
+                write_stderr(str("kgateway control: SQLite journal_mode=", mode, "\n"));
+            }
+        }
     }
     let initialized = if managed { managed_control_initialize(init_db, window_seconds) }
         else { control_init_schemas(init_db) };

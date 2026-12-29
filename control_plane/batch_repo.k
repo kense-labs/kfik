@@ -17,13 +17,25 @@ fn batch_init_schema(db: u64) -> bool {
 }
 
 fn batch_save_aggregate(db: u64, priv_pem: const u8[:], agg: BatchReportAggregate&) -> bool {
-    let stmt = stmt_prepare(db, str(
-        "INSERT INTO batch_reports (batch_id, tenant, total_requests, completed_requests, failed_requests, status, updated_at) ",
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ",
-        "ON CONFLICT(batch_id) DO UPDATE SET ",
-        "completed_requests = excluded.completed_requests, failed_requests = excluded.failed_requests, ",
-        "status = excluded.status, updated_at = excluded.updated_at;",
-    ));
+    if !db_exec(db, "BEGIN IMMEDIATE;") { return false; }
+    var committed = false;
+    defer if !committed { let _ = db_exec(db, "ROLLBACK;"); };
+    committed = batch_write_in_tx(db, priv_pem, agg) && db_exec(db, "COMMIT;");
+    if committed { agg.pending_events.clear(); }
+    return committed;
+}
+
+fn batch_write_in_tx(db: u64, priv_pem: const u8[:], agg: BatchReportAggregate&) -> bool {
+    let creating = agg.pending_events.len > 0 && agg.pending_events[0].kind == DomainEventKind.BatchReportSubmitted;
+    let stmt = if creating {
+        stmt_prepare(db, "INSERT INTO batch_reports (batch_id, tenant, total_requests, completed_requests, failed_requests, status, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);")
+    } else {
+        stmt_prepare(db, str(
+            "UPDATE batch_reports SET completed_requests = ?4, failed_requests = ?5, status = ?6, updated_at = ?7 ",
+            "WHERE batch_id = ?1 AND tenant = ?2 AND total_requests = ?3 ",
+            "AND status NOT IN ('completed','failed') AND completed_requests <= ?4 AND failed_requests <= ?5;",
+        ))
+    };
     if stmt == 0 { return false; }
     defer stmt_finalize(stmt);
 
@@ -38,12 +50,11 @@ fn batch_save_aggregate(db: u64, priv_pem: const u8[:], agg: BatchReportAggregat
     {
         return false;
     }
-    if stmt_step(stmt) != 0 { return false; }
+    if stmt_step(stmt) != 0 || db_changes(db) != 1 { return false; }
 
     for ev in agg.pending_events {
-        if !audit_append_event(db, priv_pem, tenant, ev) { return false; }
+        if !audit_append_in_tx(db, priv_pem, tenant, ev) { return false; }
     }
-    agg.pending_events.clear();
     return true;
 }
 

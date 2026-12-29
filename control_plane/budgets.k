@@ -52,32 +52,44 @@ fn budgets_set(db: u64, tier: const u8[:], scope: const u8[:], operation: const 
     return stmt_step(stmt) == 0;
 }
 
-fn budgets_check_tier(db: u64, tier: const u8[:], scope: const u8[:], operation: const u8[:], units: i64) -> bool, bool {
-    let stmt = stmt_prepare(db, "SELECT limit_requests, used_requests FROM budgets WHERE tier = ?1 AND scope = ?2 AND (operation = ?3 OR operation = '*') ORDER BY operation DESC LIMIT 1;");
+fn budgets_check_tier(
+    db: u64, tier: const u8[:], scope: const u8[:], operation: const u8[:], units: i64,
+    matching: i64&,
+) -> bool, bool {
+    matching = 0;
+    // Both the wildcard cap and the operation cap are charged by budgets_bump_tier.
+    // The second result distinguishes an exhausted cap from a failed database read.
+    let stmt = stmt_prepare(db, "SELECT limit_requests, used_requests FROM budgets WHERE tier = ?1 AND scope = ?2 AND (operation = ?3 OR operation = '*');");
     if stmt == 0 { return false, false; }
     defer stmt_finalize(stmt);
     if !stmt_bind_text(stmt, 1, tier) || !stmt_bind_text(stmt, 2, scope) || !stmt_bind_text(stmt, 3, operation) {
         return false, false;
     }
-    let rc = stmt_step(stmt);
-    if rc < 0 { return false, false; }
-    if rc == 0 { return true, false; } // No budget configured for this tier
-    let lim = stmt_col_i64(stmt, 0);
-    let used = stmt_col_i64(stmt, 1);
-    if used >= 0 && used <= 9007199254740991 && units >= 1 && units <= 9007199254740991 && lim >= 0 && lim <= 9007199254740991 {
-        return budget_tier_can_reserve(used, units, lim), true;
+    loop {
+        let rc = stmt_step(stmt);
+        if rc < 0 { return false, false; }
+        if rc == 0 { return true, true; }
+        matching++;
+        let lim = stmt_col_i64(stmt, 0);
+        let used = stmt_col_i64(stmt, 1);
+        if used < 0 || lim < 0 || units < 1 { return false, false; }
+        if used <= MAX_SAFE_INT && units <= MAX_SAFE_INT && lim <= MAX_SAFE_INT {
+            if !budget_tier_can_reserve(used, units, lim) { return false, true; }
+        } else if used > lim || units > lim - used { return false, true; }
     }
-    return (used + units) <= lim, true;
 }
 
-fn budgets_bump_tier(db: u64, tier: const u8[:], scope: const u8[:], operation: const u8[:], delta: i64) -> bool {
+fn budgets_bump_tier(
+    db: u64, tier: const u8[:], scope: const u8[:], operation: const u8[:], delta: i64, matching: i64,
+) -> bool {
     let stmt = stmt_prepare(db, "UPDATE budgets SET used_requests = MAX(0, used_requests + ?4) WHERE tier = ?1 AND scope = ?2 AND (operation = ?3 OR operation = '*');");
     if stmt == 0 { return false; }
     defer stmt_finalize(stmt);
     if !stmt_bind_text(stmt, 1, tier) || !stmt_bind_text(stmt, 2, scope) || !stmt_bind_text(stmt, 3, operation) || !stmt_bind_i64(stmt, 4, delta) {
         return false;
     }
-    return stmt_step(stmt) == 0;
+    // SQLITE_DONE alone also covers an update skipped by a trigger.
+    return stmt_step(stmt) == 0 && db_changes(db) == matching;
 }
 
 fn budgets_reserve_lease(
@@ -90,9 +102,16 @@ fn budgets_reserve_lease(
     out_lease_id: u8[>..]&,
 ) -> i32 {
     if units <= 0 { return 400; }
-    let ok_t, _ = budgets_check_tier(db, "tenant", tenant, operation, units);
-    let ok_p, _ = budgets_check_tier(db, "project", project, operation, units);
-    let ok_e, _ = budgets_check_tier(db, "env", env_name, operation, units);
+    if !db_exec(db, "BEGIN IMMEDIATE;") { return 500; }
+    var committed = false;
+    defer if !committed { let _ = db_exec(db, "ROLLBACK;"); };
+    var tenant_caps: i64 = 0;
+    var project_caps: i64 = 0;
+    var env_caps: i64 = 0;
+    let ok_t, read_t = budgets_check_tier(db, "tenant", tenant, operation, units, tenant_caps);
+    let ok_p, read_p = budgets_check_tier(db, "project", project, operation, units, project_caps);
+    let ok_e, read_e = budgets_check_tier(db, "env", env_name, operation, units, env_caps);
+    if !read_t || !read_p || !read_e { return 500; }
     if !ok_t || !ok_p || !ok_e { return 429; }
 
     var lid: u8[>..] = [];
@@ -100,9 +119,9 @@ fn budgets_reserve_lease(
     var ts: u8[>..] = [];
     format_rfc3339(now_unix_us(), ts);
 
-    if !budgets_bump_tier(db, "tenant", tenant, operation, units)
-        || !budgets_bump_tier(db, "project", project, operation, units)
-        || !budgets_bump_tier(db, "env", env_name, operation, units)
+    if !budgets_bump_tier(db, "tenant", tenant, operation, units, tenant_caps)
+        || !budgets_bump_tier(db, "project", project, operation, units, project_caps)
+        || !budgets_bump_tier(db, "env", env_name, operation, units, env_caps)
     {
         return 500;
     }
@@ -116,7 +135,8 @@ fn budgets_reserve_lease(
     {
         return 500;
     }
-    if stmt_step(stmt) != 0 { return 500; }
+    if stmt_step(stmt) != 0 || db_changes(db) != 1 || !db_exec(db, "COMMIT;") { return 500; }
+    committed = true;
     out_lease_id.append(lid);
     return 200;
 }

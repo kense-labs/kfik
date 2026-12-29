@@ -20,6 +20,15 @@ fn vault_init_schema(db: u64) -> bool {
 }
 
 fn vault_save_aggregate(db: u64, priv_pem: const u8[:], agg: VaultProviderAggregate&) -> bool {
+    if !db_exec(db, "BEGIN IMMEDIATE;") { return false; }
+    var committed = false;
+    defer if !committed { let _ = db_exec(db, "ROLLBACK;"); };
+    committed = vault_write_in_tx(db, priv_pem, agg) && db_exec(db, "COMMIT;");
+    if committed { agg.pending_events.clear(); }
+    return committed;
+}
+
+fn vault_write_in_tx(db: u64, priv_pem: const u8[:], agg: VaultProviderAggregate&) -> bool {
     let stmt = stmt_prepare(db, str(
         "INSERT INTO vault_providers (provider_id, tenant, provider_url, secret_ref, kms_key_id, status, version, created_at, updated_at) ",
         "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ",
@@ -43,12 +52,11 @@ fn vault_save_aggregate(db: u64, priv_pem: const u8[:], agg: VaultProviderAggreg
     {
         return false;
     }
-    if stmt_step(stmt) != 0 { return false; }
+    if stmt_step(stmt) != 0 || db_changes(db) != 1 { return false; }
 
     for ev in agg.pending_events {
-        if !audit_append_event(db, priv_pem, tenant, ev) { return false; }
+        if !audit_append_in_tx(db, priv_pem, tenant, ev) { return false; }
     }
-    agg.pending_events.clear();
     return true;
 }
 

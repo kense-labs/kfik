@@ -54,6 +54,15 @@ fn compute_audit_link_hash(prev_hash: const u8[:], event_json: const u8[:], out_
 }
 
 fn audit_append_event(db: u64, priv_pem: const u8[:], tenant: const u8[:], ev: DomainEvent) -> bool {
+    if !db_exec(db, "BEGIN IMMEDIATE;") { return false; }
+    var committed = false;
+    defer if !committed { let _ = db_exec(db, "ROLLBACK;"); };
+    committed = audit_append_in_tx(db, priv_pem, tenant, ev) && db_exec(db, "COMMIT;");
+    return committed;
+}
+
+// Call only after acquiring the write transaction, including for standalone events.
+fn audit_append_in_tx(db: u64, priv_pem: const u8[:], tenant: const u8[:], ev: DomainEvent) -> bool {
     var ev_json: u8[>..] = [];
     if !domain_event_to_audit_json(ev, ev_json) { return false; }
 
@@ -80,7 +89,7 @@ fn audit_append_event(db: u64, priv_pem: const u8[:], tenant: const u8[:], ev: D
     if !stmt_bind_text(stmt, 4, sig_b64) { return false; }
     if !stmt_bind_text(stmt, 5, tenant) { return false; }
     if !stmt_bind_text(stmt, 6, ev.occurred_at) { return false; }
-    return stmt_step(stmt) == 0;
+    return stmt_step(stmt) == 0 && db_changes(db) == 1;
 }
 
 fn audit_verify_chain(db: u64, pub_pem: const u8[:], out_count: i64&) -> bool {
