@@ -94,6 +94,7 @@ def prove_compression():
         r"if br ([<>=!]+) 0 \{ br = wildcard; \}\s*"
         r"if gzip ([<>=!]+) 0 \{ gzip = wildcard; \}\s*"
         r"if deflate ([<>=!]+) 0 \{ deflate = wildcard; \}\s*"
+        r"(?:if identity [<>=!]+ 0 \{ identity = \d+; \}\s*)?"
         r"if br ([<>=!]+) 0 && br ([<>=!]+) gzip && br ([<>=!]+) deflate && br ([<>=!]+) identity "
         r"\{ return (COMPRESSION_BROTLI|\d+); \}\s*"
         r"if gzip ([<>=!]+) 0 && gzip ([<>=!]+) deflate && gzip ([<>=!]+) identity "
