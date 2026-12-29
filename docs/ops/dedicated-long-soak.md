@@ -7,7 +7,7 @@ does not change `release.json` and it does not close the
 ## Runner contract
 
 The workflow is intentionally restricted to a self-hosted runner with the
-fixed labels `self-hosted`, `linux` and `kfik-dedicated-soak`. The operator must
+fixed labels `self-hosted`, `linux`, `kfik-dedicated-soak` and the matching `x64` or `arm64`. The operator must
 provision the following executable files on every accepted runner.
 
 | Path | Purpose |
@@ -27,7 +27,14 @@ each digest before starting any traffic.
 - `KFI_SOAK_OHA_SHA256`
 
 The selected architecture must match `RUNNER_ARCH`. The default duration is
-86400 seconds. Shorter runs are rejected before any process starts.
+86400 seconds. The dispatch accepts 86400–87000 seconds, leaving at least
+20 minutes for setup and evidence within the 1470-minute job limit.
+Both the monotonic process duration and the load duration reported by
+oha (`summary.total`) must reach the target. Five-second samples must span
+the target within ten seconds, with no gaps longer than ten seconds.
+FD drift excludes the initial ramp sample and samples at or after the target.
+The report tracks idle growth separately. Non-200 responses and transport failures both count as errors.
+The SIGHUP measurement probes a new HTTP routing rule on each reload.
 
 ## Evidence and review
 

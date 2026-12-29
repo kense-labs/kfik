@@ -20,6 +20,22 @@ The tcp128 candidate included streaming response bodies and still waited synchro
 
 ## Thread scheduling
 
-Run `python3 tests/paired_scheduler.py reports/linux-20261222/matrix2` to reproduce scheduler.json. Each delta covers threads observed in both snapshots. It excludes short-lived threads that exited within a trial. Waiting time measures time spent runnable without a CPU. It cannot distinguish lock contention from an idle wait for I/O. Summed thread times can exceed the wall-clock duration.
+Extract `raw.tar.gz` into `"$dest"` following the [archive instructions](../README.md). From the repository root in the same shell, run
+
+```sh
+python3 tests/paired_scheduler.py "$dest/matrix2" > "$dest/scheduler-recomputed.json"
+python3 - reports/linux-20261222/matrix2/scheduler.json "$dest/scheduler-recomputed.json" <<'PY'
+import json, sys
+from pathlib import Path
+# Normalize CPU and timing fields in milliseconds to a nanosecond.
+a, b = [json.loads(Path(p).read_text(), parse_float=lambda v: round(float(v), 6))
+        for p in sys.argv[1:]]
+if a != b:
+    sys.exit("scheduler results differ")
+print("Scheduler results match at nanosecond precision")
+PY
+```
+
+The compact directory in Git lacks the raw trial JSON and scheduling snapshots. Each delta covers threads observed in both snapshots. It excludes short-lived threads that exited within a trial. Waiting time measures time spent runnable without a CPU. It cannot distinguish lock contention from an idle wait for I/O. Summed thread times can exceed the wall-clock duration.
 
 For tcp256, the four busiest kfik threads used 1,437–1,471 ms of CPU each in round one and 1,192–1,269 ms each in round three. Their individual scheduler waits rose from 62–112 ms to 628–762 ms. The run therefore shows balanced CPU consumption with considerable variation in scheduling delay. It does not establish a single cause of P99 latency. At 64 sockets only two tunnel workers carry most of the traffic.

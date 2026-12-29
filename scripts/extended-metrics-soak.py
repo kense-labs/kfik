@@ -3,7 +3,7 @@
 
 Collects:
 - Cold startup latency (10 iterations)
-- SIGHUP config/TLS hot-reload latency with 0 dropped requests under live load
+- SIGHUP HTTP routing hot-reload latency with 0 dropped requests under live load
 - Extended HTTP/1.1 metrics: req/s, MB/s, P50/P90/P95/P99/P99.9, CPU ticks,
   CPU ticks/M-req, VmRSS, VmHWM, open FDs, error rate
 - Connection capacity scaling: 256 / 512 / 1024 concurrent connections
@@ -16,9 +16,10 @@ Collects:
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
+import http.client
 import hashlib
 import json
+import math
 import os
 import signal
 import socket
@@ -63,7 +64,10 @@ def read_proc_metrics(pid: int) -> dict[str, int]:
     }
 
 
-def make_acl(http_port: int, tcp_port: int, up_http: int, up_tcp: int) -> str:
+def make_acl(http_port: int, tcp_port: int, up_http: int, up_tcp: int, generation: int | None = None) -> str:
+    rule = "PathPrefix(`/`)" if generation is None else (
+        f"!Host(`reload.test`) || Headers(`X-Generation`, `{generation}`)"
+    )
     return f"""
 entrypoints "web" {{
   address = "127.0.0.1:{http_port}"
@@ -74,7 +78,7 @@ entrypoints "tcp" {{
   tcp_service = "tcp_echo"
 }}
 routers "http_bench" {{
-  rule = "PathPrefix(`/`)"
+  rule = "{rule}"
   service = "http_echo"
   entrypoints = ["web"]
 }}
@@ -126,13 +130,37 @@ def measure_cold_start(kfik_bin: str, cfg_path: str, http_port: int, runs: int =
     }
 
 
+def generation_active(port, generation):
+    con = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+    try:
+        con.request("GET", "/benchmark", headers={"Host": "reload.test", "X-Generation": str(generation)})
+        response = con.getresponse()
+        response.read()
+        if response.status not in (200, 404):
+            raise RuntimeError(f"unexpected reload probe status: {response.status}")
+        return response.status == 200
+    finally:
+        con.close()
+
+
+def wait_for_generation(port, generation, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if generation_active(port, generation):
+            return
+        time.sleep(.01)
+    raise RuntimeError(f"SIGHUP failed to activate generation {generation}")
+
+
 def measure_sighup_reload(kfik_bin: str, cfg_path: str, http_port: int, tcp_port: int, up_http: int, up_tcp: int) -> dict:
+    ports = (http_port, tcp_port, up_http, up_tcp)
+    cfg = Path(cfg_path)
+    cfg.write_text(make_acl(*ports, generation=0))
     p = subprocess.Popen(
         ["taskset", "-c", "0-3", kfik_bin, "--config", cfg_path],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    wait_port(http_port, timeout=5.0)
     stop_ev = threading.Event()
     ok_count = 0
     err_count = 0
@@ -140,52 +168,54 @@ def measure_sighup_reload(kfik_bin: str, cfg_path: str, http_port: int, tcp_port
 
     def hammer() -> None:
         nonlocal ok_count, err_count
-        req = b"GET /benchmark HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n"
         while not stop_ev.is_set():
+            con = http.client.HTTPConnection("127.0.0.1", http_port, timeout=2)
             try:
-                with socket.create_connection(("127.0.0.1", http_port), timeout=2.0) as s:
-                    s.settimeout(2.0)
-                    for _ in range(50):
-                        if stop_ev.is_set():
+                for _ in range(50):
+                    if stop_ev.is_set():
+                        break
+                    con.request("GET", "/benchmark")
+                    response = con.getresponse()
+                    response.read()
+                    with lock:
+                        if response.status != 200:
+                            err_count += 1
                             break
-                        s.sendall(req)
-                        resp = s.recv(4096)
-                        if b"200 OK" not in resp:
-                            with lock:
-                                err_count += 1
-                            break
-                        with lock:
-                            ok_count += 1
-            except OSError:
+                        ok_count += 1
+            except (OSError, http.client.HTTPException):
                 with lock:
                     err_count += 1
+            finally:
+                con.close()
 
-    workers = [threading.Thread(target=hammer, daemon=True) for _ in range(16)]
-    for w in workers:
-        w.start()
-    time.sleep(0.3)
-
+    workers = []
     reload_ms = []
     try:
-        for i in range(5):
-            # Rewrite config identically (with comment bump) and send SIGHUP.
-            Path(cfg_path).write_text(f"# reload {i}\n" + make_acl(http_port, tcp_port, up_http, up_tcp))
+        wait_port(http_port, timeout=5.0)
+        wait_for_generation(http_port, 0)
+        for _ in range(16):
+            worker = threading.Thread(target=hammer, daemon=True)
+            worker.start()
+            workers.append(worker)
+        time.sleep(0.3)
+        for i in range(1, 6):
+            if generation_active(http_port, i):
+                raise RuntimeError("reload probe accepted a future generation")
+            cfg.write_text(make_acl(*ports, generation=i))
             t0 = time.monotonic()
             p.send_signal(signal.SIGHUP)
-            # Confirm fresh request succeeds immediately after SIGHUP.
-            with socket.create_connection(("127.0.0.1", http_port), timeout=2.0) as s:
-                s.sendall(b"GET /benchmark HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-                data = s.recv(4096)
-                assert b"200 OK" in data
+            wait_for_generation(http_port, i)
             reload_ms.append((time.monotonic() - t0) * 1000.0)
             time.sleep(0.25)
     finally:
         stop_ev.set()
-        for w in workers:
-            w.join(timeout=3.0)
+        for worker in workers:
+            worker.join(timeout=3.0)
         p.terminate()
         p.wait(timeout=5)
-
+        cfg.write_text(make_acl(*ports))
+    if err_count or not ok_count or any(worker.is_alive() for worker in workers):
+        raise RuntimeError(f"reload traffic incomplete: {ok_count} successes, {err_count} errors")
     return {
         "sighup_count": len(reload_ms),
         "reload_p50_ms": round(statistics.median(reload_ms), 2),
@@ -195,13 +225,62 @@ def measure_sighup_reload(kfik_bin: str, cfg_path: str, http_port: int, tcp_port
     }
 
 
+def request_counts(data):
+    statuses = data.get("statusCodeDistribution", {})
+    total = sum(statuses.values()) + sum(data.get("errorDistribution", {}).values())
+    successes = statuses.get("200", 0)
+    return total, successes, total - successes
+
+
+def assess_soak(data, samples, initial, idle, target, elapsed, interval, dedicated):
+    total, successes, errors = request_counts(data)
+    if not successes or errors:
+        raise RuntimeError(f"soak: {successes} successful, {errors} errors")
+    # oha may spend time finalizing its JSON after traffic has stopped.
+    # Measure the load independently of process lifetime and exclude teardown.
+    load_duration = float(data["summary"].get("total", 0))
+    observed = [s for s in samples if s["t_sec"] < target]
+    if len(observed) < 3:
+        raise RuntimeError("too few samples to measure steady-state drift")
+    coverage = observed[-1]["t_sec"] - observed[0]["t_sec"]
+    max_gap = max(b["t_sec"] - a["t_sec"] for a, b in zip(observed, observed[1:]))
+    if dedicated and (not math.isfinite(load_duration) or load_duration < target or elapsed < target
+                      or coverage < target - 2 * interval or max_gap > 2 * interval):
+        raise RuntimeError(f"incomplete soak: target={target}, measured={elapsed}, load={load_duration}, "
+                           f"samples={coverage}, max_gap={max_gap}")
+    steady = observed[1:]
+    rss = [s["vm_rss_kib"] for s in steady]
+    fds = [s["open_fds"] for s in steady]
+    mid = len(rss) // 2
+    first = int(statistics.median(rss[:mid]))
+    second = int(statistics.median(rss[mid:]))
+    return {
+        "target_duration_s": target,
+        "duration_s": elapsed,
+        "load_duration_s": load_duration,
+        "sample_coverage_s": coverage,
+        "max_sample_gap_s": max_gap,
+        "rps": round(float(data["summary"]["requestsPerSec"]), 1),
+        "p99_us": round(float(data["latencyPercentiles"]["p99"]) * 1e6, 1),
+        "total_requests": total, "successful_requests": successes, "errors": errors,
+        "rss_first_half_median_kib": first, "rss_second_half_median_kib": second,
+        "rss_drift_kib": second - first,
+        "rss_peak_kib": max(s["vm_rss_kib"] for s in samples),
+        "vm_hwm_kib": idle["vm_hwm_kib"],
+        "initial_idle_fds": initial["open_fds"],
+        "startup_fds": samples[0]["open_fds"],
+        "fds_min": min(fds), "fds_max": max(fds), "fd_drift": max(fds) - min(fds),
+        "post_idle_fds": idle["open_fds"],
+        "idle_fd_change": idle["open_fds"] - initial["open_fds"],
+        "post_idle_rss_kib": idle["vm_rss_kib"], "samples": samples,
+    }
+
+
 def extract_oha_metrics(data: dict, cpu_delta: int, proc_end: dict) -> dict:
     summary = data["summary"]
     lat = data["latencyPercentiles"]
     rps = float(summary["requestsPerSec"])
-    total_reqs = sum(data.get("statusCodeDistribution", {}).values())
-    ok_reqs = data.get("statusCodeDistribution", {}).get("200", 0)
-    err_reqs = sum(data.get("errorDistribution", {}).values()) + (total_reqs - ok_reqs)
+    total_reqs, _, err_reqs = request_counts(data)
     mbps = float(summary.get("sizePerSec", 0.0)) / (1024.0 * 1024.0)
     cpu_per_m = (cpu_delta / total_reqs * 1_000_000.0) if total_reqs > 0 else 0.0
     return {
@@ -209,7 +288,7 @@ def extract_oha_metrics(data: dict, cpu_delta: int, proc_end: dict) -> dict:
         "bandwidth_mb_s": round(mbps, 2),
         "total_requests": total_reqs,
         "error_count": err_reqs,
-        "error_rate_pct": round((err_reqs / max(1, total_reqs + err_reqs)) * 100.0, 4),
+        "error_rate_pct": round((err_reqs / max(1, total_reqs)) * 100.0, 4),
         "p50_us": round(float(lat.get("p50", 0.0)) * 1e6, 1),
         "p90_us": round(float(lat.get("p90", 0.0)) * 1e6, 1),
         "p95_us": round(float(lat.get("p95", 0.0)) * 1e6, 1),
@@ -339,6 +418,10 @@ def main() -> int:
 
                 # Lab soak stability (RSS & FD drift over soak_seconds)
                 samples = []
+                interval = min(5.0, args.soak_seconds / 12.0)
+                time.sleep(1.0)
+                initial = read_proc_metrics(gw.pid)
+                t_start = time.monotonic()
                 soak_proc = subprocess.Popen(
                     [
                         "taskset", "-c", "6-7", args.oha,
@@ -351,43 +434,31 @@ def main() -> int:
                     stderr=subprocess.PIPE,
                     text=True,
                 )
-                t_start = time.monotonic()
-                while soak_proc.poll() is None:
-                    elapsed = round(time.monotonic() - t_start, 1)
-                    pm = read_proc_metrics(gw.pid)
-                    samples.append({"t_sec": elapsed, **pm})
-                    time.sleep(min(5.0, max(0.5, args.soak_seconds / 12.0)))
-                soak_out, soak_err = soak_proc.communicate(timeout=10)
+                try:
+                    while True:
+                        samples.append({"t_sec": time.monotonic() - t_start, **read_proc_metrics(gw.pid)})
+                        try:
+                            soak_out, soak_err = soak_proc.communicate(timeout=interval)
+                            break
+                        except subprocess.TimeoutExpired:
+                            continue
+                    elapsed = time.monotonic() - t_start
+                finally:
+                    if soak_proc.poll() is None:
+                        soak_proc.kill()
+                        soak_proc.communicate()
                 if soak_proc.returncode != 0:
                     raise RuntimeError(f"soak oha failed: {soak_err}")
                 soak_json = json.loads(soak_out)
                 # Wait briefly for idle FDs to settle and sample once more
                 time.sleep(1.0)
                 post_idle = read_proc_metrics(gw.pid)
-                rss_vals = [s["vm_rss_kib"] for s in samples]
-                fd_vals = [s["open_fds"] for s in samples]
-                # Compare second-half median vs first-half median RSS to check drift
-                mid = max(1, len(rss_vals) // 2)
-                report["soak"] = {
-                    "duration_s": args.soak_seconds,
-                    "rps": round(float(soak_json["summary"]["requestsPerSec"]), 1),
-                    "p99_us": round(float(soak_json["latencyPercentiles"]["p99"]) * 1e6, 1),
-                    "total_requests": sum(soak_json.get("statusCodeDistribution", {}).values()),
-                    "errors": sum(soak_json.get("errorDistribution", {}).values()),
-                    "rss_first_half_median_kib": int(statistics.median(rss_vals[:mid])),
-                    "rss_second_half_median_kib": int(statistics.median(rss_vals[mid:])),
-                    "rss_peak_kib": max(rss_vals),
-                    "vm_hwm_kib": post_idle["vm_hwm_kib"],
-                    "fds_min": min(fd_vals),
-                    "fds_max": max(fd_vals),
-                    "post_idle_fds": post_idle["open_fds"],
-                    "post_idle_rss_kib": post_idle["vm_rss_kib"],
-                    "samples": samples,
-                }
-                rss_drift = report["soak"]["rss_second_half_median_kib"] - report["soak"]["rss_first_half_median_kib"]
-                fd_drift = report["soak"]["fds_max"] - report["soak"]["fds_min"]
-                report["soak"]["rss_drift_kib"] = rss_drift
-                report["soak"]["fd_drift"] = fd_drift
+                report["soak"] = assess_soak(
+                    soak_json, samples, initial, post_idle, args.soak_seconds, elapsed, interval,
+                    args.envelope_status == "dedicated-hardware-long-soak",
+                )
+                rss_drift = report["soak"]["rss_drift_kib"]
+                fd_drift = report["soak"]["fd_drift"]
                 if args.envelope_status == "dedicated-hardware-long-soak":
                     if abs(rss_drift) > args.max_rss_drift_kib:
                         raise RuntimeError(
@@ -397,8 +468,8 @@ def main() -> int:
                         raise RuntimeError(
                             f"FD drift {fd_drift} exceeds {args.max_fd_drift}"
                         )
-                    if report["soak"]["errors"] != 0:
-                        raise RuntimeError("dedicated hardware soak recorded request errors")
+                    if report["soak"]["idle_fd_change"] > args.max_fd_drift:
+                        raise RuntimeError("FDs did not return to idle baseline")
             finally:
                 gw.terminate()
                 gw.wait(timeout=5)

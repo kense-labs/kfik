@@ -12,7 +12,7 @@ on:
           - amd64
           - arm64
       soak_seconds:
-        description: Soak duration in seconds, at least 86400
+        description: Soak duration in seconds, 86400 to 87000
         required: true
         default: '86400'
         type: string
@@ -27,7 +27,7 @@ concurrency:
 jobs:
   soak:
     name: Dedicated ${{ inputs.architecture }} long soak
-    runs-on: [self-hosted, linux, kfik-dedicated-soak]
+    runs-on: [self-hosted, linux, kfik-dedicated-soak, "${{ inputs.architecture == 'amd64' && 'x64' || 'arm64' }}"]
     timeout-minutes: 1470
     env:
       EXPECTED_ARCHITECTURE: ${{ inputs.architecture }}
@@ -61,7 +61,8 @@ jobs:
               exit 1
               ;;
           esac
-          [[ "$SOAK_SECONDS" =~ ^[0-9]+$ ]] && (( SOAK_SECONDS >= 86400 ))
+          [[ "$SOAK_SECONDS" =~ ^[1-9][0-9]{4}$ ]]
+          (( SOAK_SECONDS >= 86400 && SOAK_SECONDS <= 87000 ))
           [[ "$KFI_SOAK_MAX_RSS_DRIFT_KIB" =~ ^[0-9]+$ ]]
           [[ "$KFI_SOAK_MAX_FD_DRIFT" =~ ^[0-9]+$ ]]
           (( $(nproc) >= 8 ))
@@ -88,7 +89,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/kfik-long-soak"
           printf '%s\n' "$EXPECTED_ARCHITECTURE" > "$RUNNER_TEMP/kfik-long-soak/architecture.txt"
           printf '%s\n' "$RUNNER_ARCH" > "$RUNNER_TEMP/kfik-long-soak/runner-arch.txt"
-          printf '%s\n' "$KFI_SOAK_HARDWARE_ID" | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/kfik-long-soak/hardware-id.sha256"
           uname -a > "$RUNNER_TEMP/kfik-long-soak/uname.txt"
           nproc > "$RUNNER_TEMP/kfik-long-soak/cpu-count.txt"
           sha256sum "$KFI_SOAK_KFIK" "$KFI_SOAK_UPSTREAM" "$KFI_SOAK_LOAD" "$KFI_SOAK_OHA" \
@@ -111,15 +111,26 @@ jobs:
             --output "$RUNNER_TEMP/kfik-long-soak/extended-metrics-soak.json"
           python3 -B - "$RUNNER_TEMP/kfik-long-soak/extended-metrics-soak.json" <<'PY'
           import json
+          import math
+          import os
           import sys
           from pathlib import Path
 
           report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-          assert report["envelope_status"] == "dedicated-hardware-long-soak"
-          assert report["soak"]["duration_s"] >= 86400
-          assert report["soak"]["errors"] == 0
-          assert abs(report["soak"]["rss_drift_kib"]) <= report["max_rss_drift_kib"]
-          assert report["soak"]["fd_drift"] <= report["max_fd_drift"]
+          soak = report["soak"]
+          target = int(os.environ["SOAK_SECONDS"])
+          if not (
+              report["envelope_status"] == "dedicated-hardware-long-soak"
+              and soak["target_duration_s"] == target >= 86400
+              and soak["duration_s"] >= target
+              and math.isfinite(soak["load_duration_s"]) and soak["load_duration_s"] >= target
+              and soak["sample_coverage_s"] >= target - 10 and soak["max_sample_gap_s"] <= 10
+              and soak["successful_requests"] > 0 and soak["errors"] == 0
+              and abs(soak["rss_drift_kib"]) <= report["max_rss_drift_kib"]
+              and max(soak["fd_drift"], soak["idle_fd_change"]) <= report["max_fd_drift"]
+          ):
+              raise SystemExit("Incomplete or unstable dedicated soak")
+          Path(sys.argv[1]).with_name("hardware-id.sha256").write_text(report["hardware_id_sha256"] + "\n")
           PY
 
       - name: Seal soak evidence checksums

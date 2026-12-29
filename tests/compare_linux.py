@@ -176,7 +176,8 @@ sequence = [0, 2, 1] if layout == "split" else [0, 1, 2]
 upstream = prefix["upstream"] + ["/baseline/final/examples/protocol_benchmark_upstream"]
 with running(upstream, result / "upstream.log", base_env, expected_exit=(0, -15)) as backend:
     ready(backend, 18091)
-    with (result / "observations.jsonl").open("w", buffering=1) as output:
+    with (result / "observations.jsonl").open("w", buffering=1) as output, \
+            (result / "warmups.jsonl").open("w", buffering=1) as warmups:
         for turn in range(rounds):
             for position, index in enumerate(sequence):
                 mode = names[(index + turn) % len(modes)]
@@ -194,7 +195,11 @@ with running(upstream, result / "upstream.log", base_env, expected_exit=(0, -15)
                         profiles.reverse()
                     for profile in profiles:
                         print("warmup", mode, profile, flush=True)
-                        load(profile, 1, result / "warmup.json")
+                        warm_file = result / f"{turn}-{mode}-{profile}-warmup.json"
+                        warm = load(profile, 1, warm_file)
+                        warmups.write(json.dumps({"round": turn, "position": position, "mode": mode,
+                                                 "profile": profile, "file": warm_file.name,
+                                                 "operations": warm["operations"]}) + "\n")
                         start = ticks(proxy.pid)
                         data = load(profile, seconds, result / f"{turn}-{mode}-{profile}.json")
                         data.update({"cpu_ticks": ticks(proxy.pid) - start, "round": turn,

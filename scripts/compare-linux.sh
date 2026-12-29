@@ -2,13 +2,19 @@
 # Run from macOS with OrbStack or from Linux with Docker and Linux ARM64 artifacts.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-: "${RUST_REPO:=$root/../kfik}"
+: "${RUST_REPO:?Set RUST_REPO to the reference checkout containing benchmark fixtures}"
 : "${RUST_RELEASE:?Set RUST_RELEASE to a Linux release directory containing kfik and examples/}"
 : "${BENCH_TOOLS:?Set BENCH_TOOLS to the directory containing traefik and oha}"
-: "${K_BINARY:=$root/build/kgateway}"
+: "${K_BINARY:=$root/build/kfik}"
 : "${BENCH_IMAGE:=kfik-klang-tests:0.6.0}"
 : "${LAYOUT:=split}"
 case "$LAYOUT" in split|shared) ;; *) exit 2 ;; esac
+for fixture in benchmarks/proxy-comparison/gateway.acl scripts/traefik-benchmark-config.py; do
+    if [[ ! -s "$RUST_REPO/$fixture" ]]; then
+        printf 'Missing reference fixture %s/%s\n' "$RUST_REPO" "$fixture" >&2
+        exit 1
+    fi
+done
 for binary in "$K_BINARY" "$RUST_RELEASE/kfik" "$RUST_RELEASE"/examples/protocol_benchmark_{load,upstream} "$BENCH_TOOLS"/{oha,traefik}; do
     if [[ ! -x $binary ]]; then printf 'Missing executable %s\n' "$binary" >&2; exit 1; fi
 done

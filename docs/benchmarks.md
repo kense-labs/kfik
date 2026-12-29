@@ -46,7 +46,7 @@ Repository evidence: [`reports/linux-20261214/tunnels/matrix105/paired.txt`](../
 | Benchmark | Measured Result |
 | --- | --- |
 | Cold Start (P50 / min) | **6.15 ms** P50 (min **5.57 ms**) |
-| Zero-Downtime `SIGHUP` Reload | **0.89 ms** P50, **109,647 / 109,647** OK (**0 errors**) |
+| First HTTP 200 after `SIGHUP` (historical probe with unchanged routing) | **0.89 ms** P50, **109,647 / 109,647** OK (**0 errors**) |
 | HTTP/1.1 Concurrency `c = 64` | **191,227 rps**, P99 **3.62 ms**, 14.0 MiB RSS, 0 errors |
 | HTTP/1.1 Concurrency `c = 256` | **238,888 rps**, P99 **5.86 ms**, 15.3 MiB RSS, 0 errors |
 | HTTP/1.1 Concurrency `c = 512` | **221,970 rps**, P99 **8.99 ms**, 17.1 MiB RSS, 0 errors |
